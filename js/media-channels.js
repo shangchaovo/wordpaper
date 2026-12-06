@@ -500,19 +500,36 @@
           </div>
         </div>
         <ol class="perm-steps">
-          <li><span class="perm-step-num">1</span><span>点下方按钮，会<b>同时为你打开「访达（已选中 WordPaper）」与「完全磁盘访问权限」</b></span></li>
-          <li><span class="perm-step-num">2</span><span>你只需把选中的 <b>WordPaper 图标直接拖进右侧系统设置窗口</b>（并确认开关开启）</span></li>
-          <li><span class="perm-step-num">3</span><span>按系统提示点「退出并重新打开」，回来即可一键导入本机${appName}；也可以直接把电子书/音频文件拖进 WordPaper 窗口</span></li>
+          ${isBooks
+            ? `<li><span class="perm-step-num">1</span><span>点下方按钮，会<b>同时打开「访达（已选中 WordPaper）」与「完全磁盘访问权限」</b></span></li>
+               <li><span class="perm-step-num">2</span><span>把 <b>WordPaper 图标拖进系统设置窗口</b> 并开启开关</span></li>
+               <li><span class="perm-step-num">3</span><span>按提示重启后即可扫描；或直接把 EPUB / TXT 拖进 WordPaper 窗口</span></li>`
+            : `<li><span class="perm-step-num">1</span><span>由于本机调试版 WordPaper 为自签名子进程，macOS 隐私沙盒仍可能拦截直接读取 <b>Apple 播客容器</b></span></li>
+               <li><span class="perm-step-num">2</span><span>最省事方式：点下方 <b>「📂 打开 Apple 播客缓存目录」</b>，把里面的 `.mp3` 直接拖进 WordPaper 窗口即可秒播（支持大文件，无需反复授权）</span></li>`}
         </ol>
         <div class="perm-actions">
-          <button id="btn-open-mac-privacy" class="btn primary perm-cta" type="button">✨ 一键打开设置与访达（只需拖入 WordPaper）→</button>
+          ${isBooks
+            ? `<button id="btn-open-mac-privacy" class="btn primary perm-cta" type="button">✨ 一键打开设置与访达（只需拖入 WordPaper）→</button>`
+            : `<button id="btn-open-podcast-cache" class="btn primary perm-cta" type="button">📂 打开 Apple 播客缓存目录（拖入 MP3 即播）→</button>`}
           <div class="perm-sub-actions">
-            <button id="btn-perm-rescan" class="btn small soft" type="button">↻ 拖完已授权，重新扫描</button>
+            ${isBooks ? '' : `<button id="btn-open-mac-privacy" class="btn small ghost" type="button">⚙️ 打开系统权限设置</button>`}
+            <button id="btn-perm-rescan" class="btn small soft" type="button">↻ 重新扫描</button>
             <button id="btn-perm-local" class="btn small ghost" type="button">${localBtnLabel}</button>
           </div>
         </div>
       </div>
     `;
+    const podCacheBtn = $('#btn-open-podcast-cache', listEl);
+    if (podCacheBtn) {
+      podCacheBtn.addEventListener('click', async () => {
+        try {
+          await apiJson('/api/media/open-podcast-cache', { method: 'POST', body: {} });
+          toast('已在访达打开 Apple 播客缓存目录，直接把 .mp3 拖进 WordPaper 窗口即可播放');
+        } catch (err) {
+          toast(err.message || '打开目录失败');
+        }
+      });
+    }
     const openBtn = $('#btn-open-mac-privacy', listEl);
     if (openBtn) {
       openBtn.addEventListener('click', async () => {
@@ -980,30 +997,7 @@
       e.target.value = '';
       if (!file) return;
       try {
-        const isSub = /\.(srt|vtt|ttml|lrc|txt)$/i.test(file.name);
-        const body = {
-          source: 'local',
-          title: file.name,
-          vocabLibrary: currentVocabLibrary(),
-          targetLang: $('#sel-podcast-lang')?.value || 'zh',
-        };
-        if (isSub) {
-          body.subtitleText = await file.text();
-          body.subtitleFileName = file.name;
-        } else {
-          if (file.size > 24 * 1024 * 1024) throw new Error('单次上传音频请小于 24MB，或直接从 Apple 播客本机缓存导入（不限大小）');
-          toast(`正在导入音频 ${file.name}…`);
-          body.audioBase64 = await readFileAsBase64(file);
-          body.audioFileName = file.name;
-        }
-        const res = await apiJson('/api/media/podcasts/import', { method: 'POST', body });
-        await loadPodcasts();
-        await selectPodcast(res.podcast.id);
-        if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) {
-          openVocabModal(res.podcast.title, res.vocabMatch);
-        } else {
-          toast(`已导入播客《${res.podcast.title}》`);
-        }
+        await importPodcastFile(file);
       } catch (err) {
         toast(err.message || '导入播客失败');
       }
@@ -1141,30 +1135,43 @@
       openVocabModal(activePodcast.title, activePodcastVocab);
       return;
     }
-    const body = {
-      source: 'local',
-      title: file.name,
+    if (isSub) {
+      const res = await apiJson('/api/media/podcasts/import', {
+        method: 'POST',
+        body: {
+          source: 'local',
+          title: file.name,
+          subtitleText: await file.text(),
+          subtitleFileName: file.name,
+          vocabLibrary: currentVocabLibrary(),
+          targetLang: $('#sel-podcast-lang')?.value || 'zh',
+        },
+      });
+      setChannel('podcast');
+      await loadPodcasts();
+      await selectPodcast(res.podcast.id);
+      if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) openVocabModal(res.podcast.title, res.vocabMatch);
+      else toast(`已导入播客字幕《${res.podcast.title}》`);
+      return;
+    }
+    // Binary stream upload supports large podcast MP3s (up to 220MB) with zero base64 bloat
+    toast(`正在导入音频 ${file.name}…`);
+    const q = new URLSearchParams({
+      name: file.name,
       vocabLibrary: currentVocabLibrary(),
       targetLang: $('#sel-podcast-lang')?.value || 'zh',
-    };
-    if (isSub) {
-      body.subtitleText = await file.text();
-      body.subtitleFileName = file.name;
-    } else {
-      if (file.size > 24 * 1024 * 1024) throw new Error('单次拖入音频请小于 24MB，或授权后从 Apple 播客直接读取');
-      toast(`正在导入音频 ${file.name}…`);
-      body.audioBase64 = await readFileAsBase64(file);
-      body.audioFileName = file.name;
-    }
-    const res = await apiJson('/api/media/podcasts/import', { method: 'POST', body });
+    });
+    const uploadRes = await fetch(`/api/media/podcasts/upload?${q.toString()}`, {
+      method: 'POST',
+      headers: csrfHeaders(false),
+      body: file,
+    });
+    const res = await uploadRes.json().catch(() => ({}));
+    if (!uploadRes.ok) throw new Error(res.error || `音频上传失败 (${uploadRes.status})`);
     setChannel('podcast');
     await loadPodcasts();
     await selectPodcast(res.podcast.id);
-    if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) {
-      openVocabModal(res.podcast.title, res.vocabMatch);
-    } else {
-      toast(`已导入播客《${res.podcast.title}》`);
-    }
+    toast(`已导入播客《${res.podcast.title}》`);
   }
 
   function bindGlobalDropZone() {

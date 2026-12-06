@@ -152,7 +152,7 @@ const handleModel = require('./lib/model-routes').createModelRoutes({
   storage, upstream, mirroring, mode: MODE, requireSession, requireCsrf, readJson, json,
 });
 const handleMedia = require('./lib/media/media-routes').createMediaRoutes({
-  dataDir: DATA_DIR, storage, mode: MODE, isSameMachineRequest, requestSession, requireCsrf, readBody, json,
+  dataDir: DATA_DIR, storage, upstream, mirroring, mode: MODE, isSameMachineRequest, requestSession, requireCsrf, readBody, json,
 });
 const handleDeviceAuth = require('./lib/device-auth').createDeviceAuth({
   storage, upstream, desktopCloud, json, readJson, requireOrigin, requireCsrf, requireSession,
@@ -290,6 +290,12 @@ const COMPANION_METHODS = new Map([
   ['/pet-page.php', new Set(['POST'])],
   ['/pet-sync.php', new Set(['POST'])],
   ['/pet-subtitle.php', new Set(['POST'])],
+  ['/pet-studio.json', new Set(['GET'])],
+  ['/pet-pack-asset.php', new Set(['GET', 'HEAD'])],
+  ['/pet-pack-export.json', new Set(['GET'])],
+  ['/pet-studio-settings.php', new Set(['POST'])],
+  ['/pet-studio-pack.php', new Set(['POST'])],
+  ['/pet-studio-test.php', new Set(['POST'])],
   ['/pet-memory-events.json', new Set(['GET'])],
   ['/pet-current.json', new Set(['GET'])],
   ['/next.php', new Set(['POST'])],

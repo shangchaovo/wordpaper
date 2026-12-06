@@ -30,7 +30,7 @@ if (window.GuestWorkspace?.selected()) {
 <link rel="stylesheet" href="css/motion.css?v=20261206b">
 <link rel="stylesheet" href="css/liquid-glass.css?v=20261206b">
 <link rel="stylesheet" href="css/library.css?v=20261206b">
-<link rel="stylesheet" href="css/workspace.css?v=20261206e">
+<link rel="stylesheet" href="css/workspace.css?v=20261206f">
 <link rel="stylesheet" href="css/account-glass.css?v=20261206b">
 </head>
 <body>
@@ -490,6 +490,7 @@ if (window.GuestWorkspace?.selected()) {
           </label>
         </div>
         <div class="pet-dock-actions">
+          <button id="btn-pet-studio" class="btn" type="button" hidden>🎨 桌宠工坊</button>
           <button id="btn-pet-shortcuts" class="btn" type="button" hidden>快捷键设置</button>
           <button id="btn-pet-memory" class="btn pet-memory-shortcut" type="button">记忆本 <span id="pet-memory-badge" hidden>0</span></button>
           <button id="btn-pet-dock" class="btn pet-dock-main" type="button">召唤小词灵 ↗</button>
@@ -707,7 +708,10 @@ if (window.GuestWorkspace?.selected()) {
   <form id="model-form" class="model-form">
     <label for="model-protocol">接口格式</label>
     <select id="model-protocol"><option value="openai">OpenAI 兼容（含 DeepSeek）</option><option value="anthropic">Anthropic Messages（Claude）</option></select>
-    <div class="account-actions"><button id="model-deepseek" class="btn" type="button">填入 DeepSeek 官方配置</button></div>
+    <div class="account-actions">
+      <button id="model-magpie" class="btn soft" type="button">🐦 一键直连本机 Magpie</button>
+      <button id="model-deepseek" class="btn" type="button">填入 DeepSeek 官方配置</button>
+    </div>
     <label for="model-base-url">接口地址（Base URL）</label>
     <input id="model-base-url" type="url" required maxlength="2048" placeholder="https://api.deepseek.com" autocomplete="off" spellcheck="false">
     <label for="model-name">模型名称</label>
@@ -936,6 +940,92 @@ if (window.GuestWorkspace?.selected()) {
   </div>
 </div>
 
+<!-- ============ 自定义桌宠工坊（参考 Codex 桌宠：形象导入 / 动作组合 / 行为设置） ============ -->
+<div id="pet-studio-modal" class="modal-overlay" hidden>
+  <div class="modal-card pet-studio-card" role="dialog" aria-modal="true" aria-labelledby="pet-studio-title">
+    <div class="modal-head">
+      <div>
+        <h2 id="pet-studio-title">🎨 桌宠工坊 · 自定义形象与动作</h2>
+        <p class="hint" style="margin:2px 0 0">支持导入自定义精灵表 / 单图角色、编排事件动作组合、导入导出完整宠物包 JSON。</p>
+      </div>
+      <button id="btn-close-pet-studio" class="modal-close" type="button" title="关闭">✕</button>
+    </div>
+    <div id="pet-studio-tabs" class="channel-tabs" role="tablist">
+      <button type="button" class="channel-tab on" role="tab" aria-selected="true" data-pet-tab="packs">形象与导入</button>
+      <button type="button" class="channel-tab" role="tab" aria-selected="false" data-pet-tab="combos">动作组合</button>
+      <button type="button" class="channel-tab" role="tab" aria-selected="false" data-pet-tab="behavior">行为与台词</button>
+    </div>
+
+    <div id="pet-studio-pane-packs" class="pet-studio-pane">
+      <div id="pet-pack-grid" class="pet-pack-grid"></div>
+      <div class="pet-import-box">
+        <div class="pet-import-head">
+          <strong>导入自定义形象（支持单图 1×1 或多帧精灵表）</strong>
+          <label class="btn small ghost media-file-btn">
+            <input id="file-pet-pack-json" type="file" accept=".json">
+            📦 导入宠物包 / 动作 JSON
+          </label>
+        </div>
+        <div class="pet-import-grid">
+          <label class="media-mini-field">
+            <span>形象名称</span>
+            <input id="inp-pet-pack-name" type="text" placeholder="如：像素小猫 / 派大星换装">
+          </label>
+          <label class="media-mini-field">
+            <span>精灵列 × 行（单图填 1 × 1）</span>
+            <div class="inline">
+              <input id="inp-pet-cols" type="number" min="1" max="16" value="1"> ×
+              <input id="inp-pet-rows" type="number" min="1" max="16" value="1">
+            </div>
+          </label>
+        </div>
+        <div class="media-action-row">
+          <label class="btn small soft media-file-btn">
+            <input id="file-pet-image" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+            🖼️ 选择 PNG / 精灵表
+          </label>
+          <img id="pet-upload-preview" class="pet-upload-preview" alt="预览" hidden>
+          <button id="btn-pet-import-image" class="btn small primary" type="button">导入并启用形象</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="pet-studio-pane-combos" class="pet-studio-pane" hidden>
+      <div id="pet-combo-list" class="pet-combo-list"></div>
+      <div class="media-action-row" style="justify-content:space-between">
+        <div class="media-action-row">
+          <button id="btn-pet-combos-export" class="btn small ghost" type="button">导出动作 JSON</button>
+          <button id="btn-pet-combos-reset" class="btn small ghost" type="button">恢复默认动作</button>
+        </div>
+        <button id="btn-pet-combos-save" class="btn small primary" type="button">保存并同步桌面</button>
+      </div>
+    </div>
+
+    <div id="pet-studio-pane-behavior" class="pet-studio-pane" hidden>
+      <div class="pet-behavior-grid">
+        <label class="row"><span>桌宠显示大小 <b id="val-pet-size">190px</b></span><input id="inp-pet-size" type="range" min="110" max="360" step="10" value="190"></label>
+        <label class="row"><span>桌面自由散步</span><input id="chk-pet-roam" type="checkbox" checked></label>
+        <label class="row"><span>散步决策间隔 (秒)</span><input id="inp-pet-roam-int" type="number" min="3" max="60" value="11"></label>
+        <label class="row"><span>自动弹出单词抽查</span><input id="chk-pet-quiz-auto" type="checkbox" checked></label>
+        <label class="row"><span>抽查间隔 (分钟)</span><input id="inp-pet-quiz-min" type="number" min="1" max="30" value="5"></label>
+        <label class="row"><span>未学习「委屈」触发 (分钟)</span><input id="inp-pet-sad-min" type="number" min="1" max="120" value="5"></label>
+        <label class="row"><span>未学习「生气」触发 (分钟)</span><input id="inp-pet-angry-min" type="number" min="2" max="240" value="15"></label>
+      </div>
+      <label class="media-mini-field">
+        <span>委屈提醒台词（每行一条）</span>
+        <textarea id="txt-pet-sad-lines" rows="2"></textarea>
+      </label>
+      <label class="media-mini-field">
+        <span>生气提醒台词（每行一条）</span>
+        <textarea id="txt-pet-angry-lines" rows="2"></textarea>
+      </label>
+      <div class="media-action-row" style="justify-content:flex-end">
+        <button id="btn-pet-behavior-save" class="btn small primary" type="button">保存行为与台词</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast"></div>
 
 <!-- ?v= busts browser cache — bump after any js/ change -->
@@ -952,11 +1042,12 @@ if (window.GuestWorkspace?.selected()) {
 <script src="js/engine.js?v=20260816a"></script>
 <script src="js/patrick-shortcuts.js?v=20261030-mastery-examples"></script>
 <script src="js/pet-shortcut-settings.js?v=20261124-guest"></script>
-<script src="js/model-settings.js?v=20261030-mastery-examples"></script>
+<script src="js/model-settings.js?v=20261206f"></script>
 <script src="js/speech-settings.js?v=20261120b"></script>
 <script src="js/local-google.js?v=20261123-local-google"></script>
-<script src="js/media-channels.js?v=20261206e"></script>
-<script src="js/app.js?v=20261206c"></script>
+<script src="js/media-channels.js?v=20261206f"></script>
+<script src="js/pet-studio.js?v=20261206f"></script>
+<script src="js/app.js?v=20261206f"></script>
 <script src="js/support.js?v=20260814a"></script>
 </body>
 </html>

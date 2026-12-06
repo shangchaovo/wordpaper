@@ -1599,3 +1599,112 @@ body:not(.layout-editing) .app .workbench.right-empty > .panel-right {
 }
 .global-drop-card strong { font-size: 16px; color: var(--ink); }
 .global-drop-card span { font-size: 12.5px; color: var(--sub); line-height: 1.5; }
+
+/* ==========================================================================
+   Phase 2.3: Custom Pet Studio Modal (Packs / Action Combos / Behavior)
+   ========================================================================== */
+.pet-studio-card {
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(82vh, 720px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pet-studio-pane {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+.pet-studio-pane[hidden] { display: none !important; }
+.pet-pack-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 9px;
+}
+.pet-pack-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--lg-recess, rgba(0, 0, 0, .03));
+}
+.pet-pack-card.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.pet-pack-thumb {
+  display: grid;
+  place-items: center;
+  height: 82px;
+  border-radius: 10px;
+  background: var(--lg-solid, var(--paper));
+  border: 1px solid var(--line);
+}
+.pet-pack-info strong { display: block; font-size: 13px; color: var(--ink); }
+.pet-pack-info span { display: block; font-size: 11px; color: var(--sub); margin-top: 2px; }
+.pet-pack-actions { display: flex; align-items: center; gap: 6px; }
+.pet-pack-actions .rem-del { margin-left: auto; }
+.pet-import-box {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px dashed var(--line-strong);
+  background: var(--lg-recess, rgba(0, 0, 0, .02));
+}
+.pet-import-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pet-import-head strong { font-size: 12.5px; color: var(--ink); }
+.pet-import-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 0.8fr;
+  gap: 8px;
+}
+.pet-upload-preview {
+  height: 36px;
+  width: 36px;
+  object-fit: contain;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--lg-solid, var(--paper));
+}
+.pet-combo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pet-combo-card {
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: var(--lg-recess, rgba(0, 0, 0, .03));
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.pet-combo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.pet-combo-head strong { font-size: 13px; color: var(--ink); }
+.pet-combo-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.pet-behavior-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

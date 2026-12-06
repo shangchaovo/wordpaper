@@ -71,6 +71,34 @@
       key.value = ''; key.focus();
       say('已填入 DeepSeek 官方地址和模型，请填写该平台的 API Key 后验证绑定。');
     });
+    const magpieBtn = $('model-magpie');
+    if (magpieBtn) {
+      magpieBtn.addEventListener('click', async () => {
+        if (busy) return;
+        const current = ++generation;
+        busy = true;
+        dialog.querySelectorAll('input, select, button').forEach(el => { el.disabled = true; });
+        say('正在检测并直连本机 Magpie 模型…');
+        try {
+          const response = await fetch('/api/media/bind-local-magpie', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': Store.csrfToken() },
+            body: '{}',
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.error || '未能连接本机 Magpie 模型');
+          if (current !== generation) return;
+          render({ configured: true, protocol: 'openai', baseUrl: data.baseUrl || '', model: data.model || '' });
+          say(data.message || '已一键直连本机 Magpie 模型 ✓');
+        } catch (error) {
+          if (current === generation) say(error.message, true);
+        } finally {
+          busy = false;
+          dialog.querySelectorAll('input, select, button').forEach(el => { el.disabled = false; });
+          $('model-remove').disabled = !configured;
+        }
+      });
+    }
     $('model-form').addEventListener('submit', event => { event.preventDefault(); run('PUT'); });
     $('model-test').addEventListener('click', () => run('POST', '/test'));
     $('model-remove').addEventListener('click', () => run('DELETE'));

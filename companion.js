@@ -1066,16 +1066,29 @@ function exampleForWord(library, word, index = 0, userId = CFG.srsUserId) {
 const PATRICK_POS_PATH = path.join(RUNTIME_ROOT, 'patrick-position.json');
 const patrickIdle = require('./lib/patrick-idle');
 const patrickShortcuts = require('./js/patrick-shortcuts');
+const petStudio = require('./lib/pet-studio').createPetStudio(RUNTIME_ROOT, {
+  sheet: PATRICK_SHEET,
+  sheetFlip: PATRICK_SHEET_FLIP,
+  masks: path.join(ROOT, 'assets', 'patrick', 'skin-masks.json'),
+});
 
 function buildPatrickJXA(opts) {
+  const studio = petStudio.loadStudioState();
+  const pack = petStudio.getPack(studio.activePackId);
   const meta = {
-    cell: PATRICK_CELL, frame: PATRICK_FRAME,
+    cell: pack.cell || PATRICK_CELL, frame: pack.frameMap || PATRICK_FRAME,
     W: opts.W, H: opts.H, port: CFG.port, ownerPid: process.pid,
-    frameNames: opts.frameNames,
-    sheetPath: PATRICK_SHEET, sheetFlipPath: PATRICK_SHEET_FLIP,
+    frameNames: pack.frameMap || opts.frameNames,
+    sheetPath: pack.sheetPath || PATRICK_SHEET,
+    sheetFlipPath: pack.flipSheetPath || PATRICK_SHEET_FLIP,
     posFile: PATRICK_POS_PATH, closeFile: PET_CLOSED_PATH,
     idleFile: path.join(RUNTIME_ROOT, 'patrick-idle.json'),
-    idleMasksPath: path.join(ROOT, 'assets', 'patrick', 'skin-masks.json'),
+    idleMasksPath: pack.masksPath || '',
+    idleSadMs: (studio.idleSadMinutes || 5) * 60000,
+    idleAngryMs: (studio.idleAngryMinutes || 15) * 60000,
+    sadLines: studio.sadLines,
+    angryLines: studio.angryLines,
+    actionCombos: studio.actionCombos,
     words: opts.words,
     statusUrl: 'http://127.0.0.1:' + CFG.port + '/pet-word-status.json',
     statusBubblePng: path.join(os.tmpdir(), `dw_status_bubble-${process.pid}.png`),
@@ -2365,6 +2378,26 @@ function run(argv){
             // ms 毫秒后由 hideResultTimer 撤卡恢复散步。
             bubble = c.lines ? { lines: c.lines, until: Date.now() + (c.ms || 2600) } : null;
             st.quizResultHideAt = c.hold ? 0 : Date.now() + (c.ms || 2600);
+            grip.setNeedsDisplay(true);
+          } else if (c.cmd === 'combo') {
+            var seqNames = Array.isArray(c.frames) && c.frames.length ? c.frames : ['wave0', 'wave1', 'idle0'];
+            var seqIdx = seqNames.map(function (k) { return FR[k] != null ? FR[k] : FR.idle0; });
+            var interval = Math.max(60, Math.min(1200, Number(c.intervalMs) || 180));
+            st.mode = 'idle'; st.idleHoldUntil = Date.now() + Math.max(2400, seqIdx.length * interval + 900);
+            playSeq(seqIdx, interval, true, null);
+            if (c.effect === 'sparkle') {
+              st.fx = { kind: 'correct', start: Date.now(), dur: 1100 };
+              st.fxParticles = [];
+              for (var spi = 0; spi < 10; spi++) {
+                var sang = -Math.PI / 2 + (spi - 4.5) * 0.36;
+                st.fxParticles.push({ dx: Math.cos(sang) * 44, dy: Math.sin(sang) * 38, size: 5.5, alpha: 0.9, r: 1, g: 0.85, b: 0.35 });
+              }
+            } else if (c.effect === 'shake') {
+              st.shakeUntil = Date.now() + 520;
+            } else if (c.effect === 'bounce') {
+              st.mode = 'jump'; st.jumpStart = Date.now(); st.jumpY0 = y;
+            }
+            if (c.lines) bubble = { lines: c.lines, until: Date.now() + (c.ms || 4200) };
             grip.setNeedsDisplay(true);
           } else if (c.cmd === 'pose') {
             st.mode = 'idle'; st.idleHoldUntil = Date.now() + (c.ms || 2500);
@@ -7406,6 +7439,124 @@ const server = http.createServer((req, res) => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: Boolean(text), answer: text, word, error: error?.message }));
       }, { userId: modelAccount(req) });
+    });
+  }
+  // 桌宠工坊: 读取当前形象包、行为参数与动作组合
+  if (url === '/pet-studio.json') {
+    const studio = petStudio.loadStudioState();
+    const packs = petStudio.listPacks().map(p => ({
+      id: p.id, name: p.name, author: p.author, builtIn: p.builtIn,
+      cols: p.cell.cols, rows: p.cell.rows, cellW: p.cell.w, cellH: p.cell.h,
+      frameMap: p.frameMap,
+      previewUrl: `pet-pack-asset.php?id=${encodeURIComponent(p.id)}&t=${p.createdAt || 1}`,
+    }));
+    const sz = state.patrickSize && Number(state.patrickSize.w) ? state.patrickSize : PATRICK_DEFAULT;
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({
+      ok: true,
+      studio,
+      packs,
+      behavior: {
+        petMode: CFG.petMode,
+        petSize: Math.round(Number(sz.w) || PATRICK_DEFAULT.w),
+        petRoam: CFG.petRoam !== false,
+        petRoamInterval: Number(CFG.petRoamInterval) || 11,
+        quizAutoStart: CFG.quizAutoStart !== false,
+        quizIntervalSec: Number(CFG.quizIntervalSec) || 300,
+      },
+      frameKeys: Object.keys(petStudio.DEFAULT_FRAME_MAP),
+    }));
+  }
+  if (url === '/pet-pack-asset.php') {
+    let id = 'patrick';
+    try { id = new URL(req.url, 'http://localhost').searchParams.get('id') || 'patrick'; } catch {}
+    const pack = petStudio.getPack(id);
+    if (!pack || !pack.sheetPath || !fs.existsSync(pack.sheetPath)) {
+      res.writeHead(404); return res.end();
+    }
+    res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-cache' });
+    return fs.createReadStream(pack.sheetPath).pipe(res);
+  }
+  if (url === '/pet-pack-export.json') {
+    let id = 'patrick';
+    try { id = new URL(req.url, 'http://localhost').searchParams.get('id') || 'patrick'; } catch {}
+    const exported = petStudio.exportPackJson(id);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify(exported, null, 2));
+  }
+  if (url === '/pet-studio-settings.php') {
+    if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+    if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
+    return readBody(req, body => {
+      let payload = {};
+      try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch { res.writeHead(400); return res.end(JSON.stringify({ ok: false, error: 'invalid json' })); }
+      const studio = petStudio.saveStudioState(payload.resetCombos ? Object.assign({}, payload, { actionCombos: petStudio.DEFAULT_ACTION_COMBOS }) : payload);
+      if (typeof payload.petRoam === 'boolean') CFG.petRoam = payload.petRoam;
+      if (Number.isFinite(Number(payload.petRoamInterval))) CFG.petRoamInterval = Math.max(3, Math.min(60, Math.round(Number(payload.petRoamInterval))));
+      if (typeof payload.quizAutoStart === 'boolean') CFG.quizAutoStart = payload.quizAutoStart;
+      if (Number.isFinite(Number(payload.quizIntervalSec))) CFG.quizIntervalSec = Math.max(60, Math.min(1800, Math.round(Number(payload.quizIntervalSec))));
+      if (Number.isFinite(Number(payload.petSize))) {
+        const w = Math.max(PATRICK_MIN, Math.min(PATRICK_MAX, Math.round(Number(payload.petSize))));
+        const pack = petStudio.getPack(studio.activePackId);
+        const aspect = (pack.cell.h || 208) / Math.max(1, pack.cell.w || 192);
+        state.patrickSize = { w, h: Math.max(PATRICK_MIN, Math.min(PATRICK_MAX, Math.round(w * aspect))) };
+      }
+      saveConfig(); saveState();
+      if (patrickVisible) startPatrickPet();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, studio }));
+    });
+  }
+  if (url === '/pet-studio-pack.php') {
+    if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+    if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
+    let action = 'import', delId = '';
+    try {
+      const sp = new URL(req.url, 'http://localhost').searchParams;
+      action = sp.get('action') || 'import';
+      delId = sp.get('id') || '';
+    } catch {}
+    if (action === 'delete') {
+      const deleted = petStudio.deletePack(delId);
+      if (deleted && patrickVisible) startPatrickPet();
+      res.writeHead(deleted ? 200 : 400, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: deleted, error: deleted ? undefined : '内置形象无法删除' }));
+    }
+    return readBody(req, body => {
+      let payload = {};
+      try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch { res.writeHead(400); return res.end(JSON.stringify({ ok: false, error: 'invalid json' })); }
+      try {
+        const imported = petStudio.importPack(payload);
+        if (patrickVisible) startPatrickPet();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, pack: imported.pack, studio: imported.studioState }));
+      } catch (err) {
+        res.writeHead(err.status || 400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: err.message || '导入桌宠失败' }));
+      }
+    });
+  }
+  if (url === '/pet-studio-test.php') {
+    if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+    if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
+    return readBody(req, body => {
+      let payload = {};
+      try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
+      const studio = petStudio.loadStudioState();
+      const id = String(payload.comboId || 'onTap');
+      const combo = payload.combo || (studio.actionCombos && studio.actionCombos[id]) || petStudio.DEFAULT_ACTION_COMBOS.onTap;
+      if (patrickVisible) {
+        pushPatrickCmd({
+          cmd: 'combo',
+          frames: combo.frames,
+          intervalMs: combo.intervalMs,
+          effect: combo.effect,
+          lines: [{ text: `✨ 试播动作：${combo.label || id}`, size: 11, bold: true }],
+          ms: 3600,
+        });
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, shown: Boolean(patrickVisible) }));
     });
   }
   // 播客同步字幕 / 小说联动气泡 + 可选派大星朗读

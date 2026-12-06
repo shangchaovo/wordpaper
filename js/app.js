@@ -2989,7 +2989,7 @@
   let petStatusSeq = 0, petMutation = false, confirmedPetMode = '';
   function updatePetInputs() {
     const active = companionUp && companionAction === 'control' && !!confirmedPetMode;
-    const mode = $('#sel-pet-mode'), fx = $('#sel-pet-transition'), shortcuts = $('#btn-pet-shortcuts');
+    const mode = $('#sel-pet-mode'), fx = $('#sel-pet-transition'), shortcuts = $('#btn-pet-shortcuts'), studio = $('#btn-pet-studio');
     if (mode) {
       mode.disabled = !active || petMutation;
       mode.value = active ? confirmedPetMode : '';
@@ -3000,6 +3000,7 @@
     }
     if (fx) fx.closest('label').hidden = !active || confirmedPetMode !== 'card';
     if (shortcuts) shortcuts.hidden = !active || confirmedPetMode !== 'patrick';
+    if (studio) studio.hidden = !active || confirmedPetMode !== 'patrick';
     const toggle = $('#btn-pet-toggle');
     if (toggle) toggle.disabled = !active || petMutation;
   }
@@ -4030,6 +4031,7 @@
         },
       });
     }
+    if (window.PetStudio) window.PetStudio.init({ toast });
     window.Engine.markDay();
     if (!window.Store.read('dragHint', false)) {
       setTimeout(() => toast('按住预览里的单词块 / 提醒块 / 自定义文字，可以直接拖到任意位置'), 1500);
