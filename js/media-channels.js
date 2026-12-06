@@ -992,6 +992,38 @@
         }
         return;
       }
+      const urlBar = document.createElement('div');
+      urlBar.className = 'media-url-grab';
+      urlBar.style.marginBottom = '10px';
+      urlBar.innerHTML = `
+        <input id="inp-podcast-url-direct" type="url" placeholder="也可粘贴 Apple 播客单集链接 / 小宇宙 / RSS 地址（https://...）">
+        <button id="btn-podcast-fetch-url-direct" class="btn small primary" type="button">抓取链接</button>
+      `;
+      list.appendChild(urlBar);
+      $('#btn-podcast-fetch-url-direct', urlBar)?.addEventListener('click', async () => {
+        const inp = $('#inp-podcast-url-direct', urlBar);
+        const btn = $('#btn-podcast-fetch-url-direct', urlBar);
+        const url = (inp && inp.value || '').trim();
+        if (!url) return toast('请先粘贴播客单集链接或 RSS 地址');
+        btn.disabled = true; btn.textContent = '抓取中…';
+        try {
+          const res = await apiJson('/api/media/podcasts/fetch-url', {
+            method: 'POST',
+            body: { url, vocabLibrary: currentVocabLibrary(), targetLang: $('#sel-podcast-lang')?.value || 'zh' },
+          });
+          modal.hidden = true;
+          setChannel('podcast');
+          await loadPodcasts();
+          await selectPodcast(res.podcast.id);
+          if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) openVocabModal(res.podcast.title, res.vocabMatch);
+          else toast(res.transcriptFetched ? `已抓取《${res.podcast.title}》与 ${res.cues.length} 句官方字幕 ✓` : `已导入《${res.podcast.title}》，可一键 Whisper 自动提取字幕`);
+        } catch (err) {
+          toast(err.message || '抓取失败');
+        } finally {
+          btn.disabled = false; btn.textContent = '抓取链接';
+        }
+      });
+
       const toolbar = document.createElement('div');
       toolbar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:12px;color:var(--ink-soft)';
       const cachedCount = episodes.filter(e => e.hasTranscript).length;
