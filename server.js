@@ -151,6 +151,9 @@ const handleMini = require('./lib/mini-routes').createMiniRoutes({
 const handleModel = require('./lib/model-routes').createModelRoutes({
   storage, upstream, mirroring, mode: MODE, requireSession, requireCsrf, readJson, json,
 });
+const handleMedia = require('./lib/media/media-routes').createMediaRoutes({
+  dataDir: DATA_DIR, storage, mode: MODE, isSameMachineRequest, requestSession, requireCsrf, readBody, json,
+});
 const handleDeviceAuth = require('./lib/device-auth').createDeviceAuth({
   storage, upstream, desktopCloud, json, readJson, requireOrigin, requireCsrf, requireSession,
   requestSession, authRateAllowed, expectedOrigin, oauthProviderConfigured, newSession,
@@ -286,6 +289,7 @@ const COMPANION_METHODS = new Map([
   ['/pet-size.php', new Set(['HEAD', 'POST'])],
   ['/pet-page.php', new Set(['POST'])],
   ['/pet-sync.php', new Set(['POST'])],
+  ['/pet-subtitle.php', new Set(['POST'])],
   ['/pet-memory-events.json', new Set(['GET'])],
   ['/pet-current.json', new Set(['GET'])],
   ['/next.php', new Set(['POST'])],
@@ -1505,6 +1509,10 @@ async function handle(req, res) {
   }
   if (['/api/account/model', '/api/account/model/test', '/api/ai/chat'].includes(pathname)) {
     await handleModel(req, res, pathname);
+    return;
+  }
+  if (pathname.startsWith('/api/media/')) {
+    await handleMedia(req, res, pathname);
     return;
   }
   if (pathname === '/api/account' || pathname.startsWith('/api/account/')) {

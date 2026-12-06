@@ -2011,8 +2011,13 @@
 
   function renderOptions(sel, page, extraSettings) {
     const { w, h } = getSize();
+    const mediaState = (!page || page === 'words') && window.MediaChannels ? window.MediaChannels.getWallpaperState() : null;
     return {
-      width: w, height: h, layout: settings.layout, page, theme: THEMES[settings.theme] || THEMES.cream,
+      width: w, height: h, layout: settings.layout,
+      page: mediaState ? mediaState.page : page,
+      novel: mediaState && mediaState.novel ? mediaState.novel : undefined,
+      podcast: mediaState && mediaState.podcast ? mediaState.podcast : undefined,
+      theme: THEMES[settings.theme] || THEMES.cream,
       words: sel.words, reminders: window.Reminders.list(), dateStr: sel.dateStr,
       settings: Object.assign({}, settings, { bgImage: bgImageEl }, extraSettings),
       minutesUntil: t => window.Reminders.minutesUntil(t),
@@ -2059,9 +2064,14 @@
   }
 
   function updateMeta(sel) {
+    const { w, h } = getSize();
+    const mediaState = window.MediaChannels && window.MediaChannels.getWallpaperState();
+    if (mediaState && mediaState.metaLabel) {
+      $('#meta').textContent = `${mediaState.metaLabel} · ${w}×${h}`;
+      return;
+    }
     const lib = LIBRARIES.find(l => l.id === sel.library);
     const libLabel = lib ? lib.name.replace(/\s.*/, '') : sel.library;
-    const { w, h } = getSize();
     $('#meta').textContent = `${sel.dateStr} · ${libLabel} · ${sel.words.length} 个词 · ${w}×${h}`;
   }
 
@@ -3980,6 +3990,46 @@
     startSrsTicker();
     syncPetMemoryEvents();
     syncCompanionLearningContext();
+    if (window.MediaChannels) {
+      window.MediaChannels.init({
+        toast,
+        getLibrary: () => settings && settings.library,
+        onChannelChange: () => {
+          if (lastSel) {
+            paintSelection(lastSel, 'words', '#preview-canvas');
+            updateMeta(lastSel);
+          }
+        },
+        repaintMedia: (pushDesktop) => {
+          if (lastSel) {
+            paintSelection(lastSel, 'words', '#preview-canvas');
+            updateMeta(lastSel);
+            if (pushDesktop) pushCurrentCanvasWallpaper();
+          }
+        },
+        isWordInSrs: (entry) => Boolean(window.Review && entry && entry.word && window.Review.getWord(settings.library, entry)),
+        addWordToSrs: (entry) => {
+          if (!window.Review || !entry || !entry.word) return;
+          const res = window.Review.rememberWord(settings.library, {
+            word: entry.word,
+            phonetic: entry.phonetic || '',
+            pos: entry.pos || '',
+            meaning: entry.meaning || '',
+            example: entry.example || '',
+          });
+          if (res?.action === 'learn') {
+            recordDailyActivity({
+              action: 'learn',
+              library: settings.library,
+              word: entry,
+              at: res.item.learnedAt,
+              activityId: 'learn:' + settings.library + ':' + Review.wordKey(entry),
+            }, Store.isGuest() ? 'guest' : 'web');
+          }
+          updateSrsUI();
+        },
+      });
+    }
     window.Engine.markDay();
     if (!window.Store.read('dragHint', false)) {
       setTimeout(() => toast('按住预览里的单词块 / 提醒块 / 自定义文字，可以直接拖到任意位置'), 1500);

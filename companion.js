@@ -7408,6 +7408,39 @@ const server = http.createServer((req, res) => {
       }, { userId: modelAccount(req) });
     });
   }
+  // 播客同步字幕 / 小说联动气泡 + 可选派大星朗读
+  if (url === '/pet-subtitle.php') {
+    if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+    if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
+    return readBody(req, body => {
+      let payload = {};
+      try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
+      const mode = String(payload.mode || 'podcast');
+      if (mode === 'clear') {
+        if (patrickVisible) pushPatrickCmd({ cmd: 'bubble', lines: [], ms: 100 });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: true }));
+      }
+      const primary = String(payload.primary || '').trim().slice(0, 180);
+      const secondary = String(payload.secondary || '').trim().slice(0, 180);
+      const header = String(payload.header || '').trim().slice(0, 60);
+      const highlights = Array.isArray(payload.highlights) ? payload.highlights.slice(0, 4).map(String) : [];
+      const ms = Math.max(1800, Math.min(30000, Number(payload.ms) || 7500));
+      const lines = [];
+      if (header) lines.push({ text: header, size: 9.5, color: 'sub' });
+      if (primary) lines.push({ text: primary, size: 12, bold: true });
+      if (secondary) lines.push({ text: secondary, size: 10.5, color: 'sub' });
+      if (highlights.length) lines.push({ text: '★ 词书命中：' + highlights.join(' · '), size: 9.5, color: 'accent' });
+      if (patrickVisible && lines.length) {
+        pushPatrickCmd({ cmd: 'bubble', lines, ms });
+      }
+      if (payload.speak && primary) {
+        try { ttsSpeak(String(payload.speakText || primary).slice(0, 220)); } catch {}
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, shown: Boolean(patrickVisible && lines.length) }));
+    });
+  }
   // 形态切换:card ⇄ patrick(卡片 ⭐ / 派大星菜单 / 网页 / 菜单栏共用)
   if (url === '/pet-mode.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }

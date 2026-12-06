@@ -30,7 +30,7 @@ if (window.GuestWorkspace?.selected()) {
 <link rel="stylesheet" href="css/motion.css?v=20261206b">
 <link rel="stylesheet" href="css/liquid-glass.css?v=20261206b">
 <link rel="stylesheet" href="css/library.css?v=20261206b">
-<link rel="stylesheet" href="css/workspace.css?v=20261206b">
+<link rel="stylesheet" href="css/workspace.css?v=20261206c">
 <link rel="stylesheet" href="css/account-glass.css?v=20261206b">
 </head>
 <body>
@@ -247,9 +247,15 @@ if (window.GuestWorkspace?.selected()) {
 
       <section id="module-library" class="card module-card">
         <div class="card-head">
-          <h2><span class="h-emoji"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg></span>选一个词库</h2>
+          <h2><span class="h-emoji"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg></span>内容与词库</h2>
           <button id="btn-open-import" class="btn small soft" type="button"><svg class="ic" aria-hidden="true"><use href="#i-import"/></svg>导入</button>
         </div>
+        <div id="content-channel-tabs" class="channel-tabs" role="tablist" aria-label="内容频道">
+          <button type="button" class="channel-tab on" role="tab" aria-selected="true" data-channel="words">单词</button>
+          <button type="button" class="channel-tab" role="tab" aria-selected="false" data-channel="novel">小说</button>
+          <button type="button" class="channel-tab" role="tab" aria-selected="false" data-channel="podcast">播客</button>
+        </div>
+        <div id="channel-words-panel" class="channel-panel">
         <div class="lib-search">
           <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
           <input id="library-filter" type="search" placeholder="搜索词书、语言或考试" autocomplete="off" aria-label="搜索词书">
@@ -275,6 +281,130 @@ if (window.GuestWorkspace?.selected()) {
           <span class="count-field"><input id="inp-count" type="number" min="1" max="36" step="1" value="6" inputmode="numeric"><em>词</em></span>
         </label>
         <p id="count-hint" class="input-hint">8 词起自动使用双列均分；多词数量会校正为偶数。</p>
+        </div>
+
+        <!-- ============ 小说阅读与双语壁纸频道 ============ -->
+        <div id="channel-novel-panel" class="channel-panel" hidden>
+          <div class="media-import-bar">
+            <button id="btn-novel-apple-books" class="btn small soft" type="button">📚 Apple 图书</button>
+            <label class="btn small ghost media-file-btn">
+              <input id="file-novel-import" type="file" accept=".txt,.epub">
+              📄 TXT / EPUB
+            </label>
+          </div>
+          <div id="novel-shelf" class="media-list"></div>
+          <div id="novel-reader-controls" class="media-deck" hidden>
+            <div class="media-deck-head">
+              <strong id="novel-active-title">未选择小说</strong>
+              <button id="btn-novel-vocab-hits" class="chip media-vocab-chip" type="button">词书命中 0</button>
+            </div>
+            <div class="media-pager">
+              <button id="btn-novel-prev" class="btn small ghost" type="button">‹ 上一页</button>
+              <span id="novel-page-label" class="media-page-label">1 / 1</span>
+              <button id="btn-novel-next" class="btn small ghost" type="button">下一页 ›</button>
+            </div>
+            <div class="media-control-grid">
+              <label class="media-mini-field">
+                <span>壁纸展示</span>
+                <select id="sel-novel-mode">
+                  <option value="original">单语原版</option>
+                  <option value="target">单语目标语</option>
+                  <option value="bilingual">双语对照</option>
+                </select>
+              </label>
+              <label class="media-mini-field">
+                <span>目标语言</span>
+                <select id="sel-novel-lang">
+                  <option value="en">英语 English</option>
+                  <option value="zh">中文 简体</option>
+                  <option value="ja">日语 日本語</option>
+                  <option value="ko">韩语 한국어</option>
+                  <option value="fr">法语 Français</option>
+                  <option value="es">西语 Español</option>
+                  <option value="de">德语 Deutsch</option>
+                </select>
+              </label>
+            </div>
+            <div class="media-action-row">
+              <button id="btn-novel-translate" class="btn small soft" type="button">✨ 翻译本页</button>
+              <button id="btn-novel-translate-batch" class="btn small ghost" type="button">预翻 5 页</button>
+              <button id="btn-novel-patrick" class="btn small ghost" type="button">⭐ 派大星朗读</button>
+            </div>
+            <div id="novel-live-text" class="media-interactive-text" aria-live="polite"></div>
+            <div id="media-lookup-card" class="media-lookup-card" hidden>
+              <div class="media-lookup-head">
+                <strong id="lookup-word"></strong>
+                <span id="lookup-phonetic" class="muted"></span>
+                <button id="btn-lookup-close" class="rem-del" type="button" aria-label="关闭查词">×</button>
+              </div>
+              <p id="lookup-meaning" class="media-lookup-meaning"></p>
+              <div class="media-action-row">
+                <button id="btn-lookup-speak" class="btn small ghost" type="button">🔊 派大星朗读</button>
+                <button id="btn-lookup-add-srs" class="btn small primary" type="button">+ 加入记忆本</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ============ 播客播放与派大星同步字幕频道 ============ -->
+        <div id="channel-podcast-panel" class="channel-panel" hidden>
+          <div class="media-import-bar">
+            <button id="btn-podcast-apple" class="btn small soft" type="button">🎙️ Apple 播客</button>
+            <label class="btn small ghost media-file-btn">
+              <input id="file-podcast-import" type="file" accept=".mp3,.m4a,.wav,.aac,.ogg,.srt,.vtt,.ttml,.lrc">
+              🎵 本地音频/字幕
+            </label>
+          </div>
+          <div id="podcast-list" class="media-list"></div>
+          <div id="podcast-player-deck" class="media-deck" hidden>
+            <div class="media-deck-head">
+              <strong id="podcast-active-title">未选择播客</strong>
+              <button id="btn-podcast-vocab-hits" class="chip media-vocab-chip" type="button">词书命中 0</button>
+            </div>
+            <audio id="podcast-audio" class="podcast-audio" controls preload="metadata"></audio>
+            <div class="media-control-grid">
+              <label class="media-mini-field">
+                <span>字幕显示</span>
+                <select id="sel-podcast-mode">
+                  <option value="bilingual">双语字幕</option>
+                  <option value="original">仅原声字幕</option>
+                  <option value="target">仅目标语言</option>
+                </select>
+              </label>
+              <label class="media-mini-field">
+                <span>目标语言</span>
+                <select id="sel-podcast-lang">
+                  <option value="zh">中文 简体</option>
+                  <option value="en">英语 English</option>
+                  <option value="ja">日语 日本語</option>
+                  <option value="ko">韩语 한국어</option>
+                  <option value="fr">法语 Français</option>
+                  <option value="es">西语 Español</option>
+                  <option value="de">德语 Deutsch</option>
+                </select>
+              </label>
+            </div>
+            <div class="media-action-row">
+              <label class="media-inline-check"><input id="chk-podcast-patrick" type="checkbox" checked> 派大星同步字幕</label>
+              <select id="sel-podcast-rate" class="media-rate-select" aria-label="倍速">
+                <option value="0.8">0.8×</option>
+                <option value="1" selected>1.0×</option>
+                <option value="1.25">1.25×</option>
+                <option value="1.5">1.5×</option>
+              </select>
+            </div>
+            <div class="media-action-row">
+              <button id="btn-podcast-translate" class="btn small soft" type="button">✨ 预翻译字幕</button>
+              <label class="btn small ghost media-file-btn">
+                <input id="file-podcast-sub" type="file" accept=".srt,.vtt,.ttml,.lrc,.txt">
+                📎 导入字幕
+              </label>
+              <button id="btn-podcast-transcribe" class="btn small ghost" type="button">本地转写</button>
+              <button id="btn-podcast-wallpaper" class="btn small ghost" type="button">🖼️ 推到壁纸</button>
+            </div>
+            <div id="podcast-cue-list" class="podcast-cue-list" aria-live="polite"></div>
+          </div>
+        </div>
       </section>
 
       <details id="module-admin" class="card module-card" hidden>
@@ -776,26 +906,57 @@ if (window.GuestWorkspace?.selected()) {
   </div>
 </div>
 
+<!-- ============ Apple 图书 / Apple 播客 本机选择弹窗 ============ -->
+<div id="media-picker-modal" class="modal-overlay" hidden>
+  <div class="modal-card media-modal-card" role="dialog" aria-modal="true" aria-labelledby="media-picker-title">
+    <div class="modal-head">
+      <h2 id="media-picker-title">从本机导入</h2>
+      <button id="btn-close-media-picker" class="modal-close" type="button" title="关闭">✕</button>
+    </div>
+    <p id="media-picker-hint" class="hint"></p>
+    <div id="media-picker-list" class="media-picker-list"></div>
+  </div>
+</div>
+
+<!-- ============ 词书生词命中提醒弹窗（导入小说/播客后自动弹出） ============ -->
+<div id="media-vocab-modal" class="modal-overlay" hidden>
+  <div class="modal-card media-modal-card" role="dialog" aria-modal="true" aria-labelledby="media-vocab-title">
+    <div class="modal-head">
+      <div>
+        <h2 id="media-vocab-title">发现目标词书生词</h2>
+        <p id="media-vocab-summary" class="hint"></p>
+      </div>
+      <button id="btn-close-media-vocab" class="modal-close" type="button" title="关闭">✕</button>
+    </div>
+    <div class="media-vocab-toolbar">
+      <span class="hint" style="margin:0">这些词将在壁纸与派大星字幕中自动高亮提醒</span>
+      <button id="btn-media-vocab-add-all" class="btn primary small" type="button">+ 一键全部加入记忆本</button>
+    </div>
+    <div id="media-vocab-list" class="media-vocab-list"></div>
+  </div>
+</div>
+
 <div id="toast" class="toast"></div>
 
 <!-- ?v= busts browser cache — bump after any js/ change -->
 <script src="js/srs-policy.js?v=20261029a"></script>
 <script src="js/learning-activity.js?v=20261029a"></script>
 <script src="js/state-merge.js?v=20261123"></script>
-<script src="js/store.js?v=20261124-guest"></script>
+<script src="js/store.js?v=20261206c"></script>
 <script src="js/words.js?v=20260810j"></script>
 <script src="js/importer.js?v=20261124-guest"></script>
 <script src="js/ocr.js?v=20260810f"></script>
-<script src="js/reminders.js?v=20260810f"></script>
+<script src="js/reminders.js?v=20261206c"></script>
 <script src="js/review.js?v=20261029-policy"></script>
-<script src="js/render.js?v=20261019b"></script>
+<script src="js/render.js?v=20261206c"></script>
 <script src="js/engine.js?v=20260816a"></script>
 <script src="js/patrick-shortcuts.js?v=20261030-mastery-examples"></script>
 <script src="js/pet-shortcut-settings.js?v=20261124-guest"></script>
 <script src="js/model-settings.js?v=20261030-mastery-examples"></script>
 <script src="js/speech-settings.js?v=20261120b"></script>
 <script src="js/local-google.js?v=20261123-local-google"></script>
-<script src="js/app.js?v=20261124-cloud"></script>
+<script src="js/media-channels.js?v=20261206c"></script>
+<script src="js/app.js?v=20261206c"></script>
 <script src="js/support.js?v=20260814a"></script>
 </body>
 </html>

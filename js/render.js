@@ -718,7 +718,288 @@
     }
   }
 
-  /* Main dispatcher. page: 'words' | 'reminders'.
+  /* ---------- NOVEL MICRO-READING PAGE (单语 / 双语 + 词书命中高亮) ---------- */
+  function buildVocabLookupSet(list) {
+    var set = Object.create(null);
+    (list || []).forEach(function (item) {
+      if (!item) return;
+      var w = typeof item === 'string' ? item : item.word;
+      if (w) set[String(w).toLowerCase()] = item;
+      if (item.forms && Array.isArray(item.forms)) {
+        item.forms.forEach(function (f) { if (f) set[String(f).toLowerCase()] = item; });
+      }
+    });
+    return set;
+  }
+
+  function wrapStyledText(ctx, text, maxW) {
+    var str = String(text || '').trim();
+    if (!str) return [];
+    // Tokenize keeping English words intact and CJK characters breakable
+    var tokens = str.match(/[A-Za-zÀ-ÿ0-9'-]+|[\u3000-\u9fff\uf900-\ufaff]|[^\sA-Za-zÀ-ÿ0-9\u3000-\u9fff\uf900-\ufaff]+|\s+/g) || [str];
+    var lines = [];
+    var cur = '';
+    for (var i = 0; i < tokens.length; i++) {
+      var tok = tokens[i];
+      if (!cur && /^\s+$/.test(tok)) continue;
+      var cand = cur + tok;
+      if (cur && ctx.measureText(cand).width > maxW) {
+        lines.push(cur.trimEnd());
+        cur = /^\s+$/.test(tok) ? '' : tok;
+      } else {
+        cur = cand;
+      }
+    }
+    if (cur.trim()) lines.push(cur.trimEnd());
+    return lines;
+  }
+
+  function drawHighlightedLine(ctx, line, x, y, fs, fontWeight, fontFamily, baseColor, accentColor, accentSoft, vocabSet, pageHits) {
+    var tokens = String(line || '').match(/[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]*|[^A-Za-zÀ-ÿ]+/g) || [line];
+    var cx = x;
+    ctx.textBaseline = 'top';
+    for (var i = 0; i < tokens.length; i++) {
+      var tok = tokens[i];
+      var lower = tok.toLowerCase();
+      var hit = /^[A-Za-zÀ-ÿ]/.test(tok) && vocabSet ? vocabSet[lower] : null;
+      ctx.font = (hit ? '700 ' : fontWeight + ' ') + fs + 'px ' + fontFamily;
+      var tw = ctx.measureText(tok).width;
+      if (hit) {
+        if (pageHits && hit.word && !pageHits[hit.word]) pageHits[hit.word] = hit;
+        ctx.save();
+        ctx.fillStyle = accentSoft || 'rgba(0,122,255,0.16)';
+        rr(ctx, cx - Math.round(fs * 0.14), y - Math.round(fs * 0.06), tw + Math.round(fs * 0.28), Math.round(fs * 1.24), Math.round(fs * 0.22));
+        ctx.fill();
+        ctx.fillStyle = accentColor;
+        ctx.fillRect(cx, y + Math.round(fs * 1.12), tw, Math.max(2, Math.round(fs * 0.08)));
+        ctx.fillText(tok, cx, y);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = baseColor;
+        ctx.fillText(tok, cx, y);
+      }
+      cx += tw;
+    }
+  }
+
+  function renderNovelPage(ctx, W, H, theme, novel, settings) {
+    var margin = Math.round(W * 0.065);
+    var F = fontStack(settings);
+    drawBackground(ctx, W, H, theme, settings);
+    drawCustomBlocks(ctx, W, H, theme, settings, margin);
+
+    var n = novel || {};
+    var title = n.title || '小说阅读';
+    var chapter = n.chapterTitle || '';
+    var pageNum = (Number(n.pageIndex) || 0) + 1;
+    var totalPages = Math.max(1, Number(n.totalPages) || 1);
+    var pct = Math.min(100, Math.round((pageNum / totalPages) * 100));
+    var displayMode = n.displayMode || 'original';
+    var origParas = Array.isArray(n.paragraphs) ? n.paragraphs : [];
+    var transParas = Array.isArray(n.translatedParagraphs) ? n.translatedParagraphs : [];
+    var vocabSet = buildVocabLookupSet(n.vocabMatches || []);
+
+    var offX = Math.round(((settings.offWords && settings.offWords.x) || 0) * W);
+    var offY = Math.round(((settings.offWords && settings.offWords.y) || 0) * H);
+    var cardW = Math.round(W - margin * 2);
+    var cardX = margin + offX;
+    var cardY = Math.round(H * 0.09) + offY;
+    var cardH = Math.round(H * 0.82);
+
+    // Translucent reading card surface so prose stays crisp over photos & textures
+    ctx.save();
+    ctx.fillStyle = theme.dark ? 'rgba(14, 20, 36, 0.72)' : 'rgba(255, 255, 255, 0.74)';
+    ctx.strokeStyle = theme.dark ? 'rgba(170, 198, 255, 0.22)' : 'rgba(18, 30, 52, 0.10)';
+    ctx.lineWidth = Math.max(1.5, W * 0.0012);
+    rr(ctx, cardX, cardY, cardW, cardH, Math.round(W * 0.018));
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    var padX = Math.round(cardW * 0.055);
+    var padY = Math.round(cardH * 0.06);
+    var innerX = cardX + padX;
+    var innerW = cardW - padX * 2;
+    var y = cardY + padY;
+
+    // Header eyebrow + progress bar
+    var metaFs = Math.max(18, Math.round(W * 0.0145));
+    ctx.textBaseline = 'top';
+    ctx.font = '600 ' + metaFs + 'px ' + F;
+    ctx.fillStyle = theme.accent;
+    var headerLeft = '📖 ' + title + (chapter ? ' · ' + chapter : '');
+    ctx.fillText(headerLeft, innerX, y, innerW * 0.72);
+
+    var headerRight = '第 ' + pageNum + ' / ' + totalPages + ' 页 · ' + pct + '%';
+    var rw = ctx.measureText(headerRight).width;
+    ctx.fillStyle = subInk(theme, settings);
+    ctx.fillText(headerRight, innerX + innerW - rw, y);
+    y += Math.round(metaFs * 1.55);
+
+    var barH = Math.max(3, Math.round(H * 0.004));
+    ctx.fillStyle = theme.line || 'rgba(128,128,128,0.2)';
+    rr(ctx, innerX, y, innerW, barH, barH / 2); ctx.fill();
+    ctx.fillStyle = theme.accent;
+    rr(ctx, innerX, y, Math.max(barH * 2, Math.round(innerW * pct / 100)), barH, barH / 2); ctx.fill();
+    y += Math.round(metaFs * 1.35);
+
+    // Build visible paragraph pairs based on displayMode
+    var blocks = [];
+    for (var pi = 0; pi < origParas.length; pi++) {
+      var orig = origParas[pi] || '';
+      var trans = transParas[pi] || '';
+      if (displayMode === 'target') {
+        blocks.push({ primary: trans || orig, secondary: '' });
+      } else if (displayMode === 'bilingual') {
+        blocks.push({ primary: orig, secondary: trans });
+      } else {
+        blocks.push({ primary: orig, secondary: '' });
+      }
+    }
+
+    var footerReserve = Math.round(cardH * 0.11);
+    var maxY = cardY + cardH - padY - footerReserve;
+    var scale = Math.max(0.75, Math.min(1.4, Number(settings.fontScale) || 1));
+    var baseFs = Math.round(W * (displayMode === 'bilingual' ? 0.0195 : 0.0235) * scale);
+    var subFs = Math.round(baseFs * 0.80);
+    var primaryInk = ink(theme, settings);
+    var secondaryInk = subInk(theme, settings);
+    var primaryWeight = Math.min(700, Math.max(400, Number(settings.fontWeight) || 500));
+    var pageHits = Object.create(null);
+
+    // Auto-shrink slightly if bilingual blocks are dense
+    function measureTotalHeight(fsMain, fsSub) {
+      var h = 0;
+      for (var bi = 0; bi < blocks.length; bi++) {
+        ctx.font = primaryWeight + ' ' + fsMain + 'px ' + F;
+        var l1 = wrapStyledText(ctx, blocks[bi].primary, innerW);
+        h += l1.length * Math.round(fsMain * 1.58);
+        if (blocks[bi].secondary) {
+          ctx.font = '400 ' + fsSub + 'px ' + F;
+          var l2 = wrapStyledText(ctx, blocks[bi].secondary, innerW);
+          h += Math.round(fsMain * 0.25) + l2.length * Math.round(fsSub * 1.52);
+        }
+        h += Math.round(fsMain * 0.72);
+      }
+      return h;
+    }
+    var availTextH = Math.max(120, maxY - y);
+    while (baseFs > Math.round(W * 0.013) && measureTotalHeight(baseFs, subFs) > availTextH) {
+      baseFs -= Math.max(1, Math.round(W * 0.0012));
+      subFs = Math.round(baseFs * 0.80);
+    }
+
+    for (var bIdx = 0; bIdx < blocks.length; bIdx++) {
+      var blk = blocks[bIdx];
+      ctx.font = primaryWeight + ' ' + baseFs + 'px ' + F;
+      var lines1 = wrapStyledText(ctx, blk.primary, innerW);
+      var lh1 = Math.round(baseFs * 1.58);
+      for (var li = 0; li < lines1.length; li++) {
+        if (y + lh1 > maxY) break;
+        drawHighlightedLine(ctx, lines1[li], innerX, y, baseFs, primaryWeight, F, primaryInk, theme.accent, theme.accentSoft, vocabSet, pageHits);
+        y += lh1;
+      }
+      if (blk.secondary) {
+        y += Math.round(baseFs * 0.22);
+        ctx.font = '400 ' + subFs + 'px ' + F;
+        var lines2 = wrapStyledText(ctx, blk.secondary, innerW);
+        var lh2 = Math.round(subFs * 1.52);
+        for (var lj = 0; lj < lines2.length; lj++) {
+          if (y + lh2 > maxY) break;
+          drawHighlightedLine(ctx, lines2[lj], innerX, y, subFs, 400, F, secondaryInk, theme.accent, theme.accentSoft, vocabSet, pageHits);
+          y += lh2;
+        }
+      }
+      y += Math.round(baseFs * 0.72);
+      if (y > maxY) break;
+    }
+
+    // Bottom matched-vocabulary glossary bar
+    var hitList = Object.values(pageHits).slice(0, 4);
+    var footY = cardY + cardH - padY - Math.round(metaFs * 1.3);
+    ctx.strokeStyle = theme.line || 'rgba(128,128,128,0.2)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(innerX, footY - Math.round(metaFs * 0.6)); ctx.lineTo(innerX + innerW, footY - Math.round(metaFs * 0.6)); ctx.stroke();
+    ctx.font = '500 ' + Math.round(metaFs * 0.94) + 'px ' + F;
+    if (hitList.length) {
+      var summary = '★ 本页命中词书：' + hitList.map(function (h) {
+        return h.word + (h.meaning ? ' ' + h.meaning.slice(0, 14) : '');
+      }).join('   ·   ');
+      ctx.fillStyle = theme.accent;
+      ctx.fillText(summary, innerX, footY, innerW);
+    } else {
+      ctx.fillStyle = secondaryInk;
+      ctx.fillText(displayMode === 'bilingual' && !transParas.length ? '提示：点击「翻译本页」即可生成双语对照壁纸' : 'WordPaper · 沉浸式小说壁纸', innerX, footY, innerW);
+    }
+  }
+
+  /* ---------- PODCAST QUOTE / SUBTITLE CARD PAGE ---------- */
+  function renderPodcastPage(ctx, W, H, theme, podcast, settings) {
+    var margin = Math.round(W * 0.08);
+    var F = fontStack(settings);
+    drawBackground(ctx, W, H, theme, settings);
+    drawCustomBlocks(ctx, W, H, theme, settings, margin);
+
+    var p = podcast || {};
+    var vocabSet = buildVocabLookupSet(p.vocabMatches || []);
+    var cardW = Math.round(W - margin * 2);
+    var cardH = Math.round(H * 0.56);
+    var cardX = margin + Math.round(((settings.offWords && settings.offWords.x) || 0) * W);
+    var cardY = Math.round((H - cardH) / 2) + Math.round(((settings.offWords && settings.offWords.y) || 0) * H);
+
+    ctx.save();
+    ctx.fillStyle = theme.dark ? 'rgba(14, 20, 36, 0.76)' : 'rgba(255, 255, 255, 0.78)';
+    ctx.strokeStyle = theme.dark ? 'rgba(170, 198, 255, 0.24)' : 'rgba(18, 30, 52, 0.10)';
+    ctx.lineWidth = Math.max(1.5, W * 0.0012);
+    rr(ctx, cardX, cardY, cardW, cardH, Math.round(W * 0.02));
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    var padX = Math.round(cardW * 0.06);
+    var innerX = cardX + padX;
+    var innerW = cardW - padX * 2;
+    var y = cardY + Math.round(cardH * 0.11);
+    var metaFs = Math.max(18, Math.round(W * 0.015));
+    ctx.textBaseline = 'top';
+    ctx.font = '600 ' + metaFs + 'px ' + F;
+    ctx.fillStyle = theme.accent;
+    ctx.fillText('🎙️ ' + (p.showTitle || '播客') + ' · ' + (p.title || ''), innerX, y, innerW * 0.82);
+    if (p.timeLabel) {
+      var tw = ctx.measureText(p.timeLabel).width;
+      ctx.fillStyle = subInk(theme, settings);
+      ctx.fillText(p.timeLabel, innerX + innerW - tw, y);
+    }
+    y += Math.round(metaFs * 2.2);
+
+    var pageHits = Object.create(null);
+    var mainFs = Math.round(W * 0.027);
+    ctx.font = '700 ' + mainFs + 'px ' + F;
+    var mainLines = wrapStyledText(ctx, p.primary || '正在播放播客…', innerW).slice(0, 4);
+    mainLines.forEach(function (line) {
+      drawHighlightedLine(ctx, line, innerX, y, mainFs, 700, F, ink(theme, settings), theme.accent, theme.accentSoft, vocabSet, pageHits);
+      y += Math.round(mainFs * 1.52);
+    });
+    if (p.secondary) {
+      y += Math.round(mainFs * 0.45);
+      var subFs = Math.round(W * 0.020);
+      ctx.font = '400 ' + subFs + 'px ' + F;
+      var subLines = wrapStyledText(ctx, p.secondary, innerW).slice(0, 3);
+      subLines.forEach(function (line) {
+        drawHighlightedLine(ctx, line, innerX, y, subFs, 400, F, subInk(theme, settings), theme.accent, theme.accentSoft, vocabSet, pageHits);
+        y += Math.round(subFs * 1.48);
+      });
+    }
+    var hits = Object.values(pageHits).slice(0, 4);
+    if (hits.length) {
+      var fy = cardY + cardH - Math.round(cardH * 0.13);
+      ctx.font = '600 ' + Math.round(metaFs * 0.95) + 'px ' + F;
+      ctx.fillStyle = theme.accent;
+      ctx.fillText('★ 词书命中：' + hits.map(function (h) { return h.word + ' ' + (h.meaning || '').slice(0, 12); }).join(' · '), innerX, fy, innerW);
+    }
+  }
+
+  /* Main dispatcher. page: 'words' | 'reminders' | 'novel' | 'podcast'.
    * opts.scale < 1 draws the same W×H layout into a smaller bitmap (the live
    * preview); all layout math stays in wallpaper coordinates. */
   function draw(ctx, opts) {
@@ -729,6 +1010,10 @@
     ctx.__wpScale = s;
     if (page === 'reminders') {
       renderReminderPage(ctx, opts.width, opts.height, opts.theme, opts.reminders, opts.settings, opts.dateStr, opts.minutesUntil);
+    } else if (page === 'novel') {
+      renderNovelPage(ctx, opts.width, opts.height, opts.theme, opts.novel, opts.settings);
+    } else if (page === 'podcast') {
+      renderPodcastPage(ctx, opts.width, opts.height, opts.theme, opts.podcast, opts.settings);
     } else {
       renderGroup(ctx, opts.width, opts.height, opts.theme, opts.words, opts.reminders, opts.settings, opts.dateStr, opts.minutesUntil);
     }

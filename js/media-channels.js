@@ -1,0 +1,1018 @@
+/* media-channels.js — Phase 2: Novel & Podcast wallpaper + Patrick subtitle & lookup channels.
+ * Kept modular outside app.js; communicates with App through window.MediaChannels. */
+(function () {
+  'use strict';
+
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+
+  let appBridge = null;
+  let activeChannel = 'words'; // 'words' | 'novel' | 'podcast'
+
+  // Novel state
+  let novelList = [];
+  let activeNovel = null;       // summary
+  let activeNovelPage = null;   // { index, chapterTitle, paragraphs, translations }
+  let activeNovelVocab = null;  // { totalHits, uniqueCount, matches }
+
+  // Podcast state
+  let podcastList = [];
+  let activePodcast = null;     // summary
+  let activePodcastCues = [];   // [{ id, startSec, endSec, text, translations }]
+  let activePodcastVocab = null;
+  let activeCueIndex = -1;
+  let lastPatrickCueKey = '';
+
+  // Lookup / Vocab modal state
+  let currentLookupEntry = null;
+  let currentVocabModalData = null;
+
+  function csrfHeaders(json = true) {
+    const h = {};
+    if (json) h['Content-Type'] = 'application/json';
+    try {
+      const tok = window.Store && window.Store.csrfToken && window.Store.csrfToken();
+      if (tok) h['X-CSRF-Token'] = tok;
+    } catch {}
+    return h;
+  }
+
+  async function apiJson(url, opts = {}) {
+    const res = await fetch(url, {
+      method: opts.method || 'GET',
+      headers: Object.assign(csrfHeaders(opts.body !== undefined), opts.headers || {}),
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      cache: 'no-store',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `请求失败 (${res.status})`);
+    return data;
+  }
+
+  function toast(msg) {
+    if (appBridge && appBridge.toast) appBridge.toast(msg);
+  }
+
+  function currentVocabLibrary() {
+    return (appBridge && appBridge.getLibrary && appBridge.getLibrary()) || 'ielts';
+  }
+
+  function fmtTime(sec) {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
+
+  function buildHitSet(vocabMatch) {
+    const set = Object.create(null);
+    const list = (vocabMatch && vocabMatch.matches) || [];
+    for (const item of list) {
+      if (!item || !item.word) continue;
+      set[String(item.word).toLowerCase()] = item;
+      (item.forms || []).forEach(f => { if (f) set[String(f).toLowerCase()] = item; });
+    }
+    return set;
+  }
+
+  /* Render interactive clickable text with target vocabulary highlighted. */
+  function renderInteractiveParagraph(text, hitSet, contextText) {
+    const wrap = document.createElement('div');
+    const tokens = String(text || '').match(/[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]*|[^A-Za-zÀ-ÿ]+/g) || [String(text || '')];
+    for (const tok of tokens) {
+      if (/^[A-Za-zÀ-ÿ]/.test(tok)) {
+        const span = document.createElement('span');
+        const hit = hitSet[tok.toLowerCase()];
+        span.className = 'media-word' + (hit ? ' hit' : '');
+        span.textContent = tok;
+        if (hit && hit.meaning) span.title = `${hit.word} ${hit.phonetic || ''} · ${hit.meaning}`;
+        span.addEventListener('click', (e) => {
+          e.stopPropagation();
+          lookupWord(hit ? hit.word : tok, contextText || text);
+        });
+        wrap.appendChild(span);
+      } else {
+        wrap.appendChild(document.createTextNode(tok));
+      }
+    }
+    return wrap;
+  }
+
+  /* ---------------- Channel Tabs ---------------- */
+  function setChannel(ch) {
+    if (!['words', 'novel', 'podcast'].includes(ch)) ch = 'words';
+    activeChannel = ch;
+    $$('#content-channel-tabs .channel-tab').forEach(btn => {
+      const on = btn.dataset.channel === ch;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-selected', String(on));
+    });
+    const wp = $('#channel-words-panel');
+    const np = $('#channel-novel-panel');
+    const pp = $('#channel-podcast-panel');
+    if (wp) wp.hidden = ch !== 'words';
+    if (np) np.hidden = ch !== 'novel';
+    if (pp) pp.hidden = ch !== 'podcast';
+    const importBtn = $('#btn-open-import');
+    if (importBtn) importBtn.hidden = ch !== 'words';
+
+    if (ch === 'novel') loadNovels();
+    if (ch === 'podcast') loadPodcasts();
+    if (appBridge && appBridge.onChannelChange) appBridge.onChannelChange(ch);
+  }
+
+  /* ---------------- Wallpaper Render Descriptors ---------------- */
+  function getWallpaperState() {
+    if (activeChannel === 'novel' && activeNovel && activeNovelPage) {
+      const targetLang = activeNovel.targetLang || 'en';
+      const translatedParagraphs = (activeNovelPage.translations && activeNovelPage.translations[targetLang]) || [];
+      return {
+        page: 'novel',
+        novel: {
+          title: activeNovel.title,
+          chapterTitle: activeNovelPage.chapterTitle || '',
+          pageIndex: activeNovel.pageIndex || 0,
+          totalPages: activeNovel.totalPages || 1,
+          displayMode: activeNovel.displayMode || 'original',
+          targetLang,
+          paragraphs: activeNovelPage.paragraphs || [],
+          translatedParagraphs,
+          vocabMatches: (activeNovelVocab && activeNovelVocab.matches) || [],
+        },
+        metaLabel: `小说 · ${activeNovel.title} · 第 ${(activeNovel.pageIndex || 0) + 1}/${activeNovel.totalPages || 1} 页`,
+      };
+    }
+    if (activeChannel === 'podcast' && activePodcast) {
+      const cue = activePodcastCues[Math.max(0, activeCueIndex)] || activePodcastCues[0] || null;
+      const lines = resolveCueDisplay(cue, activePodcast);
+      return {
+        page: 'podcast',
+        podcast: {
+          showTitle: activePodcast.showTitle,
+          title: activePodcast.title,
+          timeLabel: cue ? fmtTime(cue.startSec) : '',
+          primary: lines.primary || activePodcast.title,
+          secondary: lines.secondary || (activePodcastCues.length ? '' : '点击「导入字幕」或「本地转写」开启同步字幕'),
+          vocabMatches: (activePodcastVocab && activePodcastVocab.matches) || [],
+        },
+        metaLabel: `播客 · ${activePodcast.title}`,
+      };
+    }
+    return null;
+  }
+
+  function resolveCueDisplay(cue, pod) {
+    if (!cue) return { primary: '', secondary: '' };
+    const mode = (pod && pod.displayMode) || 'bilingual';
+    const lang = (pod && pod.targetLang) || 'zh';
+    const tr = (cue.translations && cue.translations[lang]) || '';
+    if (mode === 'original') return { primary: cue.text, secondary: '' };
+    if (mode === 'target') return { primary: tr || cue.text, secondary: '' };
+    return { primary: cue.text, secondary: tr };
+  }
+
+  function notifyWallpaperUpdate(pushDesktop = false) {
+    if (appBridge && appBridge.repaintMedia) appBridge.repaintMedia(pushDesktop);
+  }
+
+  /* ---------------- Shared Vocab Hit Alert Modal ---------------- */
+  function openVocabModal(sourceTitle, vocabMatch) {
+    const modal = $('#media-vocab-modal');
+    if (!modal) return;
+    currentVocabModalData = { sourceTitle, vocabMatch };
+    const matches = (vocabMatch && vocabMatch.matches) || [];
+    $('#media-vocab-title').textContent = `《${sourceTitle}》词书命中提醒`;
+    $('#media-vocab-summary').textContent = matches.length
+      ? `在当前目标词书中发现 ${vocabMatch.uniqueCount} 个重点单词（共出现 ${vocabMatch.totalHits} 次），已自动在壁纸与派大星字幕中特别高亮标注。`
+      : '暂未在当前目标词书中匹配到词汇（可先翻译成目标学习语言或切换目标词书后再匹配）。';
+    const list = $('#media-vocab-list');
+    list.innerHTML = '';
+    const addAllBtn = $('#btn-media-vocab-add-all');
+    if (addAllBtn) addAllBtn.disabled = !matches.length;
+
+    matches.slice(0, 60).forEach(item => {
+      const row = document.createElement('div');
+      row.className = 'media-vocab-row';
+      const left = document.createElement('div');
+      left.style.flex = '1';
+      left.innerHTML = `
+        <div>
+          <span class="media-vocab-word">${escapeHtml(item.word)}</span>
+          ${item.phonetic ? `<span class="media-vocab-phon">${escapeHtml(item.phonetic)}</span>` : ''}
+          <span class="media-vocab-count">出现 ${item.count} 次</span>
+        </div>
+        <div class="media-vocab-mean">${escapeHtml((item.pos ? item.pos + ' ' : '') + (item.meaning || ''))}</div>
+        ${item.snippet ? `<div class="media-vocab-snip">${escapeHtml(item.snippet)}</div>` : ''}
+      `;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn small soft';
+      const already = appBridge && appBridge.isWordInSrs && appBridge.isWordInSrs(item);
+      btn.textContent = already ? '已在记忆本' : '+ 加入记忆本';
+      btn.disabled = Boolean(already);
+      btn.addEventListener('click', () => {
+        if (appBridge && appBridge.addWordToSrs) {
+          appBridge.addWordToSrs(item);
+          btn.textContent = '已在记忆本';
+          btn.disabled = true;
+          toast(`已将「${item.word}」加入艾宾浩斯记忆本`);
+        }
+      });
+      row.append(left, btn);
+      list.appendChild(row);
+    });
+    modal.hidden = false;
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  /* ---------------- Real-Time Word Lookup ---------------- */
+  async function lookupWord(word, context) {
+    const card = $('#media-lookup-card');
+    if (!card) return;
+    card.hidden = false;
+    $('#lookup-word').textContent = word;
+    $('#lookup-phonetic').textContent = '查询中…';
+    $('#lookup-meaning').textContent = '';
+    currentLookupEntry = { word, phonetic: '', pos: '', meaning: '' };
+    try {
+      const data = await apiJson('/api/media/lookup', {
+        method: 'POST',
+        body: { word, context, library: currentVocabLibrary() },
+      });
+      const entry = data.entry || { word, meaning: '未查到释义' };
+      currentLookupEntry = entry;
+      $('#lookup-word').textContent = entry.word || word;
+      $('#lookup-phonetic').textContent = entry.phonetic || '';
+      $('#lookup-meaning').textContent = (entry.pos ? entry.pos + ' ' : '') + (entry.meaning || '');
+      const addBtn = $('#btn-lookup-add-srs');
+      const already = appBridge && appBridge.isWordInSrs && appBridge.isWordInSrs(entry);
+      if (addBtn) {
+        addBtn.textContent = already ? '已在记忆本' : '+ 加入记忆本';
+        addBtn.disabled = Boolean(already);
+      }
+      // Also surface lookup in Patrick bubble quietly!
+      pushPatrickSubtitle({
+        mode: 'novel',
+        header: '🔍 派大星查词',
+        primary: `${entry.word || word} ${entry.phonetic || ''}`.trim(),
+        secondary: (entry.pos ? entry.pos + ' ' : '') + (entry.meaning || ''),
+        ms: 8000,
+      });
+    } catch (err) {
+      $('#lookup-phonetic').textContent = '';
+      $('#lookup-meaning').textContent = err.message || '查词失败';
+    }
+  }
+
+  async function pushPatrickSubtitle(payload) {
+    try {
+      await fetch('pet-subtitle.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    } catch {}
+  }
+
+  /* ---------------- NOVELS ---------------- */
+  async function loadNovels() {
+    try {
+      const data = await apiJson('/api/media/novels');
+      novelList = data.novels || [];
+      renderNovelShelf();
+      if (!activeNovel && novelList.length) {
+        await selectNovel(novelList[0].id, false);
+      } else if (activeNovel) {
+        notifyWallpaperUpdate(false);
+      }
+    } catch (err) {
+      toast(err.message || '无法加载小说书架');
+    }
+  }
+
+  function renderNovelShelf() {
+    const box = $('#novel-shelf');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!novelList.length) {
+      box.innerHTML = '<div class="muted">还没有小说，点击上方「Apple 图书」或「TXT / EPUB」导入～</div>';
+      const deck = $('#novel-reader-controls');
+      if (deck) deck.hidden = true;
+      return;
+    }
+    novelList.forEach(item => {
+      const row = document.createElement('div');
+      row.className = 'media-item' + (activeNovel && activeNovel.id === item.id ? ' on' : '');
+      const body = document.createElement('div');
+      body.className = 'media-item-body';
+      body.innerHTML = `
+        <span class="media-item-title">${escapeHtml(item.title)}</span>
+        <span class="media-item-meta">${item.progressPct}% · 第 ${item.pageIndex + 1}/${item.totalPages} 页 · 命中 ${item.vocabSummary?.uniqueCount || 0} 词</span>
+      `;
+      row.addEventListener('click', () => selectNovel(item.id, true));
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'rem-del'; del.textContent = '×'; del.title = '移除';
+      del.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        await apiJson(`/api/media/novels/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+        if (activeNovel && activeNovel.id === item.id) { activeNovel = null; activeNovelPage = null; activeNovelVocab = null; }
+        await loadNovels();
+        toast(`已移除《${item.title}》`);
+      });
+      row.append(body, del);
+      box.appendChild(row);
+    });
+  }
+
+  async function selectNovel(id, pushDesktop) {
+    try {
+      const data = await apiJson(`/api/media/novels/${encodeURIComponent(id)}`);
+      activeNovel = data.novel;
+      activeNovelPage = data.page;
+      activeNovelVocab = data.vocabMatch;
+      renderNovelShelf();
+      renderNovelDeck();
+      notifyWallpaperUpdate(Boolean(pushDesktop));
+    } catch (err) {
+      toast(err.message || '打开小说失败');
+    }
+  }
+
+  function renderNovelDeck() {
+    const deck = $('#novel-reader-controls');
+    if (!deck) return;
+    if (!activeNovel || !activeNovelPage) { deck.hidden = true; return; }
+    deck.hidden = false;
+    $('#novel-active-title').textContent = activeNovel.title;
+    $('#novel-page-label').textContent = `${(activeNovel.pageIndex || 0) + 1} / ${activeNovel.totalPages || 1}`;
+    const hitBtn = $('#btn-novel-vocab-hits');
+    if (hitBtn) hitBtn.textContent = `词书命中 ${(activeNovelVocab && activeNovelVocab.uniqueCount) || 0}`;
+    $('#sel-novel-mode').value = activeNovel.displayMode || 'original';
+    $('#sel-novel-lang').value = activeNovel.targetLang || 'en';
+    $('#btn-novel-prev').disabled = (activeNovel.pageIndex || 0) <= 0;
+    $('#btn-novel-next').disabled = (activeNovel.pageIndex || 0) >= (activeNovel.totalPages || 1) - 1;
+
+    const textBox = $('#novel-live-text');
+    textBox.innerHTML = '';
+    const hitSet = buildHitSet(activeNovelVocab);
+    const mode = activeNovel.displayMode || 'original';
+    const trans = (activeNovelPage.translations && activeNovelPage.translations[activeNovel.targetLang || 'en']) || [];
+    (activeNovelPage.paragraphs || []).forEach((para, idx) => {
+      const tPara = trans[idx] || '';
+      const primary = mode === 'target' ? (tPara || para) : para;
+      const block = document.createElement('div');
+      block.appendChild(renderInteractiveParagraph(primary, hitSet, primary));
+      if (mode === 'bilingual' && tPara) {
+        const sub = renderInteractiveParagraph(tPara, hitSet, tPara);
+        sub.className = 'media-para-sub';
+        block.appendChild(sub);
+      }
+      textBox.appendChild(block);
+    });
+  }
+
+  async function turnNovelPage(delta) {
+    if (!activeNovel) return;
+    const nextIdx = Math.max(0, Math.min((activeNovel.totalPages || 1) - 1, (activeNovel.pageIndex || 0) + delta));
+    if (nextIdx === activeNovel.pageIndex) return;
+    const data = await apiJson(`/api/media/novels/${encodeURIComponent(activeNovel.id)}`, {
+      method: 'PATCH',
+      body: { pageIndex: nextIdx },
+    });
+    activeNovel = data.novel;
+    activeNovelPage = data.page;
+    renderNovelShelf();
+    renderNovelDeck();
+    notifyWallpaperUpdate(true);
+    pushNovelToPatrick(false);
+  }
+
+  function pushNovelToPatrick(speak) {
+    if (!activeNovel || !activeNovelPage) return;
+    const lang = activeNovel.targetLang || 'en';
+    const trans = (activeNovelPage.translations && activeNovelPage.translations[lang]) || [];
+    const primary = activeNovel.displayMode === 'target'
+      ? (trans[0] || activeNovelPage.paragraphs[0] || '')
+      : (activeNovelPage.paragraphs[0] || '');
+    const secondary = activeNovel.displayMode === 'bilingual' ? (trans[0] || '') : '';
+    const hitSet = buildHitSet(activeNovelVocab);
+    const hits = [];
+    const tokens = (primary + ' ' + secondary).match(/[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]*/g) || [];
+    for (const tok of tokens) {
+      const h = hitSet[tok.toLowerCase()];
+      if (h && !hits.includes(h.word)) hits.push(h.word);
+      if (hits.length >= 4) break;
+    }
+    pushPatrickSubtitle({
+      mode: 'novel',
+      header: `📖 ${activeNovel.title} · P.${(activeNovel.pageIndex || 0) + 1}`,
+      primary,
+      secondary,
+      highlights: hits,
+      speak: Boolean(speak),
+      ms: 11000,
+    });
+  }
+
+  async function translateNovelPages(count) {
+    if (!activeNovel) return;
+    const targetLang = $('#sel-novel-lang').value || 'en';
+    const btn = count > 1 ? $('#btn-novel-translate-batch') : $('#btn-novel-translate');
+    const oldTxt = btn.textContent;
+    btn.disabled = true; btn.textContent = '翻译中…';
+    try {
+      const data = await apiJson(`/api/media/novels/${encodeURIComponent(activeNovel.id)}/translate`, {
+        method: 'POST',
+        body: { targetLang, pageIndex: activeNovel.pageIndex, count },
+      });
+      activeNovel = data.novel;
+      activeNovelPage = data.page;
+      activeNovelVocab = data.vocabMatch;
+      if (activeNovel.displayMode === 'original') {
+        const patched = await apiJson(`/api/media/novels/${encodeURIComponent(activeNovel.id)}`, {
+          method: 'PATCH',
+          body: { displayMode: 'bilingual', targetLang },
+        });
+        activeNovel = patched.novel;
+        activeNovelPage = patched.page;
+      }
+      renderNovelShelf();
+      renderNovelDeck();
+      notifyWallpaperUpdate(true);
+      toast(`已完成翻译并缓存（目标语言已更新）`);
+    } catch (err) {
+      toast(err.message || '翻译失败');
+    } finally {
+      btn.disabled = false; btn.textContent = oldTxt;
+    }
+  }
+
+  async function openAppleBooksPicker() {
+    const modal = $('#media-picker-modal');
+    $('#media-picker-title').textContent = '从 macOS Apple 图书导入';
+    $('#media-picker-hint').textContent = '已自动扫描本机 Apple Books 书库中的 EPUB / TXT 电子书（PDF 暂略）。';
+    const list = $('#media-picker-list');
+    list.innerHTML = '<div class="muted">正在扫描本机 Apple 图书…</div>';
+    modal.hidden = false;
+    try {
+      const data = await apiJson('/api/media/novels/apple-books');
+      const books = data.books || [];
+      list.innerHTML = '';
+      if (!books.length) {
+        list.innerHTML = '<div class="muted">未在 Apple Books 中找到 EPUB / TXT 图书，你也可以直接点「TXT / EPUB」导入本地文件。</div>';
+        return;
+      }
+      books.forEach(b => {
+        const row = document.createElement('div');
+        row.className = 'media-picker-row';
+        row.innerHTML = `
+          <div class="media-picker-info">
+            <strong>${escapeHtml(b.title)}</strong>
+            <span>${escapeHtml(b.author || '未知作者')} · ${b.format.toUpperCase()}</span>
+          </div>
+        `;
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.className = 'btn small primary'; btn.textContent = '导入';
+        btn.addEventListener('click', async () => {
+          btn.disabled = true; btn.textContent = '导入中…';
+          try {
+            const res = await apiJson('/api/media/novels/import', {
+              method: 'POST',
+              body: {
+                source: 'apple-books',
+                filePath: b.path,
+                vocabLibrary: currentVocabLibrary(),
+                targetLang: $('#sel-novel-lang')?.value || 'en',
+              },
+            });
+            modal.hidden = true;
+            await loadNovels();
+            await selectNovel(res.novel.id, true);
+            openVocabModal(res.novel.title, res.vocabMatch);
+          } catch (err) {
+            toast(err.message || '导入失败');
+            btn.disabled = false; btn.textContent = '导入';
+          }
+        });
+        row.appendChild(btn);
+        list.appendChild(row);
+      });
+    } catch (err) {
+      list.innerHTML = `<div class="muted">${escapeHtml(err.message || '扫描失败')}</div>`;
+    }
+  }
+
+  /* ---------------- PODCASTS ---------------- */
+  async function loadPodcasts() {
+    try {
+      const data = await apiJson('/api/media/podcasts');
+      podcastList = data.podcasts || [];
+      renderPodcastList();
+      if (!activePodcast && podcastList.length) {
+        await selectPodcast(podcastList[0].id);
+      }
+    } catch (err) {
+      toast(err.message || '无法加载播客列表');
+    }
+  }
+
+  function renderPodcastList() {
+    const box = $('#podcast-list');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!podcastList.length) {
+      box.innerHTML = '<div class="muted">还没有播客，点击上方「Apple 播客」扫描本机缓存或导入本地音频/字幕～</div>';
+      const deck = $('#podcast-player-deck');
+      if (deck) deck.hidden = true;
+      return;
+    }
+    podcastList.forEach(item => {
+      const row = document.createElement('div');
+      row.className = 'media-item' + (activePodcast && activePodcast.id === item.id ? ' on' : '');
+      const body = document.createElement('div');
+      body.className = 'media-item-body';
+      body.innerHTML = `
+        <span class="media-item-title">${escapeHtml(item.title)}</span>
+        <span class="media-item-meta">${escapeHtml(item.showTitle)} · ${item.cueCount} 句字幕 · 命中 ${item.vocabSummary?.uniqueCount || 0} 词</span>
+      `;
+      row.addEventListener('click', () => selectPodcast(item.id));
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'rem-del'; del.textContent = '×'; del.title = '移除';
+      del.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        await apiJson(`/api/media/podcasts/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+        if (activePodcast && activePodcast.id === item.id) {
+          activePodcast = null; activePodcastCues = []; activePodcastVocab = null;
+          const audio = $('#podcast-audio'); if (audio) { audio.pause(); audio.removeAttribute('src'); audio.load(); }
+        }
+        await loadPodcasts();
+        toast(`已移除《${item.title}》`);
+      });
+      row.append(body, del);
+      box.appendChild(row);
+    });
+  }
+
+  async function selectPodcast(id) {
+    try {
+      const data = await apiJson(`/api/media/podcasts/${encodeURIComponent(id)}`);
+      activePodcast = data.podcast;
+      activePodcastCues = data.cues || [];
+      activePodcastVocab = data.vocabMatch;
+      activeCueIndex = activePodcastCues.length ? 0 : -1;
+      lastPatrickCueKey = '';
+      renderPodcastList();
+      renderPodcastDeck();
+      const audio = $('#podcast-audio');
+      if (audio) {
+        if (activePodcast.hasAudio) {
+          const nextSrc = `/api/media/podcasts/${encodeURIComponent(activePodcast.id)}/audio`;
+          if (audio.getAttribute('src') !== nextSrc) {
+            audio.setAttribute('src', nextSrc);
+            audio.load();
+          }
+          audio.hidden = false;
+        } else {
+          audio.pause();
+          audio.removeAttribute('src');
+          audio.hidden = true;
+        }
+      }
+      notifyWallpaperUpdate(false);
+    } catch (err) {
+      toast(err.message || '打开播客失败');
+    }
+  }
+
+  function renderPodcastDeck() {
+    const deck = $('#podcast-player-deck');
+    if (!deck) return;
+    if (!activePodcast) { deck.hidden = true; return; }
+    deck.hidden = false;
+    $('#podcast-active-title').textContent = activePodcast.title;
+    const hitBtn = $('#btn-podcast-vocab-hits');
+    if (hitBtn) hitBtn.textContent = `词书命中 ${(activePodcastVocab && activePodcastVocab.uniqueCount) || 0}`;
+    $('#sel-podcast-mode').value = activePodcast.displayMode || 'bilingual';
+    $('#sel-podcast-lang').value = activePodcast.targetLang || 'zh';
+
+    const list = $('#podcast-cue-list');
+    list.innerHTML = '';
+    if (!activePodcastCues.length) {
+      list.innerHTML = '<div class="muted">当前单集暂无字幕：可点「导入字幕 (.srt/.vtt/.ttml)」或「本地转写」生成时间轴字幕。</div>';
+      return;
+    }
+    const hitSet = buildHitSet(activePodcastVocab);
+    activePodcastCues.forEach((cue, idx) => {
+      const el = document.createElement('div');
+      el.className = 'podcast-cue' + (idx === activeCueIndex ? ' active' : '');
+      el.dataset.cueIndex = String(idx);
+      const ts = document.createElement('div');
+      ts.className = 'podcast-cue-ts';
+      ts.textContent = fmtTime(cue.startSec);
+      const lines = resolveCueDisplay(cue, activePodcast);
+      const main = renderInteractiveParagraph(lines.primary, hitSet, cue.text);
+      el.append(ts, main);
+      if (lines.secondary) {
+        const sub = renderInteractiveParagraph(lines.secondary, hitSet, lines.secondary);
+        sub.className = 'podcast-cue-sub';
+        el.appendChild(sub);
+      }
+      el.addEventListener('click', () => {
+        activeCueIndex = idx;
+        highlightActiveCue(true);
+        const audio = $('#podcast-audio');
+        if (audio && activePodcast.hasAudio) {
+          audio.currentTime = cue.startSec;
+          audio.play().catch(() => {});
+        }
+        syncCurrentCueToPatrick(true);
+      });
+      list.appendChild(el);
+    });
+  }
+
+  function highlightActiveCue(scrollIntoView) {
+    const list = $('#podcast-cue-list');
+    if (!list) return;
+    $$('.podcast-cue.active', list).forEach(el => el.classList.remove('active'));
+    const cur = list.querySelector(`.podcast-cue[data-cue-index="${activeCueIndex}"]`);
+    if (cur) {
+      cur.classList.add('active');
+      if (scrollIntoView) cur.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }
+
+  function syncCurrentCueToPatrick(force = false) {
+    if (!activePodcast || activeCueIndex < 0 || !activePodcastCues[activeCueIndex]) return;
+    const syncToggle = $('#chk-podcast-patrick');
+    if (syncToggle && !syncToggle.checked && !force) return;
+    const cue = activePodcastCues[activeCueIndex];
+    const mode = activePodcast.displayMode || 'bilingual';
+    const lang = activePodcast.targetLang || 'zh';
+    const key = `${activePodcast.id}:${activeCueIndex}:${mode}:${lang}`;
+    if (!force && key === lastPatrickCueKey) return;
+    lastPatrickCueKey = key;
+
+    const lines = resolveCueDisplay(cue, activePodcast);
+    const hitSet = buildHitSet(activePodcastVocab);
+    const hits = [];
+    const tokens = (lines.primary + ' ' + lines.secondary).match(/[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]*/g) || [];
+    for (const tok of tokens) {
+      const h = hitSet[tok.toLowerCase()];
+      if (h && !hits.includes(h.word)) hits.push(h.word);
+      if (hits.length >= 4) break;
+    }
+    const durMs = Math.max(2500, Math.min(18000, Math.round(((cue.endSec - cue.startSec) || 5) * 1000) + 1200));
+    pushPatrickSubtitle({
+      mode: 'podcast',
+      header: `🎙️ ${activePodcast.showTitle} · ${fmtTime(cue.startSec)}`,
+      primary: lines.primary,
+      secondary: lines.secondary,
+      highlights: hits,
+      ms: durMs,
+    });
+  }
+
+  function onPodcastTimeUpdate() {
+    const audio = $('#podcast-audio');
+    if (!audio || !activePodcastCues.length) return;
+    const t = audio.currentTime;
+    // Fast check current/next cue before linear scan
+    let found = -1;
+    for (let i = 0; i < activePodcastCues.length; i++) {
+      const c = activePodcastCues[i];
+      if (t >= c.startSec && t <= c.endSec + 0.35) { found = i; break; }
+    }
+    if (found >= 0 && found !== activeCueIndex) {
+      activeCueIndex = found;
+      highlightActiveCue(true);
+      syncCurrentCueToPatrick(false);
+    }
+  }
+
+  async function openApplePodcastsPicker() {
+    const modal = $('#media-picker-modal');
+    $('#media-picker-title').textContent = '从 macOS Apple 播客导入';
+    $('#media-picker-hint').textContent = '已自动扫描本机 Apple Podcasts 已缓存单集与内置 TTML 字幕。';
+    const list = $('#media-picker-list');
+    list.innerHTML = '<div class="muted">正在扫描本机 Apple 播客缓存…</div>';
+    modal.hidden = false;
+    try {
+      const data = await apiJson('/api/media/podcasts/apple-podcasts');
+      const episodes = data.episodes || [];
+      list.innerHTML = '';
+      if (!episodes.length) {
+        list.innerHTML = '<div class="muted">未发现 Apple Podcasts 已缓存单集，请先在 Apple 播客里下载/播放一集，或点「本地音频/字幕」导入。</div>';
+        return;
+      }
+      episodes.forEach(ep => {
+        const row = document.createElement('div');
+        row.className = 'media-picker-row';
+        row.innerHTML = `
+          <div class="media-picker-info">
+            <strong>${escapeHtml(ep.title)}</strong>
+            <span>${escapeHtml(ep.showTitle)} · ${ep.sizeMB} MB${ep.durationSec ? ' · ' + fmtTime(ep.durationSec) : ''}${ep.hasTranscript ? ' · ✓ 含内置字幕' : ''}</span>
+          </div>
+        `;
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.className = 'btn small primary'; btn.textContent = '导入';
+        btn.addEventListener('click', async () => {
+          btn.disabled = true; btn.textContent = '导入中…';
+          try {
+            const res = await apiJson('/api/media/podcasts/import', {
+              method: 'POST',
+              body: {
+                source: 'apple-podcasts',
+                title: ep.title,
+                showTitle: ep.showTitle,
+                audioPath: ep.audioPath,
+                ttmlPath: ep.ttmlPath,
+                durationSec: ep.durationSec,
+                vocabLibrary: currentVocabLibrary(),
+                targetLang: $('#sel-podcast-lang')?.value || 'zh',
+              },
+            });
+            modal.hidden = true;
+            await loadPodcasts();
+            await selectPodcast(res.podcast.id);
+            if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) {
+              openVocabModal(res.podcast.title, res.vocabMatch);
+            } else {
+              toast(`已导入播客《${res.podcast.title}》${res.cues.length ? '' : '，可点「导入字幕」或「本地转写」添加字幕'}`);
+            }
+          } catch (err) {
+            toast(err.message || '导入播客失败');
+            btn.disabled = false; btn.textContent = '导入';
+          }
+        });
+        row.appendChild(btn);
+        list.appendChild(row);
+      });
+    } catch (err) {
+      list.innerHTML = `<div class="muted">${escapeHtml(err.message || '扫描失败')}</div>`;
+    }
+  }
+
+  function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const s = String(reader.result || '');
+        const comma = s.indexOf(',');
+        resolve(comma >= 0 ? s.slice(comma + 1) : s);
+      };
+      reader.onerror = () => reject(new Error('文件读取失败'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function bindEvents() {
+    $$('#content-channel-tabs .channel-tab').forEach(btn => {
+      btn.addEventListener('click', () => setChannel(btn.dataset.channel));
+    });
+
+    // Modals close
+    $('#btn-close-media-picker')?.addEventListener('click', () => { $('#media-picker-modal').hidden = true; });
+    $('#media-picker-modal')?.addEventListener('click', e => { if (e.target.id === 'media-picker-modal') e.target.hidden = true; });
+    $('#btn-close-media-vocab')?.addEventListener('click', () => { $('#media-vocab-modal').hidden = true; });
+    $('#media-vocab-modal')?.addEventListener('click', e => { if (e.target.id === 'media-vocab-modal') e.target.hidden = true; });
+    $('#btn-media-vocab-add-all')?.addEventListener('click', () => {
+      const matches = (currentVocabModalData && currentVocabModalData.vocabMatch && currentVocabModalData.vocabMatch.matches) || [];
+      let added = 0;
+      matches.slice(0, 60).forEach(item => {
+        if (appBridge && appBridge.addWordToSrs && !appBridge.isWordInSrs(item)) {
+          appBridge.addWordToSrs(item);
+          added += 1;
+        }
+      });
+      toast(added ? `已将 ${added} 个目标词书词汇加入艾宾浩斯记忆本 ✓` : '这些词都已经在你的记忆本里了');
+      $('#media-vocab-modal').hidden = true;
+    });
+
+    // Lookup card actions
+    $('#btn-lookup-close')?.addEventListener('click', () => { $('#media-lookup-card').hidden = true; });
+    $('#btn-lookup-speak')?.addEventListener('click', () => {
+      if (!currentLookupEntry) return;
+      pushPatrickSubtitle({
+        mode: 'novel',
+        header: '🔊 派大星查词',
+        primary: currentLookupEntry.word,
+        secondary: currentLookupEntry.meaning || '',
+        speak: true,
+        speakText: currentLookupEntry.word,
+        ms: 7000,
+      });
+    });
+    $('#btn-lookup-add-srs')?.addEventListener('click', () => {
+      if (!currentLookupEntry || !appBridge || !appBridge.addWordToSrs) return;
+      appBridge.addWordToSrs(currentLookupEntry);
+      $('#btn-lookup-add-srs').textContent = '已在记忆本';
+      $('#btn-lookup-add-srs').disabled = true;
+      toast(`已将「${currentLookupEntry.word}」加入记忆本`);
+    });
+
+    // Novel controls
+    $('#btn-novel-apple-books')?.addEventListener('click', openAppleBooksPicker);
+    $('#file-novel-import')?.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        toast(`正在解析《${file.name}》…`);
+        const isEpub = /\.epub$/i.test(file.name);
+        const body = {
+          source: 'local',
+          fileName: file.name,
+          vocabLibrary: currentVocabLibrary(),
+          targetLang: $('#sel-novel-lang')?.value || 'en',
+        };
+        if (isEpub) body.base64 = await readFileAsBase64(file);
+        else body.content = await file.text();
+        const res = await apiJson('/api/media/novels/import', { method: 'POST', body });
+        await loadNovels();
+        await selectNovel(res.novel.id, true);
+        openVocabModal(res.novel.title, res.vocabMatch);
+      } catch (err) {
+        toast(err.message || '导入小说失败');
+      }
+    });
+    $('#btn-novel-prev')?.addEventListener('click', () => turnNovelPage(-1));
+    $('#btn-novel-next')?.addEventListener('click', () => turnNovelPage(1));
+    $('#btn-novel-vocab-hits')?.addEventListener('click', () => {
+      if (activeNovel) openVocabModal(activeNovel.title, activeNovelVocab);
+    });
+    $('#sel-novel-mode')?.addEventListener('change', async (e) => {
+      if (!activeNovel) return;
+      const res = await apiJson(`/api/media/novels/${encodeURIComponent(activeNovel.id)}`, {
+        method: 'PATCH',
+        body: { displayMode: e.target.value },
+      });
+      activeNovel = res.novel; activeNovelPage = res.page;
+      renderNovelDeck();
+      notifyWallpaperUpdate(true);
+    });
+    $('#sel-novel-lang')?.addEventListener('change', async (e) => {
+      if (!activeNovel) return;
+      const res = await apiJson(`/api/media/novels/${encodeURIComponent(activeNovel.id)}`, {
+        method: 'PATCH',
+        body: { targetLang: e.target.value },
+      });
+      activeNovel = res.novel; activeNovelPage = res.page;
+      renderNovelDeck();
+      notifyWallpaperUpdate(false);
+    });
+    $('#btn-novel-translate')?.addEventListener('click', () => translateNovelPages(1));
+    $('#btn-novel-translate-batch')?.addEventListener('click', () => translateNovelPages(5));
+    $('#btn-novel-patrick')?.addEventListener('click', () => { pushNovelToPatrick(true); toast('派大星正在同步朗读当前页'); });
+
+    // Podcast controls
+    $('#btn-podcast-apple')?.addEventListener('click', openApplePodcastsPicker);
+    $('#file-podcast-import')?.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const isSub = /\.(srt|vtt|ttml|lrc|txt)$/i.test(file.name);
+        const body = {
+          source: 'local',
+          title: file.name,
+          vocabLibrary: currentVocabLibrary(),
+          targetLang: $('#sel-podcast-lang')?.value || 'zh',
+        };
+        if (isSub) {
+          body.subtitleText = await file.text();
+          body.subtitleFileName = file.name;
+        } else {
+          if (file.size > 24 * 1024 * 1024) throw new Error('单次上传音频请小于 24MB，或直接从 Apple 播客本机缓存导入（不限大小）');
+          toast(`正在导入音频 ${file.name}…`);
+          body.audioBase64 = await readFileAsBase64(file);
+          body.audioFileName = file.name;
+        }
+        const res = await apiJson('/api/media/podcasts/import', { method: 'POST', body });
+        await loadPodcasts();
+        await selectPodcast(res.podcast.id);
+        if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) {
+          openVocabModal(res.podcast.title, res.vocabMatch);
+        } else {
+          toast(`已导入播客《${res.podcast.title}》`);
+        }
+      } catch (err) {
+        toast(err.message || '导入播客失败');
+      }
+    });
+    $('#file-podcast-sub')?.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file || !activePodcast) return;
+      try {
+        const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(activePodcast.id)}/subtitles`, {
+          method: 'POST',
+          body: { subtitleText: await file.text(), subtitleFileName: file.name },
+        });
+        activePodcast = res.podcast;
+        activePodcastCues = res.cues || [];
+        activePodcastVocab = res.vocabMatch;
+        activeCueIndex = activePodcastCues.length ? 0 : -1;
+        renderPodcastList();
+        renderPodcastDeck();
+        openVocabModal(activePodcast.title, activePodcastVocab);
+      } catch (err) {
+        toast(err.message || '字幕解析失败');
+      }
+    });
+    $('#btn-podcast-vocab-hits')?.addEventListener('click', () => {
+      if (activePodcast) openVocabModal(activePodcast.title, activePodcastVocab);
+    });
+    $('#sel-podcast-mode')?.addEventListener('change', async (e) => {
+      if (!activePodcast) return;
+      const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(activePodcast.id)}`, {
+        method: 'PATCH',
+        body: { displayMode: e.target.value },
+      });
+      activePodcast = res.podcast;
+      renderPodcastDeck();
+      syncCurrentCueToPatrick(true);
+      notifyWallpaperUpdate(false);
+    });
+    $('#sel-podcast-lang')?.addEventListener('change', async (e) => {
+      if (!activePodcast) return;
+      const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(activePodcast.id)}`, {
+        method: 'PATCH',
+        body: { targetLang: e.target.value },
+      });
+      activePodcast = res.podcast;
+      renderPodcastDeck();
+      syncCurrentCueToPatrick(true);
+    });
+    $('#sel-podcast-rate')?.addEventListener('change', (e) => {
+      const audio = $('#podcast-audio');
+      if (audio) audio.playbackRate = Number(e.target.value) || 1;
+    });
+    $('#podcast-audio')?.addEventListener('timeupdate', onPodcastTimeUpdate);
+    $('#btn-podcast-translate')?.addEventListener('click', async () => {
+      if (!activePodcast) return;
+      const btn = $('#btn-podcast-translate');
+      const old = btn.textContent;
+      btn.disabled = true; btn.textContent = '预翻译中…';
+      try {
+        const targetLang = $('#sel-podcast-lang')?.value || 'zh';
+        const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(activePodcast.id)}/translate`, {
+          method: 'POST',
+          body: { targetLang, startIndex: Math.max(0, activeCueIndex), batchSize: 25 },
+        });
+        activePodcast = res.podcast;
+        activePodcastCues = res.cues || [];
+        activePodcastVocab = res.vocabMatch;
+        renderPodcastList();
+        renderPodcastDeck();
+        syncCurrentCueToPatrick(true);
+        toast(res.remaining > 0 ? `已翻译本批 25 句（剩余 ${res.remaining} 句可继续点）` : '全部字幕已预翻译完成 ✓');
+      } catch (err) {
+        toast(err.message || '预翻译失败');
+      } finally {
+        btn.disabled = false; btn.textContent = old;
+      }
+    });
+    $('#btn-podcast-transcribe')?.addEventListener('click', async () => {
+      if (!activePodcast) return;
+      const btn = $('#btn-podcast-transcribe');
+      const old = btn.textContent;
+      btn.disabled = true; btn.textContent = '转写中…';
+      try {
+        const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(activePodcast.id)}/transcribe`, { method: 'POST', body: {} });
+        activePodcast = res.podcast;
+        activePodcastCues = res.cues || [];
+        activePodcastVocab = res.vocabMatch;
+        activeCueIndex = activePodcastCues.length ? 0 : -1;
+        renderPodcastList();
+        renderPodcastDeck();
+        openVocabModal(activePodcast.title, activePodcastVocab);
+      } catch (err) {
+        toast(err.message || '本地转写不可用');
+      } finally {
+        btn.disabled = false; btn.textContent = old;
+      }
+    });
+    $('#btn-podcast-wallpaper')?.addEventListener('click', () => {
+      notifyWallpaperUpdate(true);
+      toast('已将当前播客双语字幕推到桌面壁纸 ✓');
+    });
+  }
+
+  function init(bridge) {
+    appBridge = bridge;
+    bindEvents();
+  }
+
+  window.MediaChannels = {
+    init,
+    setChannel,
+    getActiveChannel: () => activeChannel,
+    getWallpaperState,
+    openVocabModal,
+  };
+})();
