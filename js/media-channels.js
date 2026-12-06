@@ -875,7 +875,13 @@
     const list = $('#podcast-cue-list');
     list.innerHTML = '';
     if (!activePodcastCues.length) {
-      list.innerHTML = '<div class="muted">当前单集暂无字幕：可点「导入字幕 (.srt/.vtt/.ttml)」或「本地转写」生成时间轴字幕。</div>';
+      list.innerHTML = `<div class="muted" style="display:flex;flex-direction:column;gap:8px;align-items:flex-start">
+        <span>当前单集暂无内置字幕，可直接用本机 Whisper 自动从音频提取时间轴字幕，随后一键 AI 翻译：</span>
+        <button id="btn-podcast-quick-transcribe" class="btn small primary" type="button">🎙️ 自动提取字幕（无需手动导入）</button>
+      </div>`;
+      $('#btn-podcast-quick-transcribe', list)?.addEventListener('click', () => {
+        $('#btn-podcast-transcribe')?.click();
+      });
       return;
     }
     const hitSet = buildHitSet(activePodcastVocab);
