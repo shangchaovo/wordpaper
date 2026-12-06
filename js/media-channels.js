@@ -451,6 +451,92 @@
     }
   }
 
+  function renderPermissionGuide(kind, listEl, modalEl) {
+    const isBooks = kind === 'books';
+    const appName = isBooks ? 'Apple 图书' : 'Apple 播客';
+    const localBtnLabel = isBooks ? '📄 先导入本地 TXT / EPUB' : '🎵 先导入本地音频 / 字幕';
+    listEl.innerHTML = `
+      <div class="perm-guide">
+        <div class="perm-stage" aria-hidden="true">
+          <div class="perm-win">
+            <div class="perm-win-bar">
+              <span class="perm-dot r"></span><span class="perm-dot y"></span><span class="perm-dot g"></span>
+              <span class="perm-win-title">隐私与安全性 · 完全磁盘访问权限</span>
+            </div>
+            <div class="perm-win-row">
+              <span class="perm-app-badge">W</span>
+              <div class="perm-app-copy">
+                <b>WordPaper</b>
+                <span>允许读取本机 ${appName} 书库与缓存</span>
+              </div>
+              <div class="perm-toggle-wrap">
+                <span class="perm-toggle-track"><span class="perm-toggle-knob"></span></span>
+                <span class="perm-pointer-ring"></span>
+                <span class="perm-pointer-arrow">↖</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <ol class="perm-steps">
+          <li><span class="perm-step-num">1</span><span>点击下方按钮，直接打开 macOS <b>完全磁盘访问权限</b></span></li>
+          <li><span class="perm-step-num">2</span><span>在列表中找到 <b>WordPaper</b>，打开右侧开关（如未列出可点左下角 <b>+</b> 添加）</span></li>
+          <li><span class="perm-step-num">3</span><span>按系统提示点「退出并重新打开」，回来即可一键扫描本机${appName}</span></li>
+        </ol>
+        <div class="perm-actions">
+          <button id="btn-open-mac-privacy" class="btn primary perm-cta" type="button">⚙️ 一键跳转「完全磁盘访问权限」 →</button>
+          <div class="perm-sub-actions">
+            <button id="btn-perm-reveal" class="btn small ghost" type="button">📂 定位 WordPaper</button>
+            <button id="btn-perm-rescan" class="btn small soft" type="button">↻ 已授权，重新扫描</button>
+            <button id="btn-perm-local" class="btn small ghost" type="button">${localBtnLabel}</button>
+          </div>
+        </div>
+      </div>
+    `;
+    const openBtn = $('#btn-open-mac-privacy', listEl);
+    if (openBtn) {
+      openBtn.addEventListener('click', async () => {
+        openBtn.disabled = true;
+        openBtn.textContent = '正在打开系统设置…';
+        try {
+          await apiJson('/api/media/open-privacy', { method: 'POST', body: {} });
+          openBtn.textContent = '✓ 已打开系统设置 · 请勾选 WordPaper';
+          toast('已为你跳转到「完全磁盘访问权限」，打开 WordPaper 开关即可');
+        } catch (err) {
+          toast(err.message || '打开系统设置失败');
+          openBtn.textContent = '⚙️ 打开「完全磁盘访问权限」 →';
+        } finally {
+          setTimeout(() => { openBtn.disabled = false; }, 1200);
+        }
+      });
+    }
+    const revealBtn = $('#btn-perm-reveal', listEl);
+    if (revealBtn) {
+      revealBtn.addEventListener('click', async () => {
+        try {
+          await apiJson('/api/media/reveal-app', { method: 'POST', body: {} });
+          toast('已在访达中选中 WordPaper，可直接拖入「完全磁盘访问权限」列表');
+        } catch (err) {
+          toast(err.message || '定位失败');
+        }
+      });
+    }
+    const rescanBtn = $('#btn-perm-rescan', listEl);
+    if (rescanBtn) {
+      rescanBtn.addEventListener('click', () => {
+        if (isBooks) openAppleBooksPicker();
+        else openApplePodcastsPicker();
+      });
+    }
+    const localBtn = $('#btn-perm-local', listEl);
+    if (localBtn) {
+      localBtn.addEventListener('click', () => {
+        modalEl.hidden = true;
+        const input = isBooks ? $('#file-novel-import') : $('#file-podcast-import');
+        if (input) input.click();
+      });
+    }
+  }
+
   async function openAppleBooksPicker() {
     const modal = $('#media-picker-modal');
     $('#media-picker-title').textContent = '从 macOS Apple 图书导入';
@@ -463,9 +549,11 @@
       const books = data.books || [];
       list.innerHTML = '';
       if (!books.length) {
-        list.innerHTML = data.permissionRequired
-          ? '<div class="muted">macOS 隐私保护拦截了对 Apple Books 容器的读取。请在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」中勾选 WordPaper 后重启，或直接点击「TXT / EPUB」导入本地电子书。</div>'
-          : '<div class="muted">未在 Apple Books 中找到 EPUB / TXT 图书，你也可以直接点「TXT / EPUB」导入本地文件。</div>';
+        if (data.permissionRequired) {
+          renderPermissionGuide('books', list, modal);
+        } else {
+          list.innerHTML = '<div class="muted">未在 Apple Books 中找到 EPUB / TXT 图书，你也可以直接点「TXT / EPUB」导入本地文件。</div>';
+        }
         return;
       }
       books.forEach(b => {
@@ -708,9 +796,11 @@
       const episodes = data.episodes || [];
       list.innerHTML = '';
       if (!episodes.length) {
-        list.innerHTML = data.permissionRequired
-          ? '<div class="muted">macOS 隐私保护拦截了对 Apple 播客缓存目录的读取。请在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」中勾选 WordPaper 后重启，或直接点击「本地音频/字幕」导入。</div>'
-          : '<div class="muted">未发现 Apple Podcasts 已缓存单集，请先在 Apple 播客里下载/播放一集，或点「本地音频/字幕」导入。</div>';
+        if (data.permissionRequired) {
+          renderPermissionGuide('podcasts', list, modal);
+        } else {
+          list.innerHTML = '<div class="muted">未发现 Apple Podcasts 已缓存单集，请先在 Apple 播客里下载/播放一集，或点「本地音频/字幕」导入。</div>';
+        }
         return;
       }
       episodes.forEach(ep => {

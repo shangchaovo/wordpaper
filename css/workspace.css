@@ -1278,3 +1278,201 @@ body:not(.layout-editing) .app .workbench.right-empty > .panel-right {
 #mini-account.account-provider .account-actions .btn {
   white-space: nowrap;
 }
+
+/* ==========================================================================
+   Animated macOS Full Disk Access Onboarding Guide (Apple Books / Podcasts)
+   ========================================================================== */
+.perm-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 2px 2px;
+  animation: wp-perm-in .26s var(--ease-out);
+}
+@keyframes wp-perm-in {
+  from { opacity: 0; transform: translateY(8px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+.perm-stage {
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid var(--lg-edge-outer, var(--line));
+  background: linear-gradient(145deg, color-mix(in srgb, var(--accent) 9%, var(--lg-recess, rgba(0, 0, 0, .03))), var(--lg-recess, rgba(0, 0, 0, .02)));
+}
+.perm-win {
+  border-radius: 12px;
+  border: 1px solid var(--line-strong, rgba(128, 128, 128, .22));
+  background: var(--lg-solid, var(--paper));
+  box-shadow: 0 12px 28px -10px rgba(0, 0, 0, .18);
+  overflow: hidden;
+}
+.perm-win-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--line);
+  background: var(--lg-recess, rgba(0, 0, 0, .03));
+}
+.perm-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.perm-dot.r { background: #ff5f57; }
+.perm-dot.y { background: #febc2e; }
+.perm-dot.g { background: #28c840; }
+.perm-win-title {
+  margin-left: 6px;
+  font: 600 11px/1 var(--font);
+  color: var(--sub);
+}
+.perm-win-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 13px 14px;
+}
+.perm-app-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(145deg, #2b8cff, #0060df);
+  color: #fff;
+  font: 800 16px/1 var(--font);
+  box-shadow: 0 4px 12px rgba(0, 112, 243, .3);
+  flex: 0 0 auto;
+}
+.perm-app-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.perm-app-copy b { font-size: 13px; color: var(--ink); }
+.perm-app-copy span { font-size: 11px; color: var(--sub); }
+
+.perm-toggle-wrap {
+  position: relative;
+  width: 46px;
+  height: 26px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.perm-toggle-track {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  background: rgba(142, 142, 147, .38);
+  display: block;
+  animation: wp-perm-track 2.8s ease-in-out infinite;
+}
+.perm-toggle-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, .24);
+  animation: wp-perm-knob 2.8s cubic-bezier(.34, 1.45, .64, 1) infinite;
+}
+.perm-pointer-ring {
+  position: absolute;
+  right: 4px;
+  top: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  animation: wp-perm-ring 2.8s ease-out infinite;
+}
+.perm-pointer-arrow {
+  position: absolute;
+  right: -4px;
+  bottom: -10px;
+  font: 800 14px/1 var(--font);
+  color: var(--accent);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, .2);
+  animation: wp-perm-arrow 2.8s ease-in-out infinite;
+}
+@keyframes wp-perm-track {
+  0%, 28% { background: rgba(142, 142, 147, .38); }
+  44%, 84% { background: #34c759; }
+  100% { background: rgba(142, 142, 147, .38); }
+}
+@keyframes wp-perm-knob {
+  0%, 28% { transform: translateX(0); }
+  44%, 84% { transform: translateX(18px); }
+  100% { transform: translateX(0); }
+}
+@keyframes wp-perm-ring {
+  0%, 30% { opacity: 0; transform: scale(.65); }
+  38% { opacity: .95; transform: scale(1.05); }
+  56% { opacity: 0; transform: scale(1.85); }
+  100% { opacity: 0; transform: scale(1.85); }
+}
+@keyframes wp-perm-arrow {
+  0%, 15% { transform: translate(8px, 8px); opacity: .55; }
+  34% { transform: translate(0, 0) scale(.92); opacity: 1; }
+  48%, 82% { transform: translate(2px, 2px); opacity: .9; }
+  100% { transform: translate(8px, 8px); opacity: .55; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .perm-toggle-track { animation: none; background: #34c759; }
+  .perm-toggle-knob { animation: none; transform: translateX(18px); }
+  .perm-pointer-ring, .perm-pointer-arrow { animation: none; opacity: 0; }
+}
+.perm-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.perm-steps li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.perm-step-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  font: 700 11px/1 var(--font);
+}
+.perm-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.perm-cta {
+  width: 100%;
+  justify-content: center;
+  min-height: 40px;
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.perm-sub-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.perm-sub-actions .btn {
+  flex: 1 1 auto;
+  justify-content: center;
+}
