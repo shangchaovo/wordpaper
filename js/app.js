@@ -484,7 +484,14 @@
 
     // （位置布局预设已移除，拖拽即可）
 
-    const refreshTop = $('#btn-refresh'); if (refreshTop) refreshTop.addEventListener('click', async () => { requestPreviewSwap(); await refresh(true); toast('已换一组新单词'); });
+    const refreshTop = $('#btn-refresh'); if (refreshTop) refreshTop.addEventListener('click', async () => {
+      if (window.MediaChannels && window.MediaChannels.getActiveChannel() === 'novel') {
+        requestPreviewSwap();
+        await window.MediaChannels.turnNovelPage(1);
+        return;
+      }
+      requestPreviewSwap(); await refresh(true); toast('已换一组新单词');
+    });
     const downloadTop = $('#btn-download'); if (downloadTop) downloadTop.addEventListener('click', downloadPNG);
     const liveBtn = $('#btn-live'); if (liveBtn) liveBtn.addEventListener('click', enterLive);
     $('#btn-exit-live').addEventListener('click', exitLive);

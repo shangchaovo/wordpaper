@@ -7559,6 +7559,21 @@ const server = http.createServer((req, res) => {
       res.end(JSON.stringify({ ok: true, shown: Boolean(patrickVisible) }));
     });
   }
+  // 派大星或外部触发小说翻页信号队列
+  if (url === '/pet-novel-page.php') {
+    if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+    if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
+    let dir = 1;
+    try { dir = Number(new URL(req.url, 'http://localhost').searchParams.get('dir')) < 0 ? -1 : 1; } catch {}
+    state.novelPageSeq = Math.max(0, Number(state.novelPageSeq) || 0) + 1;
+    state.novelPageDir = dir;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ ok: true, seq: state.novelPageSeq, dir }));
+  }
+  if (url === '/pet-novel-page.json') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: true, seq: Number(state.novelPageSeq) || 0, dir: Number(state.novelPageDir) || 1 }));
+  }
   // 播客同步字幕 / 小说联动气泡 + 可选派大星朗读
   if (url === '/pet-subtitle.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }

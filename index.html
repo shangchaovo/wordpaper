@@ -30,7 +30,7 @@ if (window.GuestWorkspace?.selected()) {
 <link rel="stylesheet" href="css/motion.css?v=20261206b">
 <link rel="stylesheet" href="css/liquid-glass.css?v=20261206b">
 <link rel="stylesheet" href="css/library.css?v=20261206b">
-<link rel="stylesheet" href="css/workspace.css?v=20261206f">
+<link rel="stylesheet" href="css/workspace.css?v=20261206h">
 <link rel="stylesheet" href="css/account-glass.css?v=20261206b">
 </head>
 <body>
@@ -443,6 +443,28 @@ if (window.GuestWorkspace?.selected()) {
           <span>背景：空白处拖动</span><span>⇧ + 拖动：移动单词组</span>
         </div>
         <div id="drag-state" class="drag-state" hidden></div>
+        <div id="novel-float-bar" class="novel-float-bar" hidden aria-label="小说快捷翻页条">
+          <button id="btn-nbar-prev" class="btn small ghost" type="button" title="上一页 (快捷键 ← / PageUp / [)">‹ 上一页</button>
+          <label class="nbar-jump" title="输入页码后回车直达">
+            <span>第</span>
+            <input id="inp-nbar-page" type="number" min="1" value="1" inputmode="numeric" aria-label="跳转页码">
+            <span id="nbar-total">/ 1 页</span>
+          </label>
+          <button id="btn-nbar-next" class="btn small primary" type="button" title="下一页 (快捷键 → / Space / PageDown / ])">下一页 ›</button>
+          <span class="topbar-sep" aria-hidden="true"></span>
+          <label class="nbar-auto" title="定时自动翻页并推送到桌面壁纸">
+            <input id="chk-nbar-auto" type="checkbox">
+            <span>自动翻页</span>
+            <select id="sel-nbar-min" aria-label="自动翻页间隔">
+              <option value="1">1分</option>
+              <option value="3" selected>3分</option>
+              <option value="5">5分</option>
+              <option value="10">10分</option>
+              <option value="30">30分</option>
+            </select>
+          </label>
+          <span class="nbar-kbd-hint" title="在小说模式下支持键盘 ←/→/空格、画布左右边缘点击，或顶栏「换一组」按钮翻页">←/→ 翻页</span>
+        </div>
         <section id="word-inspector" class="word-inspector" hidden aria-live="polite">
           <div class="word-inspector-head"><span class="inspector-kicker">正在编辑</span><b id="selected-word-label">—</b><span>会同步整组单词</span></div>
           <label id="word-scale-control">字号 <input id="sel-word-scale" type="range" min="0.7" max="1.7" step="0.05" value="1"><input id="sel-word-scale-number" type="number" min="70" max="170" step="5" value="100" aria-label="整组字号百分比"><em>%</em></label>
@@ -1048,9 +1070,9 @@ if (window.GuestWorkspace?.selected()) {
 <script src="js/model-settings.js?v=20261206g"></script>
 <script src="js/speech-settings.js?v=20261120b"></script>
 <script src="js/local-google.js?v=20261123-local-google"></script>
-<script src="js/media-channels.js?v=20261206f"></script>
+<script src="js/media-channels.js?v=20261206h"></script>
 <script src="js/pet-studio.js?v=20261206f"></script>
-<script src="js/app.js?v=20261206f"></script>
+<script src="js/app.js?v=20261206h"></script>
 <script src="js/support.js?v=20260814a"></script>
 </body>
 </html>

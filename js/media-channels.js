@@ -14,6 +14,8 @@
   let activeNovel = null;       // summary
   let activeNovelPage = null;   // { index, chapterTitle, paragraphs, translations }
   let activeNovelVocab = null;  // { totalHits, uniqueCount, matches }
+  let novelAutoTimer = null;
+  let lastRemoteNovelSeq = 0;
 
   // Podcast state
   let podcastList = [];
@@ -118,7 +120,56 @@
 
     if (ch === 'novel') loadNovels();
     if (ch === 'podcast') loadPodcasts();
+    syncNovelFloatBar();
     if (appBridge && appBridge.onChannelChange) appBridge.onChannelChange(ch);
+  }
+
+  function syncNovelFloatBar() {
+    const bar = $('#novel-float-bar');
+    if (!bar) return;
+    const show = activeChannel === 'novel' && Boolean(activeNovel && activeNovelPage);
+    bar.hidden = !show;
+    if (!show) return;
+    const cur = (activeNovel.pageIndex || 0) + 1;
+    const total = Math.max(1, activeNovel.totalPages || 1);
+    const inp = $('#inp-nbar-page');
+    if (inp && document.activeElement !== inp) {
+      inp.max = String(total);
+      inp.value = String(cur);
+    }
+    const tot = $('#nbar-total');
+    if (tot) tot.textContent = `/ ${total} 页`;
+    const prev = $('#btn-nbar-prev'); if (prev) prev.disabled = cur <= 1;
+    const next = $('#btn-nbar-next'); if (next) next.disabled = cur >= total;
+  }
+
+  async function jumpNovelPage(oneBasedPage) {
+    if (!activeNovel) return;
+    const total = Math.max(1, activeNovel.totalPages || 1);
+    const targetIdx = Math.max(0, Math.min(total - 1, Math.round(Number(oneBasedPage) || 1) - 1));
+    if (targetIdx === activeNovel.pageIndex) { syncNovelFloatBar(); return; }
+    const data = await apiJson(`/api/media/novels/${encodeURIComponent(activeNovel.id)}`, {
+      method: 'PATCH',
+      body: { pageIndex: targetIdx },
+    });
+    activeNovel = data.novel;
+    activeNovelPage = data.page;
+    renderNovelShelf();
+    renderNovelDeck();
+    notifyWallpaperUpdate(true);
+    pushNovelToPatrick(false);
+    toast(`📖 已跳到第 ${targetIdx + 1} / ${total} 页`);
+  }
+
+  function resetNovelAutoTimer() {
+    clearInterval(novelAutoTimer);
+    novelAutoTimer = null;
+    const chk = $('#chk-nbar-auto');
+    if (!chk || !chk.checked) return;
+    const mins = Math.max(1, Number($('#sel-nbar-min')?.value) || 3);
+    novelAutoTimer = setInterval(() => {
+      if (activeChannel === 'novel' && activeNovel) turnNovelPage(1);
+    }, mins * 60000);
   }
 
   /* ---------------- Wallpaper Render Descriptors ---------------- */
@@ -345,8 +396,9 @@
   function renderNovelDeck() {
     const deck = $('#novel-reader-controls');
     if (!deck) return;
-    if (!activeNovel || !activeNovelPage) { deck.hidden = true; return; }
+    if (!activeNovel || !activeNovelPage) { deck.hidden = true; syncNovelFloatBar(); return; }
     deck.hidden = false;
+    syncNovelFloatBar();
     $('#novel-active-title').textContent = activeNovel.title;
     $('#novel-page-label').textContent = `${(activeNovel.pageIndex || 0) + 1} / ${activeNovel.totalPages || 1}`;
     const hitBtn = $('#btn-novel-vocab-hits');
@@ -504,13 +556,19 @@
             ? `<li><span class="perm-step-num">1</span><span>点下方按钮，会<b>同时打开「访达（已选中 WordPaper）」与「完全磁盘访问权限」</b></span></li>
                <li><span class="perm-step-num">2</span><span>把 <b>WordPaper 图标拖进系统设置窗口</b> 并开启开关</span></li>
                <li><span class="perm-step-num">3</span><span>按提示重启后即可扫描；或直接把 EPUB / TXT 拖进 WordPaper 窗口</span></li>`
-            : `<li><span class="perm-step-num">1</span><span>由于本机调试版 WordPaper 为自签名子进程，macOS 隐私沙盒仍可能拦截直接读取 <b>Apple 播客容器</b></span></li>
-               <li><span class="perm-step-num">2</span><span>最省事方式：点下方 <b>「📂 打开 Apple 播客缓存目录」</b>，把里面的 `.mp3` 直接拖进 WordPaper 窗口即可秒播（支持大文件，无需反复授权）</span></li>`}
+            : `<li><span class="perm-step-num">1</span><span>把 <b>Apple 播客分享链接或 RSS 地址</b> 贴在下方，直接抓音频与官方字幕（无需任何系统权限）</span></li>
+               <li><span class="perm-step-num">2</span><span>若要直接扫本机 Apple 播客缓存目录中的 TTML 字幕与 MP3，点「📂 打开播客缓存目录」把 .ttml 或 .mp3 拖进 WordPaper 窗口即可</span></li>`}
         </ol>
+        ${isBooks ? '' : `
+          <div class="media-url-grab">
+            <input id="inp-podcast-url" type="url" placeholder="粘贴 Apple 播客单集链接或 RSS 地址（https://...）">
+            <button id="btn-podcast-fetch-url" class="btn small primary" type="button">抓取单集与字幕</button>
+          </div>
+        `}
         <div class="perm-actions">
           ${isBooks
             ? `<button id="btn-open-mac-privacy" class="btn primary perm-cta" type="button">✨ 一键打开设置与访达（只需拖入 WordPaper）→</button>`
-            : `<button id="btn-open-podcast-cache" class="btn primary perm-cta" type="button">📂 打开 Apple 播客缓存目录（拖入 MP3 即播）→</button>`}
+            : `<button id="btn-open-podcast-cache" class="btn primary perm-cta" type="button">📂 打开本机 Apple 播客缓存目录（拖入 TTML / MP3）→</button>`}
           <div class="perm-sub-actions">
             ${isBooks ? '' : `<button id="btn-open-mac-privacy" class="btn small ghost" type="button">⚙️ 打开系统权限设置</button>`}
             <button id="btn-perm-rescan" class="btn small soft" type="button">↻ 重新扫描</button>
@@ -519,6 +577,31 @@
         </div>
       </div>
     `;
+    const fetchUrlBtn = $('#btn-podcast-fetch-url', listEl);
+    if (fetchUrlBtn) {
+      fetchUrlBtn.addEventListener('click', async () => {
+        const inp = $('#inp-podcast-url', listEl);
+        const url = (inp && inp.value || '').trim();
+        if (!url) return toast('请先粘贴 Apple 播客链接或 RSS 地址');
+        fetchUrlBtn.disabled = true; fetchUrlBtn.textContent = '抓取中…';
+        try {
+          const res = await apiJson('/api/media/podcasts/fetch-url', {
+            method: 'POST',
+            body: { url, vocabLibrary: currentVocabLibrary(), targetLang: $('#sel-podcast-lang')?.value || 'zh' },
+          });
+          modalEl.hidden = true;
+          setChannel('podcast');
+          await loadPodcasts();
+          await selectPodcast(res.podcast.id);
+          if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) openVocabModal(res.podcast.title, res.vocabMatch);
+          else toast(res.transcriptFetched ? `已抓取《${res.podcast.title}》与 ${res.cues.length} 句字幕 ✓` : `已抓取《${res.podcast.title}》，该源未附带官方字幕，可点「本地转写」或拖入字幕`);
+        } catch (err) {
+          toast(err.message || '抓取失败');
+        } finally {
+          fetchUrlBtn.disabled = false; fetchUrlBtn.textContent = '抓取单集与字幕';
+        }
+      });
+    }
     const podCacheBtn = $('#btn-open-podcast-cache', listEl);
     if (podCacheBtn) {
       podCacheBtn.addEventListener('click', async () => {
@@ -851,6 +934,7 @@
                 title: ep.title,
                 showTitle: ep.showTitle,
                 audioPath: ep.audioPath,
+                audioUrl: ep.audioUrl,
                 ttmlPath: ep.ttmlPath,
                 durationSec: ep.durationSec,
                 vocabLibrary: currentVocabLibrary(),
@@ -963,6 +1047,72 @@
     });
     $('#btn-novel-prev')?.addEventListener('click', () => turnNovelPage(-1));
     $('#btn-novel-next')?.addEventListener('click', () => turnNovelPage(1));
+    $('#btn-nbar-prev')?.addEventListener('click', () => turnNovelPage(-1));
+    $('#btn-nbar-next')?.addEventListener('click', () => turnNovelPage(1));
+    $('#inp-nbar-page')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); jumpNovelPage(e.target.value); e.target.blur(); }
+    });
+    $('#inp-nbar-page')?.addEventListener('change', (e) => jumpNovelPage(e.target.value));
+    $('#chk-nbar-auto')?.addEventListener('change', () => {
+      resetNovelAutoTimer();
+      const mins = Math.max(1, Number($('#sel-nbar-min')?.value) || 3);
+      toast($('#chk-nbar-auto').checked ? `已开启小说自动翻页（每 ${mins} 分钟翻一页并更新壁纸）` : '已关闭小说自动翻页');
+    });
+    $('#sel-nbar-min')?.addEventListener('change', resetNovelAutoTimer);
+
+    // Keyboard shortcuts for novel page turning: ← / → / Space / PageUp / PageDown / [ / ] / T / R
+    document.addEventListener('keydown', (e) => {
+      if (activeChannel !== 'novel' || !activeNovel) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (document.querySelector('dialog[open], .modal-overlay:not([hidden])')) return;
+      const tag = (document.activeElement && document.activeElement.tagName) || '';
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || document.activeElement?.isContentEditable) return;
+      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ']' || e.key === ' ') {
+        e.preventDefault();
+        turnNovelPage(1);
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp' || e.key === '[') {
+        e.preventDefault();
+        turnNovelPage(-1);
+      } else if (e.key === 't' || e.key === 'T') {
+        e.preventDefault();
+        translateNovelPages(1);
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        pushNovelToPatrick(true);
+      }
+    });
+
+    // Click left / right 18% edge of preview canvas to turn novel pages effortlessly
+    const previewCanvas = $('#preview-canvas');
+    if (previewCanvas) {
+      let downX = 0, downY = 0;
+      previewCanvas.addEventListener('pointerdown', (e) => { downX = e.clientX; downY = e.clientY; });
+      previewCanvas.addEventListener('pointerup', (e) => {
+        if (activeChannel !== 'novel' || !activeNovel) return;
+        if (Math.hypot(e.clientX - downX, e.clientY - downY) > 8) return; // ignore drags
+        const rect = previewCanvas.getBoundingClientRect();
+        if (!rect.width) return;
+        const frac = (e.clientX - rect.left) / rect.width;
+        if (frac <= 0.18) turnNovelPage(-1);
+        else if (frac >= 0.82) turnNovelPage(1);
+      });
+    }
+
+    // Poll companion novel page-turn triggers (from Patrick keyboard '[' / ']')
+    setInterval(async () => {
+      if (activeChannel !== 'novel' || !activeNovel) return;
+      try {
+        const r = await fetch('pet-novel-page.json', { cache: 'no-store' });
+        if (!r.ok) return;
+        const d = await r.json();
+        const seq = Number(d && d.seq) || 0;
+        if (seq > lastRemoteNovelSeq) {
+          const isFirst = lastRemoteNovelSeq === 0;
+          lastRemoteNovelSeq = seq;
+          if (!isFirst && d.dir) turnNovelPage(Number(d.dir) < 0 ? -1 : 1);
+        }
+      } catch {}
+    }, 1200);
     $('#btn-novel-vocab-hits')?.addEventListener('click', () => {
       if (activeNovel) openVocabModal(activeNovel.title, activeNovelVocab);
     });
@@ -1245,5 +1395,6 @@
     getActiveChannel: () => activeChannel,
     getWallpaperState,
     openVocabModal,
+    turnNovelPage,
   };
 })();

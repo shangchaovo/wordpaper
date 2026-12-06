@@ -290,6 +290,8 @@ const COMPANION_METHODS = new Map([
   ['/pet-page.php', new Set(['POST'])],
   ['/pet-sync.php', new Set(['POST'])],
   ['/pet-subtitle.php', new Set(['POST'])],
+  ['/pet-novel-page.php', new Set(['POST'])],
+  ['/pet-novel-page.json', new Set(['GET'])],
   ['/pet-studio.json', new Set(['GET'])],
   ['/pet-pack-asset.php', new Set(['GET', 'HEAD'])],
   ['/pet-pack-export.json', new Set(['GET'])],
