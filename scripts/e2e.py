@@ -121,6 +121,11 @@ def main():
             page.locator("#library-cards .lib-card", has_text="四级").first.click()
             page.wait_for_timeout(400)
             check("点卡片切四级词库", "四级" in page.inner_text("#meta") or "CET4" in page.inner_text("#meta"))
+            page.locator("#library-cards .lib-card", has_text="四级").first.click()
+            page.wait_for_timeout(250)
+            check("再次点击已选词库直接打开浏览词条", page.locator("#library-modal").is_visible())
+            page.click("#btn-close-library")
+            page.wait_for_timeout(150)
             check("选择词书后分组仍可操作", english.get_attribute('aria-expanded') == 'true'
                   and page.locator('#selected-library-label').inner_text() == '四级')
             palette = page.locator('#wallpaper-palette summary')

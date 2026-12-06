@@ -959,10 +959,11 @@
         });
       }
       clearTimeout(commitTimer);
-      commitTimer = setTimeout(() => { saveSettings(); refresh(false); }, 180);
+      commitTimer = setTimeout(() => { saveSettings(); refresh(false); syncCompanionLearningContext(); }, 180);
     } else {
       saveSettings();
       refresh(false);
+      syncCompanionLearningContext();
     }
   }
 
@@ -1043,23 +1044,28 @@
       books.forEach(lib => {
         const card = document.createElement('button');
         card.type = 'button';
-        card.className = 'lib-card' + (lib.id === settings.library ? ' on' : '') + (lib.id === justPickedLib ? ' just-picked' : '');
+        const active = lib.id === settings.library;
+        card.className = 'lib-card' + (active ? ' on' : '') + (lib.id === justPickedLib ? ' just-picked' : '');
         card.dataset.library = lib.id;
-        card.setAttribute('aria-pressed', String(lib.id === settings.library));
+        card.setAttribute('aria-pressed', String(active));
         const countTxt = libraryCountText(lib);
-        card.setAttribute('aria-label', `${lib.name}，${lib.desc}，${countTxt}`);
-        card.title = `${lib.name} · ${lib.desc} · ${countTxt}`;
+        card.setAttribute('aria-label', `${lib.name}，${lib.desc}，${countTxt}${active ? '，再次点击浏览词条' : ''}`);
+        card.title = active ? `${lib.name} · 再次点击浏览词条` : `${lib.name} · ${lib.desc} · ${countTxt}`;
         card.innerHTML = `${libraryCoverHTML(lib)}
           <span class="lib-body"><b>${lib.shortName || lib.name}</b><span class="lib-desc">${lib.desc}</span><span class="lib-count">${countTxt}</span></span>`;
         card.addEventListener('click', () => {
-          if (settings.library !== lib.id) { justPickedLib = lib.id; requestPreviewSwap(); }
+          if (settings.library === lib.id) {
+            openLibraryBrowser(lib);
+            return;
+          }
+          justPickedLib = lib.id;
+          requestPreviewSwap();
           settings.library = lib.id;
           renderLibraryCards();
           justPickedLib = null;
           syncDependentUI();
           commit();
-          syncCompanionLearningContext();
-          toast('已选中「' + lib.name + '」；可点击“浏览词条”查看并初筛');
+          toast('已切换「' + lib.name + '」· 再次点击可浏览词条');
         });
         grid.appendChild(card);
       });
@@ -1777,7 +1783,7 @@
     $('#btn-reset-word-style').addEventListener('click', () => {
       if (selectedWordIndex == null) return;
       settings.fontScale = 1; settings.fontWeight = 700; settings.fontStyle = 'yuan'; settings.inkOverride = '';
-      selectWord(selectedWordIndex); saveSettings(); refresh(false);
+      selectWord(selectedWordIndex); saveSettings(); refresh(false); syncCompanionLearningContext();
     });
   }
 
@@ -1853,7 +1859,7 @@
     if (patch.weight != null) $('#sel-weight').value = patch.weight;
     if (patch.fontStyle != null) $('#sel-fontstyle').value = patch.fontStyle;
     // 直接编辑画布时不等待侧栏的 200ms 防抖，拖动滑条每一步都立刻重画。
-    saveSettings(); refresh(false);
+    saveSettings(); refresh(false); syncCompanionLearningContext();
   }
 
   /* Which block (if any) is under the pointer? Returns its kind + current
@@ -1895,11 +1901,14 @@
 
   async function refresh(manual, page) {
     let sel;
+    let pushedByAppShuffle = false;
     if (manual && petSyncActive() && companionReachable()) {
-      // 「换一组」= 推动小词灵翻页（闭环：小词灵翻页→epoch 变→轮询拉回新词→预览+壁纸同步）。
-      // 立即翻页并同步拉取当前页词本地渲染，不等 15s 轮询。
+      // 「换一组」= 推动小词灵翻页并由本页完整 Canvas 推送桌面壁纸，保留全部照片/纹理/配色/排版设置。
       const advanced = await drivePetNextPage();
-      if (advanced) sel = petSelectionFromSync(advanced);
+      if (advanced) {
+        sel = petSelectionFromSync(advanced);
+        pushedByAppShuffle = Boolean(sel);
+      }
       if (!sel) sel = await window.Engine.reshuffle(settings); // 翻页失败兜底
     } else if (!manual && petSyncActive() && petSyncedSel && petSyncedSel.library === settings.library) {
       sel = petSyncedSel;   // 同步开启且已拉到小词灵当前页：预览以小词灵为准
@@ -1918,6 +1927,7 @@
     lastSel = sel;
     syncWordScaleAvailability();
     updateSrsUI();
+    if (pushedByAppShuffle) pushCurrentCanvasWallpaper();
   }
 
   /* 小词灵同步状态：petSyncedSel 缓存最近一次拉到的小词灵当前页选择。 */
@@ -1934,11 +1944,11 @@
     return { dateStr: today, words, library: settings.library, rotated: false };
   }
 
-  // 让「换一组」推动小词灵翻到下一页；成功返回新页词数组，失败返回 null。
+  // 让「换一组」推动小词灵翻到下一页；skipWallpaper=1 避免伴侣用简化 SVG 覆盖网页调好的完整壁纸。
   async function drivePetNextPage() {
     if (!petCurrentSupported) return null;   // 旧伴侣无当前页端点，直接走本地兜底
     try {
-      const r = await fetch('pet-page.php?dir=1', { method: 'POST' });
+      const r = await fetch('pet-page.php?dir=1&skipWallpaper=1', { method: 'POST' });
       if (!r.ok) return null;
       const j = await r.json();
       if (!j || j.ok === false) return null;
@@ -1966,9 +1976,9 @@
   let stageResizeRaf = 0;
   function bindStageResize() {
     const stage = $('#preview-stage');
-    if (!stage || typeof ResizeObserver === 'undefined') return;
+    if (!stage) return;
     let lastW = 0, lastH = 0;
-    new ResizeObserver(() => {
+    const scheduleRepaint = () => {
       const w = stage.clientWidth, h = stage.clientHeight;
       if (Math.abs(w - lastW) < 4 && Math.abs(h - lastH) < 4) return;
       lastW = w; lastH = h;
@@ -1977,12 +1987,14 @@
         stageResizeRaf = 0;
         repaintPreview();
       });
-    }).observe(stage);
+    };
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(scheduleRepaint).observe(stage);
+    window.addEventListener('resize', scheduleRepaint);
   }
   function applyDisplaySize(disp, size, fitToScreen) {
     const stage = $('#preview-stage');
-    const padX = 28;
-    const padY = 28;
+    const padX = 20;
+    const padY = 20;
     let s = Math.min(1, Math.max(0.14, (stage.clientWidth - padX) / size.width));
     const inspector = $('#word-inspector');
     const inspectorH = inspector && !inspector.hidden ? inspector.offsetHeight + 14 : 0;
@@ -2792,42 +2804,91 @@
       // 都会透过半透明遮罩闪一下(用户报告的「记忆本滚动闪屏」)。关闭后下一次轮询
       // (≤5s)会自然对齐。
       const memoryOpen = $('#memory-modal') && !$('#memory-modal').hidden;
-      if (!memoryOpen) await refresh(false);
+      if (!memoryOpen) {
+        await refresh(false);
+        if (!firstSeen && (settings.bgImage || settings.inkOverride || settings.custom?.enabled || (settings.bgPattern && settings.bgPattern !== 'none'))) {
+          pushCurrentCanvasWallpaper();
+        }
+      }
     } catch (e) { /* 伴侣未运行时静默跳过 */ }
     finally { petCurrentSyncing = false; }
   }
 
   let petContextTimer = null;
+  let lastSyncedBgImage = undefined;
   function syncCompanionLearningContext() {
     if (Store.isGuest()) return;
     clearTimeout(petContextTimer);
     petContextTimer = setTimeout(async () => {
       if (!settings) return;
       try {
+        const bgChanged = settings.bgImage !== lastSyncedBgImage;
+        const payload = {
+          library: settings.library, wordsPerGroup: settings.wordsPerGroup,
+          uiTheme: settings.uiTheme,
+          wallpaperTheme: settings.theme,
+          bgPattern: settings.bgPattern,
+          size: settings.size,
+          customW: settings.customW,
+          customH: settings.customH,
+          showPhonetic: settings.showPhonetic !== false,
+          fontStyle: settings.fontStyle || 'yuan',
+          fontScale: settings.fontScale || 1,
+          fontWeight: settings.fontWeight || 700,
+          inkOverride: settings.inkOverride || '',
+          custom: settings.custom || { enabled: false, title: '', footer: '', pos: {} },
+          bgImagePos: settings.bgImagePos || { x: 0, y: 0 },
+          bgImageZoom: settings.bgImageZoom || 1.14,
+          hasBgImage: Boolean(settings.bgImage),
+          // 版面位置(锚点+分数偏移):小词灵翻页/点词重渲壁纸时保持网页里拖好的布局。
+          anchorWords: settings.anchorWords,
+          anchorReminders: settings.anchorReminders,
+          offWords: settings.offWords,
+          offReminders: settings.offReminders,
+          petTransition: settings.petTransition || 'dissolve-pop',
+          petWallpaperSync: settings.petWallpaperSync !== false,
+          showReminders: settings.showReminders === true,
+          reminders: window.Reminders.list(),
+          webOrigin: window.location.origin,
+          knownWords: Array.from(window.Store.getKnownWords(settings.library)),
+          customWords: settings.library === 'custom' ? window.Store.getCustomWords() : undefined,
+        };
+        if (bgChanged) payload.bgImage = settings.bgImage || '';
         const response = await fetch('pet-sync.php', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            library: settings.library, wordsPerGroup: settings.wordsPerGroup,
-            uiTheme: settings.uiTheme,
-            wallpaperTheme: settings.theme,
-            bgPattern: settings.bgPattern,
-            // 版面位置(锚点+分数偏移):小词灵翻页/点词重渲壁纸时保持网页里拖好的布局。
-            anchorWords: settings.anchorWords,
-            anchorReminders: settings.anchorReminders,
-            offWords: settings.offWords,
-            offReminders: settings.offReminders,
-            petTransition: settings.petTransition || 'dissolve-pop',
-            petWallpaperSync: settings.petWallpaperSync !== false,
-            showReminders: settings.showReminders === true,
-            reminders: window.Reminders.list(),
-            webOrigin: window.location.origin,
-            knownWords: Array.from(window.Store.getKnownWords(settings.library)),
-            customWords: settings.library === 'custom' ? window.Store.getCustomWords() : undefined,
-          }),
+          body: JSON.stringify(payload),
         });
+        if (response.ok) lastSyncedBgImage = settings.bgImage;
         await response.json();
       } catch (e) { /* 伴侣未运行时静默跳过 */ }
     }, 180);
+  }
+
+  function releaseCanvasMemory(canvas) {
+    if (!canvas) return;
+    try { canvas.width = 0; canvas.height = 0; } catch {}
+  }
+
+  let canvasPushSeq = 0;
+  let canvasPushTimer = null;
+  function pushCurrentCanvasWallpaper() {
+    if (Store.isGuest() || !companionReachable()) return;
+    clearTimeout(canvasPushTimer);
+    canvasPushTimer = setTimeout(async () => {
+      const seq = ++canvasPushSeq;
+      const canvas = exportCanvas();
+      if (!canvas) return;
+      try {
+        const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+        releaseCanvasMemory(canvas);
+        if (!blob || seq !== canvasPushSeq) return;
+        const fd = new FormData();
+        fd.append('image', blob, 'wallpaper.png');
+        await fetch('set-wallpaper.php', { method: 'POST', body: fd });
+      } catch {
+        releaseCanvasMemory(canvas);
+      }
+    }, 120);
   }
 
   function downloadPNG() {
@@ -2837,6 +2898,7 @@
     const a = document.createElement('a');
     a.download = `wallpaper-${settings.layout}-${w}x${h}-${window.Words.dateKey(new Date())}.png`;
     a.href = window.Render.toPNG(canvas);
+    releaseCanvasMemory(canvas);
     document.body.appendChild(a); a.click(); a.remove();
     toast('PNG 已下载，可以设为壁纸了');
   }
@@ -2874,6 +2936,7 @@
     if (!canvas) return;
     toast('正在把当前壁纸设到桌面…');
     const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
+    releaseCanvasMemory(canvas);
     const fd = new FormData();
     fd.append('image', blob, 'wallpaper.png');
     let ok = false;

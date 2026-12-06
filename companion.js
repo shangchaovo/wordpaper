@@ -47,6 +47,7 @@ function migratedRuntimePath(name) {
 }
 
 const CUSTOM_WORDS_PATH = process.env.WORDPAPER_CUSTOM_WORDS_PATH || migratedRuntimePath('custom-words.json');
+const BG_PHOTO_PATH = path.join(RUNTIME_ROOT, 'bg-photo.jpg');
 const PET_CLOSED_PATH = migratedRuntimePath('pet-closed');
 const PET_POSITION_PATH = migratedRuntimePath('pet-position.json');
 
@@ -68,6 +69,8 @@ function loadConfig() {
     autoStart: true,
     intervalMinutes: 30,          // how often the real desktop wallpaper changes
     size: 'desktop-1920x1080',    // match your screen
+    customW: 1920,
+    customH: 1080,
     theme: 'cream',
     layout: 'group',              // 唯一版式(大字海报已移除);旧配置里的 'poster' 自动按 group 渲染
     // 版面位置(与网页端 anchorWords/offWords 同步;小词灵翻页/点词重渲壁纸时保持)
@@ -78,6 +81,14 @@ function loadConfig() {
     library: 'ielts',
     wordsPerGroup: 6,
     bgPattern: 'soft',
+    showPhonetic: true,
+    fontStyle: 'yuan',
+    fontScale: 1,
+    fontWeight: 700,
+    inkOverride: '',
+    custom: { enabled: false, title: '', footer: '', pos: {} },
+    bgImagePos: { x: 0, y: 0 },
+    bgImageZoom: 1.14,
     showReminders: false,
     uiTheme: 'liquid',             // 'liquid' | 'darkliquid'（网页外观与小词灵同步）
     // floating pet window
@@ -434,13 +445,43 @@ function normOff(o) {
   return { x: num(o && o.x), y: num(o && o.y) };
 }
 function normAnchor(v, dflt) { return v === 'top' || v === 'bottom' ? v : (v === 'center' ? 'center' : dflt); }
+const SVG_FONT_STACKS = {
+  hei:  'PingFang SC, Hiragino Sans GB, Microsoft YaHei, Helvetica Neue, sans-serif',
+  song: 'Songti SC, STSong, Noto Serif CJK SC, Georgia, serif',
+  kai:  'Kaiti SC, STKaiti, KaiTi, BiauKai, serif',
+  yuan: 'Yuanti SC, YouYuan, 幼圆, PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif',
+};
+function resolveWallpaperDims() {
+  if (CFG.size === 'custom') {
+    const cw = Math.max(100, Math.min(8000, Number(CFG.customW) || 1920));
+    const ch = Math.max(100, Math.min(8000, Number(CFG.customH) || 1080));
+    return [cw, ch];
+  }
+  return SIZES[CFG.size] || SIZES['desktop-1920x1080'];
+}
+function bgPhotoMtime() {
+  try { return fs.statSync(BG_PHOTO_PATH).mtimeMs; } catch { return 0; }
+}
 function buildSettings() {
+  const custom = CFG.custom && typeof CFG.custom === 'object' ? CFG.custom : {};
   return {
-    layout: CFG.layout, bgPattern: CFG.bgPattern, fontScale: 1, fontWeight: 700,
+    layout: CFG.layout, bgPattern: CFG.bgPattern,
+    fontStyle: SVG_FONT_STACKS[CFG.fontStyle] ? CFG.fontStyle : 'yuan',
+    fontScale: Math.max(0.7, Math.min(1.7, Number(CFG.fontScale) || 1)),
+    fontWeight: Math.max(400, Math.min(900, Number(CFG.fontWeight) || 700)),
+    inkOverride: typeof CFG.inkOverride === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(CFG.inkOverride) ? CFG.inkOverride : '',
     letterSpacing: 0, lineHeight: 1, anchorWords: normAnchor(CFG.anchorWords, 'center'), anchorReminders: normAnchor(CFG.anchorReminders, 'bottom'),
     offWords: normOff(CFG.offWords), offReminders: normOff(CFG.offReminders),
-    showPhonetic: true, showExample: true, showDate: true, showReminders: CFG.showReminders,
-    showClock: true, custom: { enabled: false, title: '', footer: '' },
+    showPhonetic: CFG.showPhonetic !== false, showExample: false, showDate: false, showReminders: CFG.showReminders,
+    showClock: false,
+    bgImagePos: normOff(CFG.bgImagePos),
+    bgImageZoom: Math.max(1, Math.min(3, Number(CFG.bgImageZoom) || 1.14)),
+    custom: {
+      enabled: Boolean(custom.enabled),
+      title: String(custom.title || '').slice(0, 120),
+      footer: String(custom.footer || '').slice(0, 120),
+      pos: custom.pos && typeof custom.pos === 'object' ? custom.pos : {},
+    },
   };
 }
 const THEMES = {
@@ -473,11 +514,51 @@ function buildSVG(opts) {
     <radialGradient id="liquidSky" cx="0.9" cy="0.12" r="0.52"><stop offset="0" stop-color="${darkBg ? '#4a6db4' : '#a9d2e8'}" stop-opacity="${darkBg ? '.34' : '.48'}"/><stop offset="1" stop-color="${darkBg ? '#131a2c' : '#dceaf3'}" stop-opacity="0"/></radialGradient>
     <radialGradient id="liquidPearl" cx="0.16" cy="0.92" r="0.48"><stop offset="0" stop-color="${darkBg ? '#6474b4' : '#dcd9f0'}" stop-opacity="${darkBg ? '.22' : '.36'}"/><stop offset="1" stop-color="${darkBg ? '#0b0e17' : '#eef5fa'}" stop-opacity="0"/></radialGradient></defs>`);
   parts.push(`<rect width="${W}" height="${H}" fill="url(#g)"/>`);
-  if (t.liquid) {
-    parts.push(`<rect width="${W}" height="${H}" fill="url(#liquidSky)"/><rect width="${W}" height="${H}" fill="url(#liquidPearl)"/>`);
-    parts.push(`<rect x="${Math.round(W * .008)}" y="${Math.round(H * .008)}" width="${Math.round(W * .984)}" height="${Math.round(H * .984)}" rx="${Math.round(Math.min(W,H) * .025)}" fill="none" stroke="${darkBg ? '#a9c0f2' : '#ffffff'}" stroke-opacity="${darkBg ? '.38' : '.7'}" stroke-width="${Math.max(2,Math.round(Math.min(W,H)*.003))}"/>`);
-  } else if (settings.bgPattern !== 'none') parts.push(`<rect width="${W}" height="${H}" fill="url(#blob)"/>`);
-  const fam = 'Yuanti SC, YouYuan, 幼圆, PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif';
+  let hasBgPhoto = false;
+  try {
+    if (fs.existsSync(BG_PHOTO_PATH)) {
+      const b64 = fs.readFileSync(BG_PHOTO_PATH).toString('base64');
+      if (b64) {
+        hasBgPhoto = true;
+        const zoom = Math.max(1, Math.min(3, Number(settings.bgImageZoom) || 1.14));
+        const px = Number(settings.bgImagePos && settings.bgImagePos.x) || 0;
+        const py = Number(settings.bgImagePos && settings.bgImagePos.y) || 0;
+        const iw = Math.round(W * zoom), ih = Math.round(H * zoom);
+        const ix = Math.round((W - iw) / 2 + px * W * 0.25);
+        const iy = Math.round((H - ih) / 2 + py * H * 0.25);
+        parts.push(`<image href="data:image/jpeg;base64,${b64}" x="${ix}" y="${iy}" width="${iw}" height="${ih}" preserveAspectRatio="xMidYMid slice"/>`);
+      }
+    }
+  } catch {}
+  if (!hasBgPhoto) {
+    if (t.liquid) {
+      parts.push(`<rect width="${W}" height="${H}" fill="url(#liquidSky)"/><rect width="${W}" height="${H}" fill="url(#liquidPearl)"/>`);
+      parts.push(`<rect x="${Math.round(W * .008)}" y="${Math.round(H * .008)}" width="${Math.round(W * .984)}" height="${Math.round(H * .984)}" rx="${Math.round(Math.min(W,H) * .025)}" fill="none" stroke="${darkBg ? '#a9c0f2' : '#ffffff'}" stroke-opacity="${darkBg ? '.38' : '.7'}" stroke-width="${Math.max(2,Math.round(Math.min(W,H)*.003))}"/>`);
+    } else if (settings.bgPattern === 'soft') {
+      parts.push(`<rect width="${W}" height="${H}" fill="url(#blob)"/>`);
+    }
+    const patInk = t.patternInk || t.sub || '#999';
+    if (settings.bgPattern === 'dots') {
+      const step = Math.max(24, Math.round(W * 0.024));
+      const r = Math.max(1.5, Math.round(W * 0.0016));
+      parts.push(`<defs><pattern id="patDots" width="${step}" height="${step}" patternUnits="userSpaceOnUse"><circle cx="${step/2}" cy="${step/2}" r="${r}" fill="${patInk}" fill-opacity="0.48"/></pattern></defs><rect width="${W}" height="${H}" fill="url(#patDots)"/>`);
+    } else if (settings.bgPattern === 'grid') {
+      const step = Math.max(36, Math.round(W * 0.036));
+      parts.push(`<defs><pattern id="patGrid" width="${step}" height="${step}" patternUnits="userSpaceOnUse"><path d="M ${step} 0 L 0 0 0 ${step}" fill="none" stroke="${patInk}" stroke-opacity="0.34" stroke-width="${Math.max(1, W * 0.0008)}"/></pattern></defs><rect width="${W}" height="${H}" fill="url(#patGrid)"/>`);
+    } else if (settings.bgPattern === 'diag') {
+      const step = Math.max(28, Math.round(W * 0.028));
+      parts.push(`<defs><pattern id="patDiag" width="${step}" height="${step}" patternUnits="userSpaceOnUse"><path d="M 0 ${step} L ${step} 0" fill="none" stroke="${patInk}" stroke-opacity="0.30" stroke-width="${Math.max(1, W * 0.0008)}"/></pattern></defs><rect width="${W}" height="${H}" fill="url(#patDiag)"/>`);
+    } else if (settings.bgPattern === 'waves') {
+      const step = Math.max(52, Math.round(H * 0.075));
+      parts.push(`<defs><pattern id="patWaves" width="${step * 2}" height="${step}" patternUnits="userSpaceOnUse"><path d="M 0 ${step/2} Q ${step/2} ${step*0.18} ${step} ${step/2} T ${step*2} ${step/2}" fill="none" stroke="${patInk}" stroke-opacity="0.34" stroke-width="${Math.max(1.2, W * 0.001)}"/></pattern></defs><rect width="${W}" height="${H}" fill="url(#patWaves)"/>`);
+    } else if (settings.bgPattern === 'blobs') {
+      parts.push(`<circle cx="${Math.round(W * 0.14)}" cy="${Math.round(H * 0.22)}" r="${Math.round(Math.min(W, H) * 0.22)}" fill="${patInk}" fill-opacity="0.22"/><circle cx="${Math.round(W * 0.86)}" cy="${Math.round(H * 0.78)}" r="${Math.round(Math.min(W, H) * 0.26)}" fill="${t.accentSoft || patInk}" fill-opacity="0.35"/>`);
+    }
+  }
+  const fam = SVG_FONT_STACKS[settings.fontStyle] || SVG_FONT_STACKS.yuan;
+  const wordInk = settings.inkOverride || t.ink;
+  const wordSub = settings.inkOverride ? settings.inkOverride : t.sub;
+  const wordWeight = Math.max(400, Math.min(900, Number(settings.fontWeight) || 700));
   const text = (x, y, s, size, fill, weight, anchor) =>
     `<text x="${x}" y="${y}" font-family="${fam}" font-size="${size}" fill="${fill}" font-weight="${weight || 400}"${anchor ? ` text-anchor="${anchor}"` : ''}>${esc(s)}</text>`;
 
@@ -516,7 +597,8 @@ function buildSVG(opts) {
   if (remH && remAnchor === 'top') wordsTop = Math.max(wordsTop, remTop + remH + Math.round(H * 0.02));
   if (remH && remAnchor === 'bottom') wordsBottom = Math.min(wordsBottom, remTop - Math.round(H * 0.02));
   const avail = Math.max(1, wordsBottom - wordsTop);
-  let wordFs = Math.max(Math.round(W * 0.018), Math.round(W * 0.052));
+  const scaleFactor = n < 6 ? Math.max(0.7, Math.min(1.7, Number(settings.fontScale) || 1)) : 1;
+  let wordFs = Math.max(Math.round(W * 0.018), Math.round(W * 0.052 * scaleFactor));
   let rowH = Math.round(wordFs * 3.0);
   const maxFillRowH = Math.floor(avail / n);
   if (rowH > maxFillRowH && maxFillRowH > 0) { rowH = maxFillRowH; wordFs = Math.max(Math.round(W * 0.018), Math.min(wordFs, Math.round(rowH * 0.48))); }
@@ -543,19 +625,19 @@ function buildSVG(opts) {
     const ix = margin + xNudge;
     const meaning = (w.pos ? w.pos + ' ' : '') + (w.meaning || '');
     if (stacked) {
-      parts.push(text(ix, midY - rowH * 0.16 + wordFs * 0.36, w.word, wordFs, t.ink, 700));
+      parts.push(text(ix, midY - rowH * 0.16 + wordFs * 0.36, w.word, wordFs, wordInk, wordWeight));
       const ww = estW(w.word, wordFs);
-      if (w.phonetic) parts.push(fit(ix + ww + W * 0.015, midY - rowH * 0.16 + wordFs * 0.36, w.phonetic, wordFs * 0.48, t.sub, 400, W - ix - ww - margin - W * 0.015));
-      parts.push(fit(ix, midY + rowH * 0.22 + wordFs * 0.18, meaning, wordFs * 0.54, t.sub, 400, W - ix - margin));
+      if (settings.showPhonetic !== false && w.phonetic) parts.push(fit(ix + ww + W * 0.015, midY - rowH * 0.16 + wordFs * 0.36, w.phonetic, wordFs * 0.48, wordSub, 400, W - ix - ww - margin - W * 0.015));
+      parts.push(fit(ix, midY + rowH * 0.22 + wordFs * 0.18, meaning, wordFs * 0.54, wordSub, 400, W - ix - margin));
     } else {
       const baseY = midY + wordFs * 0.36;
-      parts.push(fit(ix, baseY, w.word, wordFs, t.ink, 700, W * 0.42));
+      parts.push(fit(ix, baseY, w.word, wordFs, wordInk, wordWeight, W * 0.42));
       let tx = ix + Math.min(estW(w.word, wordFs), W * 0.42) + gap;
-      if (w.phonetic) {
-        parts.push(fit(tx, baseY, w.phonetic, wordFs * 0.48, t.sub, 400, W * 0.2));
+      if (settings.showPhonetic !== false && w.phonetic) {
+        parts.push(fit(tx, baseY, w.phonetic, wordFs * 0.48, wordSub, 400, W * 0.2));
         tx += Math.min(estW(w.phonetic, wordFs * 0.48), W * 0.2) + gap;
       }
-      parts.push(fit(tx, baseY, meaning, wordFs * 0.5, t.sub, 400, W - tx - margin));
+      parts.push(fit(tx, baseY, meaning, wordFs * 0.5, wordSub, 400, W - tx - margin));
     }
     if (i < n - 1) parts.push(`<line x1="${margin + xNudge}" y1="${rowY + rowH}" x2="${W - margin + xNudge}" y2="${rowY + rowH}" stroke="${t.line || 'rgba(128,128,128,0.18)'}" stroke-width="1"/>`);
   });
@@ -570,6 +652,21 @@ function buildSVG(opts) {
       parts.push(`<rect x="${remX}" y="${y - fs * 0.7}" width="${fs * 0.9}" height="${fs * 0.9}" fill="none" stroke="${t.sub}" stroke-width="${Math.max(1, W * 0.0012)}"/>`);
       parts.push(text(remX + fs * 1.5, y, r.text + (r.time ? ' · ' + r.time : ''), fs, t.ink, 400));
     });
+  }
+  if (settings.custom && settings.custom.enabled) {
+    const cPos = settings.custom.pos || {};
+    if (settings.custom.title) {
+      const fs = Math.round(W * 0.024);
+      const tx = cPos.title && Number.isFinite(Number(cPos.title.x)) ? Math.round(Number(cPos.title.x) * W) : margin;
+      const ty = cPos.title && Number.isFinite(Number(cPos.title.y)) ? Math.round(Number(cPos.title.y) * H) + fs : Math.round(H * 0.06) + fs;
+      parts.push(text(tx, ty, settings.custom.title, fs, wordInk, 700));
+    }
+    if (settings.custom.footer) {
+      const fs = Math.round(W * 0.018);
+      const fx = cPos.footer && Number.isFinite(Number(cPos.footer.x)) ? Math.round(Number(cPos.footer.x) * W) : margin;
+      const fy = cPos.footer && Number.isFinite(Number(cPos.footer.y)) ? Math.round(Number(cPos.footer.y) * H) + fs : H - Math.round(H * 0.05);
+      parts.push(text(fx, fy, settings.custom.footer, fs, wordSub, 500));
+    }
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${parts.join('')}</svg>`;
 }
@@ -586,11 +683,24 @@ function sweepRasterTemps() {
   let names;
   try { names = fs.readdirSync(dir); } catch { return; }
   const now = Date.now();
+  const isPidAlive = (pid) => {
+    if (!Number.isInteger(pid) || pid <= 0) return false;
+    if (pid === process.pid) return true;
+    try { process.kill(pid, 0); return true; } catch { return false; }
+  };
   for (const name of names) {
     const stamped = /^dw_\d+_\d+\.(svg|png)$/.test(name) || /^dw_\d+_\d+\.svg\.png$/.test(name);
     const ocr = name === 'dw_ocr.png';
-    if (!stamped && !ocr) continue;
+    const pidMatch = /^dw_(?:patrick|chat|menubar|sentence|pet|status_bubble|patrick_quiz|speak)[_-](\d+)(?:[.-].*)?$/.exec(name);
     const full = path.join(dir, name);
+    if (pidMatch) {
+      const ownerPid = Number(pidMatch[1]);
+      if (!isPidAlive(ownerPid)) {
+        try { fs.unlinkSync(full); } catch {}
+      }
+      continue;
+    }
+    if (!stamped && !ocr) continue;
     try {
       const st = fs.statSync(full);
       if (now - st.mtimeMs > (ocr ? 10 * 60 * 1000 : 60 * 1000)) fs.unlinkSync(full);
@@ -634,7 +744,7 @@ function rasterizeSVGNow(svg, outPng, W, H, cb) {
   const tmpPng = path.join(os.tmpdir(), 'dw_' + tag + '.png');
   const finish = (err, png) => {
     forgetTemp(tmpSvg);
-    forgetTemp(tmpPng);
+    try { fs.unlinkSync(tmpPng); } catch {}
     cb(err, png);
   };
   execFile('sips', ['-s', 'format', 'png', tmpSvg, '--out', tmpPng], { timeout: 20000 }, (err) => {
@@ -1270,7 +1380,18 @@ function run(argv){
       }
       // 点击开窗时的「蓄力→弹起」:整幅精灵缩放 + 下沉/上浮。
       // 用变换套在 sprite 与特效上(气泡不动,否则文字会跟着抖)。
-      var sx = 1, sy = 1, dy = 0;
+      var sx = 1, sy = 1, dy = 0, sadTilt = 0;
+      if (typeof idleState !== 'undefined' && idleState.phase === 1 && idleState.eligible && st.mode === 'idle' && !reduceMotion()) {
+        // 委屈姿态:明显低头缩身 + 缓慢叹气起伏 + 轻微抽泣摇晃
+        var sighPhase = (Date.now() % 2800) / 2800;
+        var sighWave = Math.sin(sighPhase * Math.PI * 2);
+        var sniffle = Math.sin(Date.now() / 190) * (sighPhase > 0.62 && sighPhase < 0.88 ? 1.8 : 0);
+        sx = 1.03 - sighWave * 0.015;
+        sy = 0.90 + sighWave * 0.032;
+        dy = -5 + sighWave * 2.2;
+        shakeX += sniffle;
+        sadTilt = Math.sin(Date.now() / 1100) * 3.8 - 2.2;
+      }
       if (typeof idleState !== 'undefined' && idleState.phase === 2 && idleState.eligible && st.mode === 'idle' && !reduceMotion()) {
         var stomp = Date.now() % 9000;
         if (stomp < 600) dy = Math.abs(Math.sin(stomp / 600 * Math.PI * 2)) * 5;
@@ -1314,10 +1435,20 @@ function run(argv){
       if (typeof idleState !== 'undefined' && idleState.phase === 2 && idleState.eligible) {
         R = $.NSMakeRect(R.origin.x + R.size.width*.04, R.origin.y, R.size.width*.92, R.size.height*.88);
       }
+      var sadTilted = Math.abs(sadTilt) > 0.05 && !motion;
+      if (sadTilted) {
+        $.NSGraphicsContext.saveGraphicsState;
+        var str = $.NSAffineTransform.transform;
+        str.translateXByYBy(f.size.width / 2, f.size.height * 0.14);
+        str.rotateByDegrees(sadTilt);
+        str.translateXByYBy(-f.size.width / 2, -f.size.height * 0.14);
+        str.concat;
+      }
       drawSprite(st.frame, R);
       if (typeof drawIdleMood === 'function') drawIdleMood(st.frame, R);
       drawSpeechMouth(st.frame, R);
       drawFx(R);
+      if (sadTilted) $.NSGraphicsContext.restoreGraphicsState;
       if (motion) $.NSGraphicsContext.restoreGraphicsState;
       drawBubble();
     },
@@ -2133,16 +2264,22 @@ function run(argv){
       }
     }
     if (now >= st.blinkAt && st.mode === 'idle') {
-      var resting = idleState.phase === 2 ? FR.angry0 : idleState.phase === 1 ? FR.sad0 : FR.idle0;
-      playSeq([resting, idleState.phase ? resting : FR.blink, resting], 90, true, null);
-      st.blinkAt = now + 1800 + Math.random() * 4200;
+      if (idleState.phase === 1) {
+        playSeq([FR.sad0, FR.sad1, FR.sad1, FR.sad0], 320, true, null);
+        st.blinkAt = now + 2000 + Math.random() * 1800;
+      } else {
+        var resting = idleState.phase === 2 ? FR.angry0 : FR.idle0;
+        playSeq([resting, idleState.phase ? resting : FR.blink, resting], 90, true, null);
+        st.blinkAt = now + 1800 + Math.random() * 4200;
+      }
     }
     if (!st.animSeq && idleState.phase === 0) {
       var r = Math.random();
       if (r < 0.006) playSeq([FR.idle0, FR.lookL, FR.idle0], 280, true, null);
       else if (r < 0.012) playSeq([FR.idle0, FR.lookR, FR.idle0], 280, true, null);
     }
-    st.frame = st.animSeq ? st.animSeqFrame : idleState.phase === 2 ? FR.angry0 : idleState.phase === 1 ? FR.sad0 : st.frame;
+    var sadIdleFrame = (!reduceMotion() && Math.floor(now / 1100) % 2 === 1) ? FR.sad1 : FR.sad0;
+    st.frame = st.animSeq ? st.animSeqFrame : idleState.phase === 2 ? FR.angry0 : idleState.phase === 1 ? sadIdleFrame : st.frame;
     grip.setNeedsDisplay(true);
   });
 
@@ -2219,7 +2356,8 @@ function run(argv){
               st.frame = FR.happy0;      // 开心脸
             } else {
               st.shakeUntil = Date.now() + 420;
-              st.frame = FR.sad0;        // 难过脸
+              st.frame = FR.sad0;        // 委屈抽泣
+              playSeq([FR.sad0, FR.sad1, FR.sad0, FR.sad1, FR.sad0], 260, true, null);
             }
             grip.setNeedsDisplay(true);
             // 作答完成:st.quiz 保持 true(派大星留在 think 帧),子窗继续显示——
@@ -5873,8 +6011,10 @@ function wallpaperSignature(picked, W, H) {
   const s = buildSettings();
   const rems = (CFG.reminders || []).map(r => [r && r.text, r && r.time, r && r.done].join('\t')).join('\n');
   const epoch = CFG.petWallpaperSync ? (state.petWordEpoch || 0) : 0;
-  return [W, H, CFG.theme, CFG.layout, CFG.bgPattern, s.anchorWords, s.anchorReminders,
-    s.offWords.x, s.offWords.y, s.offReminders.x, s.offReminders.y, s.showReminders, epoch, words, rems].join('|');
+  return [W, H, CFG.theme, CFG.layout, CFG.bgPattern, s.fontStyle, s.fontScale, s.fontWeight, s.inkOverride,
+    s.showPhonetic, JSON.stringify(s.custom), bgPhotoMtime(), s.bgImageZoom, s.bgImagePos.x, s.bgImagePos.y,
+    s.anchorWords, s.anchorReminders, s.offWords.x, s.offWords.y, s.offReminders.x, s.offReminders.y,
+    s.showReminders, epoch, words, rems].join('|');
 }
 /* ── 跨进程壁纸互斥(双伴侣保险丝)────────────────────────────────
  * 正常情况下这台机器只有一个伴侣;但误启动/测试残留/看门狗竞态可能同时跑两份,
@@ -5932,7 +6072,7 @@ function pushWallpaper(cb, opts) {
     const words = loadWords(CFG.library);
     picked = pickForDate(words, CFG.wordsPerGroup, todaySeed(), 'random');
   }
-  const [W, H] = SIZES[CFG.size] || SIZES['desktop-1920x1080'];
+  const [W, H] = resolveWallpaperDims();
   const sig = wallpaperSignature(picked, W, H);
   // Identical content is already on the stable file. Skip sips and avoid
   // another desktop import — that import is what fills 你的照片.
@@ -5961,9 +6101,9 @@ function pushWallpaper(cb, opts) {
       console.log('[companion] rendered', out, '(autoSet off)');
       return cb && cb(null, out);
     }
-    setMacWallpaper(out, (e2) => {
+    setMacWallpaper(out, (e2, appliedPath) => {
       releaseWallpaperLock();
-      cleanupOldWallpapers('wallpaper', out);
+      cleanupOldWallpapers('wallpaper', out, appliedPath);
       if (e2) console.error('[companion] set wallpaper failed:', e2.message);
       else {
         lastWallpaperSig = sig; lastWallpaperPath = out;
@@ -5978,16 +6118,24 @@ function pushWallpaper(cb, opts) {
 function freshWallpaperFile(prefix) {
   return wallpaperFiles.slotFile(RUNTIME_ROOT, prefix);
 }
-function cleanupOldWallpapers(prefix, keepPath) {
+function cleanupOldWallpapers(prefix, keepPath, activePath) {
   try {
-    const keepName = keepPath ? path.basename(keepPath) : '';
-    const files = fs.readdirSync(RUNTIME_ROOT).filter(f => f.startsWith(prefix + '-') && f.endsWith('.png'));
+    // Keep strictly the single active wallpaper PNG on disk (never leave a
+    // second 8MB sibling slot like custom-slot0.png alongside wallpaper-slot0.png).
+    const keepNames = new Set();
+    if (activePath && path.dirname(activePath) === RUNTIME_ROOT) {
+      keepNames.add(path.basename(activePath));
+    } else if (keepPath && path.dirname(keepPath) === RUNTIME_ROOT) {
+      keepNames.add(path.basename(keepPath));
+    }
+    const files = fs.readdirSync(RUNTIME_ROOT).filter(f => /^(wallpaper|custom)-.+\.png(?:\.partial)?$/.test(f));
     for (const f of files) {
-      if (f === keepName || f === `${prefix}-slot0.png` || f === `${prefix}-slot1.png`) continue;
+      if (keepNames.has(f)) continue;
       try { fs.unlinkSync(path.join(RUNTIME_ROOT, f)); } catch {}
     }
   } catch {}
-  if (keepPath) pruneMacWallpaperIndex(keepPath);
+  const foldTarget = (activePath && path.dirname(activePath) === RUNTIME_ROOT) ? activePath : keepPath;
+  if (foldTarget) pruneMacWallpaperIndex(foldTarget);
 }
 /* Point leftover WordPaper picture paths in the system wallpaper index at the
  * file we just set, so 你的照片 does not grow a new card on every refresh. */
@@ -6438,14 +6586,25 @@ const server = http.createServer((req, res) => {
       const boundary = (req.headers['content-type'] || '').split('boundary=')[1];
       const img = boundary ? parseMultipart(body, boundary) : body;
       if (!img) { res.writeHead(400); return res.end(JSON.stringify({ error: 'no image' })); }
-      const out = freshWallpaperFile('custom');
+      // Use the same single stable slot file as auto-wallpaper so disk never
+      // keeps two duplicate 4K PNGs side by side.
+      const out = freshWallpaperFile('wallpaper');
       try { wallpaperFiles.writeBufferInPlace(fs, out, img); }
       catch (e) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: e.message || 'wallpaper-write-failed' }));
       }
-      setMacWallpaper(out, err => {
-        cleanupOldWallpapers('custom', out);
+      if (petWallpaperTimer) { clearTimeout(petWallpaperTimer); petWallpaperTimer = null; }
+      petWallpaperDirty = false;
+      petWallpaperPending = false;
+      setMacWallpaper(out, (err, appliedPath) => {
+        cleanupOldWallpapers('wallpaper', out, appliedPath);
+        if (!err) {
+          const picked = CFG.petWallpaperSync ? petFirstPassWords() : [];
+          const [W, H] = resolveWallpaperDims();
+          lastWallpaperSig = wallpaperSignature(picked, W, H);
+          lastWallpaperPath = (appliedPath && path.dirname(appliedPath) === RUNTIME_ROOT) ? appliedPath : out;
+        }
         res.writeHead(err ? 500 : 200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(err ? { error: err.message } : { ok: true }));
       });
@@ -6492,6 +6651,75 @@ const server = http.createServer((req, res) => {
       const allowedPatterns = new Set(['none', 'soft', 'dots', 'grid', 'diag', 'waves', 'blobs']);
       const changedPattern = allowedPatterns.has(requestedPattern) && requestedPattern !== CFG.bgPattern;
       if (allowedPatterns.has(requestedPattern)) CFG.bgPattern = requestedPattern;
+      let changedStyle = false;
+      const reqSize = String(payload.size || '');
+      if ((reqSize === 'custom' || Object.prototype.hasOwnProperty.call(SIZES, reqSize)) && reqSize !== CFG.size) {
+        CFG.size = reqSize; changedStyle = true;
+      }
+      if (Number.isFinite(Number(payload.customW))) {
+        const cw = Math.max(100, Math.min(8000, Math.round(Number(payload.customW))));
+        if (cw !== CFG.customW) { CFG.customW = cw; changedStyle = true; }
+      }
+      if (Number.isFinite(Number(payload.customH))) {
+        const ch = Math.max(100, Math.min(8000, Math.round(Number(payload.customH))));
+        if (ch !== CFG.customH) { CFG.customH = ch; changedStyle = true; }
+      }
+      if (typeof payload.showPhonetic === 'boolean' && payload.showPhonetic !== CFG.showPhonetic) {
+        CFG.showPhonetic = payload.showPhonetic; changedStyle = true;
+      }
+      const reqFontStyle = String(payload.fontStyle || '');
+      if (Object.prototype.hasOwnProperty.call(SVG_FONT_STACKS, reqFontStyle) && reqFontStyle !== CFG.fontStyle) {
+        CFG.fontStyle = reqFontStyle; changedStyle = true;
+      }
+      if (Number.isFinite(Number(payload.fontScale))) {
+        const fs = Math.max(0.7, Math.min(1.7, Number(payload.fontScale)));
+        if (fs !== CFG.fontScale) { CFG.fontScale = fs; changedStyle = true; }
+      }
+      if (Number.isFinite(Number(payload.fontWeight))) {
+        const fw = Math.max(400, Math.min(900, Math.round(Number(payload.fontWeight))));
+        if (fw !== CFG.fontWeight) { CFG.fontWeight = fw; changedStyle = true; }
+      }
+      if (typeof payload.inkOverride === 'string') {
+        const ink = /^#[0-9a-fA-F]{3,8}$/.test(payload.inkOverride) ? payload.inkOverride : '';
+        if (ink !== CFG.inkOverride) { CFG.inkOverride = ink; changedStyle = true; }
+      }
+      if (payload.custom && typeof payload.custom === 'object') {
+        const nextCustom = {
+          enabled: Boolean(payload.custom.enabled),
+          title: String(payload.custom.title || '').slice(0, 120),
+          footer: String(payload.custom.footer || '').slice(0, 120),
+          pos: payload.custom.pos && typeof payload.custom.pos === 'object' ? payload.custom.pos : {},
+        };
+        if (JSON.stringify(nextCustom) !== JSON.stringify(CFG.custom || {})) {
+          CFG.custom = nextCustom; changedStyle = true;
+        }
+      }
+      if (payload.bgImagePos && typeof payload.bgImagePos === 'object') {
+        const bp = normOff(payload.bgImagePos);
+        if (bp.x !== normOff(CFG.bgImagePos).x || bp.y !== normOff(CFG.bgImagePos).y) {
+          CFG.bgImagePos = bp; changedStyle = true;
+        }
+      }
+      if (Number.isFinite(Number(payload.bgImageZoom))) {
+        const bz = Math.max(1, Math.min(3, Number(payload.bgImageZoom)));
+        if (bz !== CFG.bgImageZoom) { CFG.bgImageZoom = bz; changedStyle = true; }
+      }
+      if (payload.hasBgImage === false) {
+        if (fs.existsSync(BG_PHOTO_PATH)) {
+          try { fs.unlinkSync(BG_PHOTO_PATH); changedStyle = true; } catch {}
+        }
+      } else if (typeof payload.bgImage === 'string' && payload.bgImage.startsWith('data:image/')) {
+        const comma = payload.bgImage.indexOf(',');
+        if (comma > 0) {
+          try {
+            const buf = Buffer.from(payload.bgImage.slice(comma + 1), 'base64');
+            if (buf.length > 0 && buf.length <= 12 * 1024 * 1024) {
+              fs.writeFileSync(BG_PHOTO_PATH, buf);
+              changedStyle = true;
+            }
+          } catch {}
+        }
+      }
       // 版面位置(锚点+分数偏移):网页拖拽后同步过来,小词灵翻页/点词重渲壁纸时保持布局。
       const numOrNull = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
       const readOff = (o) => {
@@ -6560,7 +6788,7 @@ const server = http.createServer((req, res) => {
       // 页词变了或主题/纹理/版面位置变了都要重推壁纸（同步开启时页词即壁纸词源）。
       // 提醒变更默认只更新派大星，不重刷静态壁纸（仅当壁纸开启显示提醒时才重渲）。
       if (changedPageKeys) syncWallpaperToPet();
-      else if ((changedWallpaperTheme || changedPattern || changedLayout || changedShowReminders || (CFG.showReminders && changedReminders)) && CFG.autoSetWallpaper) enqueueWallpaper();
+      else if ((changedWallpaperTheme || changedPattern || changedLayout || changedStyle || changedShowReminders || (CFG.showReminders && changedReminders)) && CFG.autoSetWallpaper) enqueueWallpaper();
     });
   }
 
@@ -6593,13 +6821,18 @@ const server = http.createServer((req, res) => {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
     let direction = 1;
-    try { direction = Number(new URL(req.url, 'http://localhost').searchParams.get('dir')) < 0 ? -1 : 1; } catch {}
+    let skipWallpaper = false;
+    try {
+      const sp = new URL(req.url, 'http://localhost').searchParams;
+      direction = Number(sp.get('dir')) < 0 ? -1 : 1;
+      skipWallpaper = sp.get('skipWallpaper') === '1';
+    } catch {}
     const prevCount = petFirstPassWords().length;   // 翻页前的可见词数
     const result = navigatePetPage(direction);
     const respond = () => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true, ...result, keys: currentPetKeys(), wordEpoch: state.petWordEpoch })); };
     // 翻页同样丝滑：原位换图，仅当新页词数不同（如最后一页没补满）才重启窗口。
-    // 同步开启时壁纸跟着小词灵换。
-    syncWallpaperToPet();
+    // skipWallpaper=1 表示由网页端直接用完整 Canvas 推送桌面壁纸，不与简化 SVG 竞态覆盖。
+    if (!skipWallpaper) syncWallpaperToPet();
     return refreshPetInPlace(prevCount, result.words, respond);
   }
   if (url === '/pet-memory-events.json') {
@@ -7461,6 +7694,7 @@ server.listen(CFG.port, '127.0.0.1', () => {
     else if (process.env.WORDPAPER_COMPANION_SILENT === '1') console.log('  静默启动（开机自启）：不打开浏览器');
     // push the first wallpaper now, then on the interval
     sweepRasterTemps();
+    setInterval(sweepRasterTemps, 10 * 60 * 1000).unref();
     if (CFG.autoSetWallpaper) {
       enqueueWallpaper();
       setInterval(() => enqueueWallpaper(), Math.max(1, CFG.intervalMinutes) * 60000);
