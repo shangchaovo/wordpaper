@@ -373,12 +373,7 @@
         ctx.stroke();
       }
       ctx.fillStyle = r.done ? subInk(theme, settings) : ink(theme, settings);
-      var label = r.text;
-      if (r.time) {
-        var mins = minutesUntilFn ? minutesUntilFn(r.time) : null;
-        label += ' · ' + r.time;
-        if (mins != null && mins >= 0) label += ' (' + mins + '分钟后)';
-      }
+      var label = r.text + (r.time ? ' · ' + r.time : '');
       var tx = margin + box + Math.round(fs * 0.65);
       ctx.fillText(label, tx, y, W - tx - margin);
       y += lh;
@@ -716,12 +711,7 @@
         ctx.stroke();
       }
       ctx.fillStyle = r.done ? subInk(theme, settings) : ink(theme, settings);
-      var label = r.text;
-      if (r.time) {
-        var mins = minutesUntilFn ? minutesUntilFn(r.time) : null;
-        label += ' · ' + r.time;
-        if (mins != null && mins >= 0) label += ' (' + mins + '分钟后)';
-      }
+      var label = r.text + (r.time ? ' · ' + r.time : '');
       ctx.font = '500 ' + fs + 'px ' + F;
       ctx.fillText(label, margin + box + Math.round(fs * 0.7), y, W - margin * 2 - box);
       y += lh;

@@ -79,12 +79,12 @@ function testConditionalSnapshots(storage, userId, otherId) {
   const options = { library: 'custom', timezoneOffset: -480 };
   const check = prev => learn.snapshot(userId, { ...options, since: prev.syncToken });
   const write = (ns, value) => storage.putState(userId, ns, value, storage.getRevisions(userId)[ns] || 0);
-  write('settings', { library: 'custom', uiTheme: 'anime' });
+  write('settings', { library: 'custom', uiTheme: 'liquid' });
   write('customWords', Array.from({ length: 35 }, (_, i) => ({ word: 'fixture' + i, meaning: '词' + i })));
   const initial = learn.snapshot(userId, options), firstBuild = builds;
   at++;
   assert.deepEqual(check(initial), { unchanged: true, now: at, validUntil: initial.validUntil, syncToken: initial.syncToken });
-  write('settings', { library: 'custom', uiTheme: 'anime', wallpaperOpacity: 0.42 });
+  write('settings', { library: 'custom', uiTheme: 'liquid', wallpaperOpacity: 0.42 });
   write('reminders', { enabled: false });
   assert.ok(check(initial).unchanged);
   assert.equal(builds, firstBuild, 'unchanged polls and wallpaper edits avoid the review transaction');
@@ -107,9 +107,9 @@ function testConditionalSnapshots(storage, userId, otherId) {
   assert.deepEqual(mergeDelta(full, next), learn.snapshot(userId, options));
 
   full = learn.snapshot(userId, options);
-  write('uiTheme', 'editorial');
+  write('uiTheme', 'darkliquid');
   const theme = check(full);
-  assert.equal(theme.theme, 'editorial');
+  assert.equal(theme.theme, 'darkliquid');
   assert.deepEqual(mergeDelta(full, theme), learn.snapshot(userId, options));
   full = learn.snapshot(userId, options);
   let rev = storage.getRevisions(userId).customWords;

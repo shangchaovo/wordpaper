@@ -16,22 +16,22 @@ if (window.GuestWorkspace?.selected()) {
   try {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem('wp:uiTheme') || 'null'); } catch (_) {}
-    if (!['anime', 'editorial', 'liquid', 'darkliquid'].includes(saved)) {
+    if (!['liquid', 'darkliquid'].includes(saved)) {
       try { saved = JSON.parse(localStorage.getItem('wp:settings') || '{}').uiTheme; } catch (_) {}
     }
-    saved = ['anime', 'editorial', 'liquid', 'darkliquid'].includes(saved) ? saved : 'liquid';
+    saved = ['liquid', 'darkliquid'].includes(saved) ? saved : 'liquid';
     document.documentElement.dataset.uiTheme = saved;
     try { localStorage.setItem('wp:uiTheme', JSON.stringify(saved)); } catch (_) {}
   } catch (_) {}
 }
 </script>
-<link rel="stylesheet" href="css/styles.css?v=20261121a">
-<link rel="stylesheet" href="css/ui-themes.css?v=20261120">
-<link rel="stylesheet" href="css/motion.css?v=20261121b">
-<link rel="stylesheet" href="css/liquid-glass.css?v=2026102702">
-<link rel="stylesheet" href="css/library.css?v=20261028a">
-<link rel="stylesheet" href="css/workspace.css?v=20261124-guest">
-<link rel="stylesheet" href="css/account-glass.css?v=20261122-google">
+<link rel="stylesheet" href="css/styles.css?v=20261206b">
+<link rel="stylesheet" href="css/ui-themes.css?v=20261206b">
+<link rel="stylesheet" href="css/motion.css?v=20261206b">
+<link rel="stylesheet" href="css/liquid-glass.css?v=20261206b">
+<link rel="stylesheet" href="css/library.css?v=20261206b">
+<link rel="stylesheet" href="css/workspace.css?v=20261206b">
+<link rel="stylesheet" href="css/account-glass.css?v=20261206b">
 </head>
 <body>
 
@@ -73,13 +73,6 @@ if (window.GuestWorkspace?.selected()) {
   <symbol id="i-github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></symbol>
 </svg>
 
-<!-- 微弱的纸屑星光：只做氛围，不与内容争夺注意力。 -->
-<span class="float-deco" style="left:7%; top:20%; --fs:16px; --dur:11s;">✦</span>
-<span class="float-deco" style="right:9%; top:18%; --fs:13px; --dur:13s;">✧</span>
-<span class="float-deco" style="left:16%; top:76%; --fs:11px; --dur:14s;">·</span>
-<span class="float-deco" style="right:22%; top:74%; --fs:15px; --dur:12s;">✦</span>
-<span class="float-deco" style="left:46%; top:7%; --fs:12px; --dur:15s;">✧</span>
-
 <div class="app">
   <!-- ============ top bar ============ -->
   <header class="topbar">
@@ -91,18 +84,135 @@ if (window.GuestWorkspace?.selected()) {
         <p class="tagline">把每天的单词和小提醒，变成你的电脑壁纸</p>
       </div>
     </div>
+    <div id="topbar-wallpaper-actions" class="meta-actions topbar-center" role="group" aria-label="壁纸快捷操作">
+      <span id="top-item-refresh" class="topbar-item topbar-btn-wrap" data-module-label="换一组"><button id="btn-refresh2" class="btn primary small" type="button"><svg class="ic btn-ic" aria-hidden="true"><use href="#i-refresh"/></svg>换一组</button></span>
+      <span id="top-item-wallpaper" data-account-only class="topbar-item topbar-btn-wrap" data-module-label="设壁纸"><button id="btn-set-wallpaper2" data-account-only class="btn soft small" type="button"><svg class="ic btn-ic" aria-hidden="true"><use href="#i-monitor"/></svg>设壁纸</button></span>
+      <span id="top-item-download" class="topbar-item topbar-btn-wrap" data-module-label="下载壁纸"><button id="btn-download2" class="btn soft small" type="button"><svg class="ic btn-ic" aria-hidden="true"><use href="#i-import"/></svg>下载</button></span>
+      <span id="top-item-live" class="topbar-item topbar-btn-wrap" data-module-label="实时壁纸"><button id="btn-live" class="btn ghost small" type="button" title="全屏网页壁纸，不写入系统照片">实时</button></span>
+      <details id="wallpaper-palette" class="wallpaper-palette topbar-popover topbar-item" data-module-label="壁纸配色">
+        <summary title="壁纸配色"><span class="palette-current"><i id="palette-sample" aria-hidden="true"></i><b id="palette-name"></b></span></summary>
+        <div class="topbar-popover-panel">
+          <div class="topbar-popover-title">壁纸配色</div>
+          <div id="theme-swatches" class="swatches" role="group" aria-label="选择壁纸配色"></div>
+        </div>
+      </details>
+      <details id="wallpaper-pattern" class="wallpaper-palette wallpaper-pattern topbar-popover topbar-item" data-module-label="背景纹理">
+        <summary title="背景纹理"><span class="palette-current"><span id="pattern-sample" class="pattern-sample-badge" aria-hidden="true">■</span><b id="pattern-name">纯色</b></span></summary>
+        <div class="topbar-popover-panel">
+          <div class="topbar-popover-title">背景纹理</div>
+          <div id="pattern-picker" class="pattern-picker" role="group" aria-label="选择背景纹理"></div>
+        </div>
+      </details>
+      <details id="popover-canvas" class="wallpaper-palette topbar-popover topbar-item" data-module-label="画布与照片">
+        <summary title="画布尺寸、背景照片与显示项"><svg class="ic topbar-pop-ic" aria-hidden="true"><use href="#i-image"/></svg><span class="topbar-pop-text">画布</span><span id="topbar-photo-dot" class="topbar-status-dot" hidden></span></summary>
+        <div id="module-appearance" class="topbar-popover-panel topbar-popover-wide">
+          <div class="topbar-popover-title">画布与照片</div>
+          <label class="row"><span>电脑壁纸尺寸</span><select id="sel-size"></select></label>
+          <div class="row" id="custom-size-row" hidden>
+            <span>宽 × 高</span>
+            <div class="inline">
+              <input id="inp-cw" type="number" min="100" max="8000" value="1920"> ×
+              <input id="inp-ch" type="number" min="100" max="8000" value="1080">
+            </div>
+          </div>
+          <div class="bg-photo">
+            <div class="mini-label">自定义背景照片</div>
+            <div class="bg-photo-row">
+              <label class="import-tile bg-tile">
+                <input id="file-bgphoto" type="file" accept="image/*">
+                <span class="it-icon"><svg class="ic" aria-hidden="true"><use href="#i-image"/></svg></span><b>上传照片</b><i>铺满壁纸</i>
+              </label>
+              <div id="bgphoto-preview" class="bgphoto-preview" hidden>
+                <img id="bgphoto-thumb" alt="背景预览">
+                <small>拖动预览空白处调整取景</small>
+                <button id="btn-bgphoto-clear" class="btn small ghost" type="button">移除</button>
+              </div>
+            </div>
+          </div>
+          <div class="checks appearance-checks">
+            <label><input id="chk-phonetic" type="checkbox" checked> 显示音标</label>
+            <label><input id="chk-reminders" type="checkbox"> 壁纸显示提醒</label>
+          </div>
+        </div>
+      </details>
+      <details id="popover-reminders" class="wallpaper-palette topbar-popover topbar-item" data-module-label="今天的小提醒">
+        <summary title="今天的小提醒"><svg class="ic topbar-pop-ic" aria-hidden="true"><use href="#i-bell"/></svg><span class="topbar-pop-text">提醒</span><span id="topbar-rem-badge" class="topbar-badge" hidden>0</span></summary>
+        <div id="module-reminders" class="topbar-popover-panel topbar-popover-wide">
+          <div class="topbar-popover-head">
+            <span class="topbar-popover-title">今天的小提醒</span>
+            <button id="btn-clear-done" class="btn small ghost" type="button">清除已完成</button>
+          </div>
+          <p class="hint" style="margin:0">倒计时与到点提醒由派大星实时推送，不刷新静态壁纸。</p>
+          <div class="rem-input">
+            <input id="inp-reminder" placeholder="比如：背单词 30 分钟">
+            <div class="rem-input-row">
+              <input id="inp-reminder-time" type="time">
+              <button id="btn-add-reminder" class="btn small soft" type="button">添加</button>
+            </div>
+          </div>
+          <div id="reminder-list" class="rem-list"></div>
+          <details class="preset-reminders-fold">
+            <summary>常用快捷提醒</summary>
+            <div class="preset-toolbar">
+              <span class="preset-tip">点击即加入今日提醒</span>
+              <div class="preset-toolbar-actions">
+                <button id="btn-preset-reset" class="btn small ghost" type="button" hidden>恢复默认</button>
+                <button id="btn-preset-edit" class="btn small ghost" type="button">编辑常用</button>
+              </div>
+            </div>
+            <div id="preset-reminders" class="chips"></div>
+            <div id="preset-add-row" class="preset-add-row" hidden>
+              <input id="inp-preset-new" placeholder="新增常用提醒内容">
+              <div class="preset-add-bottom">
+                <input id="inp-preset-time" type="time">
+                <button id="btn-preset-add" class="btn small soft" type="button">+ 新增</button>
+              </div>
+            </div>
+          </details>
+        </div>
+      </details>
+      <details id="popover-custom" class="wallpaper-palette topbar-popover topbar-item" data-module-label="自定义文字">
+        <summary title="自定义文字"><svg class="ic topbar-pop-ic" aria-hidden="true"><use href="#i-pen"/></svg><span class="topbar-pop-text">文字</span><span id="topbar-custom-dot" class="topbar-status-dot" hidden></span></summary>
+        <div id="module-custom" class="topbar-popover-panel topbar-popover-wide">
+          <div class="topbar-popover-title">自定义文字</div>
+          <p class="hint">开启后文字会出现在壁纸上，<b>直接在预览里拖动</b>就能摆到任意位置。</p>
+          <div class="checks"><label><input id="chk-custom" type="checkbox"> 启用自定义文字</label></div>
+          <div id="custom-fields" style="display:none">
+            <input id="inp-custom-title" placeholder="顶部标题，如：坚持 100 天">
+            <input id="inp-custom-footer" placeholder="底部落款，如：@我的名字">
+          </div>
+        </div>
+      </details>
+      <details id="popover-automation" class="wallpaper-palette topbar-popover topbar-item" data-module-label="自动与轮换">
+        <summary title="自动与轮换"><svg class="ic topbar-pop-ic" aria-hidden="true"><use href="#i-refresh"/></svg><span class="topbar-pop-text">轮换</span><span id="topbar-auto-dot" class="topbar-status-dot" hidden></span></summary>
+        <div id="module-automation" class="topbar-popover-panel topbar-popover-wide">
+          <div class="topbar-popover-title">自动与轮换</div>
+          <div class="checks">
+            <label><input id="chk-daily" type="checkbox" checked> 每天自动换一组</label>
+            <label><input id="chk-rotate" type="checkbox"> 定时换单词(分钟)</label>
+          </div>
+          <label class="row" id="rotate-min-row" style="display:none"><span>换词间隔(分钟)</span><input id="inp-rotate-min" type="number" min="1" max="720" value="30"></label>
+          <div class="checks">
+            <label><input id="chk-cycle" type="checkbox"> 周期切换「单词页 / 提醒页」</label>
+          </div>
+          <label class="row" id="cycle-sec-row" style="display:none"><span>切换间隔(秒)</span><input id="inp-cycle-sec" type="number" min="5" max="3600" value="120"></label>
+          <div class="divider"></div>
+          <div class="checks">
+            <label><input id="chk-antitouch" type="checkbox" checked> 实时壁纸防误触(长按唤出)</label>
+          </div>
+          <label class="row" id="anti-ms-row"><span>长按时长(毫秒)</span><input id="inp-anti-ms" type="number" min="300" max="5000" step="100" value="1200"></label>
+        </div>
+      </details>
+    </div>
     <div id="workspace-tools" class="top-actions layout-actions">
       <div id="ui-theme-picker" class="ui-theme-picker" role="group" aria-label="界面主题">
-        <span class="ui-theme-label">界面</span>
-        <button class="ui-theme-option" type="button" aria-label="糖果动漫主题" title="糖果动漫" aria-pressed="false" data-ui-theme="anime"><i class="theme-orb anime" aria-hidden="true"></i>糖果</button>
-        <button class="ui-theme-option" type="button" aria-label="校样工作室主题" title="校样工作室" aria-pressed="false" data-ui-theme="editorial"><i class="theme-orb editorial" aria-hidden="true"></i>校样</button>
-        <button class="ui-theme-option" type="button" aria-label="Liquid Glass 主题" title="Liquid Glass" aria-pressed="true" data-ui-theme="liquid"><i class="theme-orb liquid" aria-hidden="true"></i>Liquid</button>
+        <button class="ui-theme-option" type="button" aria-label="Liquid Glass 浅色主题" title="Liquid Glass" aria-pressed="true" data-ui-theme="liquid"><i class="theme-orb liquid" aria-hidden="true"></i>Liquid</button>
         <button class="ui-theme-option" type="button" aria-label="暗夜 Liquid Glass 主题" title="暗夜 Liquid" aria-pressed="false" data-ui-theme="darkliquid"><i class="theme-orb darkliquid" aria-hidden="true"></i>暗夜</button>
       </div>
-      <button id="btn-open-support" class="btn support-nav" type="button">♡ 支持与反馈</button>
+      <button id="btn-open-support" class="btn support-nav" type="button" title="支持与反馈" aria-label="支持与反馈">♡</button>
       <button id="btn-update-badge" class="btn soft small update-badge" type="button" hidden title="发现新版本,点击前往一键更新">● 新版本</button>
-      <button id="btn-layout-edit" class="btn soft small" type="button">↕ 整理模块</button>
-      <button id="btn-layout-reset" class="btn ghost small" type="button" hidden>恢复默认</button>
+      <button id="btn-layout-edit" class="btn soft small" type="button" title="整理两侧核心模块" aria-label="整理模块">↕</button>
+      <button id="btn-layout-reset" class="btn ghost small" type="button" hidden title="恢复默认布局与全部模块">重置</button>
       <div class="account-tools" aria-label="账号与同步状态">
         <span id="sync-status" class="sync-status" data-state="saving" role="status">正在读取…</span>
         <button id="btn-sync-retry" class="account-link account-button" type="button" hidden>重试</button>
@@ -167,19 +277,6 @@ if (window.GuestWorkspace?.selected()) {
         <p id="count-hint" class="input-hint">8 词起自动使用双列均分；多词数量会校正为偶数。</p>
       </section>
 
-      <section id="module-reminders" class="card module-card">
-        <h2><span class="h-emoji"><svg class="ic" aria-hidden="true"><use href="#i-bell"/></svg></span>今天的小提醒</h2>
-        <div class="rem-input">
-          <input id="inp-reminder" placeholder="比如：背单词 30 分钟">
-          <input id="inp-reminder-time" type="time">
-          <button id="btn-add-reminder" class="btn small soft">加</button>
-        </div>
-        <div id="preset-reminders" class="chips"></div>
-        <div id="reminder-list" class="rem-list"></div>
-        <button id="btn-clear-done" class="btn small ghost">清除已完成</button>
-      </section>
-
-
       <details id="module-admin" class="card module-card" hidden>
         <summary><span class="h-emoji"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg></span>管理 · 内测与账号</summary>
         <div class="card-body">
@@ -190,78 +287,6 @@ if (window.GuestWorkspace?.selected()) {
           <p id="admin-msg" class="hint" aria-live="polite"></p>
         </div>
       </details>
-      <section id="module-srs" class="card srs-card module-card">
-        <div class="card-head">
-          <h2><span class="h-emoji"><svg class="ic" aria-hidden="true"><use href="#i-bookmark"/></svg></span>记忆复习</h2>
-          <label class="srs-switch"><input id="chk-srs" type="checkbox" checked><span>艾宾浩斯</span></label>
-        </div>
-        <p id="first-review-hint" class="hint">在桌面词卡上点词完成首轮，到期后在记忆本复习。</p>
-        <div id="srs-status" class="srs-status">已记 0 词 · 待复习 0 词</div>
-        <button id="btn-open-memory" class="btn primary srs-learn" type="button">打开艾宾浩斯记忆本 →</button>
-        <div id="srs-records" class="srs-records" aria-live="polite"></div>
-        <details id="srs-overdue" class="srs-overdue" hidden><summary class="srs-overdue-title"></summary><div class="srs-overdue-list"></div></details>
-        <details class="srs-policy-help"><summary>逾期怎样处理</summary><p class="hint">到期后还有随本轮间隔变化的宽限期，临近结束会再次提醒。超过宽限期降一轮，同一次漏复习只降一次，仍可立即复习；第 1 轮不再降低。旧的逾期词从本版起同样处理，已完成的学习次数保留。</p><p class="hint">宽限期按记忆衰减模型估算，是本应用的排期规则，并非对你是否遗忘的测量。关闭复习提醒不会暂停逾期计时。</p><div id="srs-grace-table" class="hint"></div></details>
-        <div id="srs-countdown" class="srs-countdown" hidden>
-          <span class="srs-cd-icon"><svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg></span>
-          <span class="srs-cd-text">下次复习 <b id="srs-cd-time">--:--</b></span>
-        </div>
-      </section>
-
-      <section id="module-plan" class="card module-card">
-        <div class="card-head">
-          <h2><span class="h-emoji"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg></span>今日学习目标</h2>
-        </div>
-        <p class="hint">每一遍练习都有进度。今天看练了多少次，长期记忆交给复习周期。</p>
-        <div class="plan-metrics" aria-label="今天的学习次数" aria-live="polite">
-          <div class="plan-metric selected"><span>学习合计</span><b id="plan-count-total">0</b><small>次学习</small></div>
-          <div class="plan-metric"><span>单词背诵</span><b id="plan-count-recite">0</b><small>次练习</small></div>
-          <div class="plan-metric"><span>造句练习</span><b id="plan-count-sentence">0</b><small>次输出</small></div>
-        </div>
-        <div class="plan-grid">
-          <label class="row"><span>达标看什么</span><select id="sel-plan-metric"><option value="total">学习总次数（背诵 + 造句）</option><option value="recite">单词背诵次数</option><option value="sentence">造句次数</option></select></label>
-          <label class="row"><span>每天目标（次）</span><input id="inp-plan-daily" type="number" min="1" max="1000" step="1" value="10"></label>
-          <p id="plan-rule" class="hint plan-rule"></p>
-          <div class="plan-row">
-            <span class="plan-label">今日进度</span>
-            <div class="plan-bar" role="progressbar" aria-label="今日学习目标完成量" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0"><div id="plan-bar-fill"></div></div>
-            <b id="plan-progress-text">0/10 次</b>
-          </div>
-          <div class="plan-row plan-streak">
-            <span class="plan-label">连续打卡</span>
-            <span id="plan-streak">0 天</span>
-          </div>
-        </div>
-        <div id="plan-checkin-btnrow">
-          <button id="btn-plan-checkin" class="btn primary small" type="button" disabled>还差 10 次学习</button>
-        </div>
-        <p id="plan-checkin-note" class="hint" hidden></p>
-        <div id="plan-history" class="plan-history"></div>
-        <details id="plan-records" class="plan-records">
-          <summary>当天单词与下次复习 <span id="plan-record-count"></span></summary>
-          <label class="row"><span>学习日期</span><input id="plan-record-date" type="date"></label>
-          <div id="plan-word-records" class="plan-word-records" aria-live="polite"></div>
-        </details>
-      </section>
-
-      <details id="module-automation" class="card module-card">
-        <summary><span class="h-emoji"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg></span>自动与轮换</summary>
-        <div class="card-body">
-        <div class="checks">
-          <label><input id="chk-daily" type="checkbox" checked> 每天自动换一组</label>
-          <label><input id="chk-rotate" type="checkbox"> 定时换单词(分钟)</label>
-        </div>
-        <label class="row" id="rotate-min-row" style="display:none"><span>换词间隔(分钟)</span><input id="inp-rotate-min" type="number" min="1" max="720" value="30"></label>
-        <div class="checks">
-          <label><input id="chk-cycle" type="checkbox"> 周期切换「单词页 / 提醒页」</label>
-        </div>
-        <label class="row" id="cycle-sec-row" style="display:none"><span>切换间隔(秒)</span><input id="inp-cycle-sec" type="number" min="5" max="3600" value="120"></label>
-        <div class="divider"></div>
-        <div class="checks">
-          <label><input id="chk-antitouch" type="checkbox" checked> 实时壁纸防误触(长按唤出)</label>
-        </div>
-        <label class="row" id="anti-ms-row"><span>长按时长(毫秒)</span><input id="inp-anti-ms" type="number" min="300" max="5000" step="100" value="1200"></label>
-        </div>
-      </details>
 
       </div>
     </aside>
@@ -270,11 +295,16 @@ if (window.GuestWorkspace?.selected()) {
     <section class="preview" aria-labelledby="preview-title">
       <div class="preview-top">
         <div class="preview-heading"><h2 id="preview-title">壁纸预览</h2><span id="meta"></span></div>
-        <div class="meta-actions">
-          <button id="btn-refresh2" class="btn primary small" type="button"><svg class="ic btn-ic" aria-hidden="true"><use href="#i-refresh"/></svg>换一组</button>
-          <button id="btn-download2" class="btn soft small" type="button">↓ 下载</button>
-          <button id="btn-set-wallpaper2" data-account-only class="btn soft small" type="button">▣ 设壁纸</button>
-          <button id="btn-live" class="btn ghost small" type="button" title="全屏网页壁纸，不写入系统照片">实时</button>
+        <div class="preview-hud" aria-label="学习状态速览">
+          <button id="hud-srs-pill" class="hud-pill" type="button" title="打开艾宾浩斯记忆本">
+            <span class="hud-dot" aria-hidden="true"></span>
+            <span class="hud-label">待复习</span>
+            <b id="hud-srs-val">0</b>
+          </button>
+          <button id="hud-plan-pill" class="hud-pill" type="button" title="查看今日学习目标">
+            <span class="hud-label">今日目标</span>
+            <b id="hud-plan-val">0/10</b>
+          </button>
         </div>
       </div>
       <div id="preview-stage" class="stage">
@@ -337,47 +367,62 @@ if (window.GuestWorkspace?.selected()) {
       </section>
     </section>
 
-    <!-- ============ right panel: 外观（版式 + 字体） ============ -->
+    <!-- ============ right panel: 核心学习进度（记忆复习 + 今日学习目标） ============ -->
     <aside class="panel panel-right">
       <div class="panel-col">
 
-      <section id="module-appearance" class="card module-card">
-        <h2><span class="h-emoji"><svg class="ic" aria-hidden="true"><use href="#i-theme"/></svg></span>版式与外观</h2>
-        <label class="row"><span>电脑壁纸尺寸</span><select id="sel-size"></select></label>
-        <div class="row" id="custom-size-row" hidden>
-          <span>宽 × 高</span>
-          <div class="inline">
-            <input id="inp-cw" type="number" min="100" max="8000" value="1920"> ×
-            <input id="inp-ch" type="number" min="100" max="8000" value="1080">
+      <section id="module-srs" class="card srs-card module-card">
+        <div class="card-head">
+          <h2><span class="h-emoji"><svg class="ic" aria-hidden="true"><use href="#i-bookmark"/></svg></span>记忆复习</h2>
+          <label class="srs-switch"><input id="chk-srs" type="checkbox" checked><span>艾宾浩斯</span></label>
+        </div>
+        <div id="srs-status" class="srs-status">已记 0 词 · 待复习 0 词</div>
+        <div id="srs-countdown" class="srs-countdown" hidden>
+          <span class="srs-cd-icon"><svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg></span>
+          <span class="srs-cd-text">下次复习 <b id="srs-cd-time">--:--</b></span>
+        </div>
+        <button id="btn-open-memory" class="btn primary srs-learn" type="button">打开艾宾浩斯记忆本 →</button>
+        <div id="srs-records" class="srs-records" aria-live="polite"></div>
+        <details id="srs-overdue" class="srs-overdue" hidden><summary class="srs-overdue-title"></summary><div class="srs-overdue-list"></div></details>
+        <details class="srs-policy-help"><summary>逾期怎样处理</summary><p class="hint">到期后还有随本轮间隔变化的宽限期，临近结束会再次提醒。超过宽限期降一轮，同一次漏复习只降一次，仍可立即复习；第 1 轮不再降低。旧的逾期词从本版起同样处理，已完成的学习次数保留。</p><p class="hint">宽限期按记忆衰减模型估算，是本应用的排期规则，并非对你是否遗忘的测量。关闭复习提醒不会暂停逾期计时。</p><div id="srs-grace-table" class="hint"></div></details>
+        <p id="first-review-hint" class="hint">在桌面词卡上点词完成首轮，到期后在记忆本复习。</p>
+      </section>
+
+      <section id="module-plan" class="card module-card">
+        <div class="card-head">
+          <h2><span class="h-emoji"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg></span>今日学习目标</h2>
+          <span class="plan-streak-badge" title="连续打卡天数"><span id="plan-streak">0 天</span></span>
+        </div>
+        <div class="plan-metrics" aria-label="今天的学习次数" aria-live="polite">
+          <div class="plan-metric selected"><span>学习合计</span><b id="plan-count-total">0</b><small>次学习</small></div>
+          <div class="plan-metric"><span>单词背诵</span><b id="plan-count-recite">0</b><small>次练习</small></div>
+          <div class="plan-metric"><span>造句练习</span><b id="plan-count-sentence">0</b><small>次输出</small></div>
+        </div>
+        <div class="plan-grid">
+          <div class="plan-row">
+            <span class="plan-label">今日进度</span>
+            <div class="plan-bar" role="progressbar" aria-label="今日学习目标完成量" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0"><div id="plan-bar-fill"></div></div>
+            <b id="plan-progress-text">0/10 次</b>
           </div>
-        </div>
-        <details id="wallpaper-palette" class="wallpaper-palette">
-          <summary><span>壁纸配色</span><span class="palette-current"><i id="palette-sample" aria-hidden="true"></i><b id="palette-name"></b></span></summary>
-          <div id="theme-swatches" class="swatches" role="group" aria-label="选择壁纸配色"></div>
-        </details>
-        <div class="bg-photo">
-          <div class="mini-label">背景纹理</div>
-          <div id="pattern-picker" class="pattern-picker"></div>
-        </div>
-        <div class="bg-photo">
-          <div class="mini-label">自定义背景照片（放松 · 专注）</div>
-          <div class="bg-photo-row">
-            <label class="import-tile bg-tile">
-              <input id="file-bgphoto" type="file" accept="image/*">
-              <span class="it-icon"><svg class="ic" aria-hidden="true"><use href="#i-image"/></svg></span><b>上传照片</b><i>铺满壁纸</i>
-            </label>
-            <div id="bgphoto-preview" class="bgphoto-preview" hidden>
-              <img id="bgphoto-thumb" alt="背景预览">
-              <small>拖动预览空白处调整取景</small>
-              <button id="btn-bgphoto-clear" class="btn small ghost" type="button">移除</button>
+          <div id="plan-checkin-btnrow">
+            <button id="btn-plan-checkin" class="btn primary small" type="button" disabled>还差 10 次学习</button>
+          </div>
+          <p id="plan-checkin-note" class="hint" hidden></p>
+          <div id="plan-history" class="plan-history"></div>
+          <details class="plan-config-fold">
+            <summary>目标设置与规则</summary>
+            <div class="plan-config-body">
+              <label class="row"><span>达标看什么</span><select id="sel-plan-metric"><option value="total">学习总次数（背诵 + 造句）</option><option value="recite">单词背诵次数</option><option value="sentence">造句次数</option></select></label>
+              <label class="row"><span>每天目标（次）</span><input id="inp-plan-daily" type="number" min="1" max="1000" step="1" value="10"></label>
+              <p id="plan-rule" class="hint plan-rule"></p>
             </div>
-          </div>
+          </details>
         </div>
-        <div class="checks">
-          <label><input id="chk-phonetic" type="checkbox" checked> 显示音标</label>
-          <label><input id="chk-example" type="checkbox" checked> 显示例句</label>
-          <label><input id="chk-reminders" type="checkbox" checked> 显示提醒</label>
-        </div>
+        <details id="plan-records" class="plan-records">
+          <summary>当天单词与下次复习 <span id="plan-record-count"></span></summary>
+          <label class="row"><span>学习日期</span><input id="plan-record-date" type="date"></label>
+          <div id="plan-word-records" class="plan-word-records" aria-live="polite"></div>
+        </details>
       </section>
 
       <section id="module-typography" class="card module-card">
@@ -418,18 +463,6 @@ if (window.GuestWorkspace?.selected()) {
           <b id="lineheight-val">100%</b>
         </label>
       </section>
-
-      <details id="module-custom" class="card module-card">
-        <summary><span class="h-emoji"><svg class="ic" aria-hidden="true"><use href="#i-pen"/></svg></span>自定义文字</summary>
-        <div class="card-body">
-        <p class="hint">开启后文字会出现在壁纸上，<b>直接在预览里拖动</b>就能摆到任意位置。</p>
-        <div class="checks"><label><input id="chk-custom" type="checkbox"> 启用自定义文字</label></div>
-        <div id="custom-fields" style="display:none">
-          <input id="inp-custom-title" placeholder="顶部标题，如：坚持 100 天">
-          <input id="inp-custom-footer" placeholder="底部落款，如：@我的名字">
-        </div>
-        </div>
-      </details>
 
       </div>
     </aside>

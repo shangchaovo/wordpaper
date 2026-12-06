@@ -49,11 +49,11 @@ async function json(base, url, options) {
     await waitForServer(base);
     const sync = await json(base, '/pet-sync.php', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ library: 'jlpt_n5', wordsPerGroup: 5, uiTheme: 'anime', knownWords: [] }),
+      body: JSON.stringify({ library: 'jlpt_n5', wordsPerGroup: 5, uiTheme: 'darkliquid', knownWords: [] }),
     });
     assert.equal(sync.status, 200); assert.equal(sync.data.words, 6, 'odd pet counts must fill the final two-column slot');
-    assert.equal(sync.data.uiTheme, 'anime');
-    assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).uiTheme, 'anime', 'pet theme must persist atomically');
+    assert.equal(sync.data.uiTheme, 'darkliquid');
+    assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).uiTheme, 'darkliquid', 'pet theme must persist atomically');
     await json(base, '/pet-render.php?w=320&h=360', { method: 'POST' });
 
     const stateBefore = JSON.parse(fs.readFileSync(statePath, 'utf8'));
@@ -103,7 +103,7 @@ async function json(base, url, options) {
 
     await json(base, '/pet-sync.php', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ library: 'cet6', wordsPerGroup: 4, uiTheme: 'editorial', knownWords: [] }),
+      body: JSON.stringify({ library: 'cet6', wordsPerGroup: 4, uiTheme: 'darkliquid', knownWords: [] }),
     });
     await json(base, '/pet-render.php?w=320&h=360', { method: 'POST' });
     const stateCet6 = JSON.parse(fs.readFileSync(statePath, 'utf8'));

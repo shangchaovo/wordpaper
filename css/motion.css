@@ -211,17 +211,14 @@ html:has(#memory-modal:not([hidden])) { overflow: hidden; scrollbar-gutter: stab
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
-/* 「换词特效 / 同步壁纸」的浅色字原本是给深色小词灵条用的；
-   Liquid 与校样的小词灵条是浅底，需要换回正文色才看得见 */
-:root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"], [data-ui-theme="editorial"]) :is(.pet-dock-fx, .pet-dock-sync) { color: var(--sub); }
-:root:is([data-ui-theme="liquid"], [data-ui-theme="editorial"]) .pet-dock-fx select {
+/* 「换词特效 / 同步壁纸」跟随当前明暗主题文字色 */
+:root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) :is(.pet-dock-fx, .pet-dock-sync) { color: var(--sub); }
+:root[data-ui-theme="liquid"] .pet-dock-fx select {
   color: var(--ink);
   border-color: var(--line-strong);
-  background: rgba(255, 255, 255, .72);
+  background: rgba(255, 255, 255, .76);
 }
-:root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"], [data-ui-theme="editorial"]) .pet-dock-sync input { accent-color: var(--accent-2); }
-/* 校样主题的 DESK ASSISTANT 角标会压在按钮上 */
-:root[data-ui-theme="editorial"] .pet-dock::before { display: none; }
+:root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .pet-dock-sync input { accent-color: var(--accent-2); }
 
 /* ---------- 壁纸配色色块：名字压一层暗底，浅色色块上也读得出来 ---------- */
 .swatch span {
@@ -296,3 +293,11 @@ html:has(#memory-modal:not([hidden])) { overflow: hidden; scrollbar-gutter: stab
 @keyframes wp-live-in { from { opacity: 0; scale: .988; } }
 .live-overlay.live-exiting { animation: wp-overlay-out .26s ease-in forwards; }
 .live-overlay.live-exiting #live-canvas { animation: none; }
+
+/* 快捷胶囊定位到对应学习卡片时的柔和光晕提示 */
+@keyframes wp-card-focus-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 42%, transparent); }
+  55% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.card.card-focus-pulse { animation: wp-card-focus-pulse .72s var(--ease-out); border-radius: 14px; }

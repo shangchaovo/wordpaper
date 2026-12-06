@@ -138,10 +138,15 @@ def main():
             page.locator('#theme-swatches [aria-pressed="true"]').press('Escape')
             check("可用 Escape 收起配色", not page.locator('#theme-swatches').is_visible())
 
-            # background pattern picker
+            # background pattern picker (folded disclosure matching wallpaper palette)
+            pattern_fold = page.locator("#wallpaper-pattern > summary")
+            pattern_fold.click()
             page.locator("#pattern-picker .pattern-chip").nth(2).click()  # dots
             page.wait_for_timeout(300)
-            check("背景纹理切换", page.locator("#pattern-picker .pattern-chip").nth(2).evaluate("e=>e.classList.contains('on')"))
+            check("背景纹理切换并自动收起", page.locator("#pattern-picker .pattern-chip").nth(2).evaluate("e=>e.classList.contains('on')")
+                  and not page.locator("#pattern-picker").is_visible()
+                  and page.locator("#pattern-name").text_content() == "圆点")
+            check("无效的显示例句开关已移除", page.locator("#chk-example").count() == 0)
 
             # Typography lives beside the selected canvas word, not in a
             # duplicate sidebar. Five words may scale freely; six or more use
@@ -188,11 +193,13 @@ def main():
             # 位置布局(锚点预设)卡片已移除，拖拽即可
             check("锚点预设卡片已移除", page.locator('#anchor-words').count() == 0)
 
-            # desktop size
+            # desktop size (inside topbar canvas popover)
+            page.locator("#popover-canvas > summary").click()
             page.select_option("#sel-size", "desktop-1920x1080")
             page.wait_for_timeout(400)
             dims2 = page.evaluate("() => { const c=document.querySelector('#preview-canvas'); return {w:+c.dataset.wallpaperW,h:+c.dataset.wallpaperH}; }")
             check("切桌面 1920×1080", dims2["w"] == 1920 and dims2["h"] == 1080)
+            page.locator("#popover-canvas > summary").click()
 
             # paste import -> custom library card (import UI now lives in a button-triggered modal)
             check("导入按钮存在", page.locator("#btn-open-import").count() == 1)
@@ -220,11 +227,13 @@ def main():
                   })();
                 })"""))
 
-            # add reminder
+            # add reminder (in topbar popover)
+            page.locator("#popover-reminders > summary").click()
             page.fill("#inp-reminder", "下午 3 点开组会")
             page.click("#btn-add-reminder")
             page.wait_for_timeout(200)
             check("提醒出现在列表", "开组会" in page.inner_text("#reminder-list"))
+            page.locator("#popover-reminders > summary").click()
 
             # manual refresh keeps canvas
             page.click("#btn-refresh2")
@@ -326,12 +335,13 @@ def main():
             page.check("#chk-srs")  # restore
             page.wait_for_timeout(200)
 
-            # page-cycling checkbox reveals interval row (自动与轮换 card is a collapsed <details> — open it first)
-            page.locator("details.card summary", has_text="自动与轮换").click()
+            # page-cycling checkbox reveals interval row (自动与轮换 popover in topbar)
+            page.locator("#popover-automation > summary").click()
             page.wait_for_timeout(150)
             page.check("#chk-cycle")
             page.wait_for_timeout(200)
             check("周期切换间隔行显示", page.eval_on_selector("#cycle-sec-row", "e=>e.style.display") != "none")
+            page.locator("#popover-automation > summary").click()
 
             # The desktop actions have one visible home in the preview header
             # and pet dock; the old duplicate desktop module remains hidden.
@@ -427,93 +437,43 @@ def main():
                   "'/companion/start'" in companion_src and "'/companion.zip'" in companion_src
                   and "freshWallpaperFile" in companion_src)
 
-            # All three interface themes remain selectable. Liquid gets
-            # per-surface optical filters in Chromium and persists on reload.
-            # 主题切换先播放圆形铺满的过渡，盖满后才真正换主题，所以等属性落定再断言。
-            # 页面 CSP 禁止 unsafe-eval，字符串形式的 wait_for_function 会直接报错，所以在这边轮询。
+            # Only Liquid and Dark Liquid themes remain (Candy & Editorial retired).
             def switch_ui_theme(theme):
                 page.locator(f'.ui-theme-option[data-ui-theme="{theme}"]').click()
                 for _ in range(40):
                     if page.eval_on_selector("html", "e=>e.dataset.uiTheme") == theme:
                         break
                     page.wait_for_timeout(50)
-            switch_ui_theme("anime")
-            check("动漫主题可切换", page.eval_on_selector("html", "e=>e.dataset.uiTheme") == "anime")
-            switch_ui_theme("editorial")
-            check("校样主题可切换", page.eval_on_selector("html", "e=>e.dataset.uiTheme") == "editorial")
+            check("仅保留 Liquid 与暗夜两套界面主题",
+                  page.locator('.ui-theme-option').count() == 2
+                  and page.locator('.ui-theme-option[data-ui-theme="anime"]').count() == 0
+                  and page.locator('.ui-theme-option[data-ui-theme="editorial"]').count() == 0)
+            switch_ui_theme("darkliquid")
+            page.wait_for_timeout(450)
             switch_ui_theme("liquid")
-            page.wait_for_timeout(500)
+            page.wait_for_timeout(450)
             check("Liquid Glass 主题可切换", page.eval_on_selector("html", "e=>e.dataset.uiTheme") == "liquid")
             check("Liquid 壁纸配色已加入并自动联动",
                   page.locator("#theme-swatches .swatch").count() == 9
                   and page.locator('#theme-swatches .swatch[title="珍珠"]').evaluate("e=>e.classList.contains('on')")
                   and page.locator('#pattern-picker .pattern-chip').last.evaluate("e=>e.classList.contains('on')"))
-            check("Liquid 光学折射已挂载", page.locator(".liquid-refraction-ready").count() >= 3
-                  and page.locator("#wp-liquid-optics filter").count() >= 3)
-            stage_optics = page.eval_on_selector(".stage", """e => ({
-              optic: e.dataset.liquidOptic,
-              ready: e.classList.contains('liquid-refraction-ready'),
-              filter: getComputedStyle(e).backdropFilter || getComputedStyle(e).webkitBackdropFilter
-            })""")
-            # 大面板(.stage)光学稳定:不建 SVG 折射滤镜、不加 backdrop blur(面积占屏最大,
-            # 折射+模糊每帧对背景重采样是卡顿主因)。只用 shell 渐变+静态高光,保留玻璃感
-            # 但消除全屏重采样。optic 仍标记为 deep(供 CSS 区分层级),但不挂 refraction。
-            check("中央展示板光学稳定(大面板免折射,性能优化)", stage_optics["optic"] == "deep"
-                  and stage_optics["ready"] is False
-                  and "url(" not in stage_optics["filter"])
-
-            # Pointer light, gentle parallax and liquid press feedback are
-            # functional states, rather than a static glass-coloured skin.
-            page.eval_on_selector(".stage", """e => {
-              const r = e.getBoundingClientRect();
-              e.dispatchEvent(new PointerEvent('pointerover', {bubbles:true, pointerType:'mouse'}));
-              e.dispatchEvent(new PointerEvent('pointermove', {
-                bubbles:true, pointerType:'mouse', clientX:r.left+r.width*.78, clientY:r.top+r.height*.22
-              }));
-            }""")
-            page.wait_for_timeout(180)
-            stage_motion = page.eval_on_selector(".stage", """e => ({
-              lit: e.classList.contains('liquid-illuminated'),
-              x: e.style.getPropertyValue('--glass-x'),
-              tilt: e.style.getPropertyValue('--glass-tilt-y')
-            })""")
-            # 大面板(.stage)静态高光+不倾斜:只点亮(不闪),不跟手高光/倾斜——这是
-            # 为消除大面积 backdrop 每帧重采样的性能取舍。
-            check("Liquid 大面板点亮且静态高光(性能优化)", stage_motion["lit"] is True)
-
-            # 跟随光与轻微视差保留在小控件上(工具条),那里面积小、代价可忽略。
-            # 高光/视差变量由 rAF 合帧驱动;首屏渲染繁忙时 rAF 可能延迟数百毫秒,
-            # 所以重试几次而不是一次定生死(功能本身 lit 类是同步点亮的)。
-            toolbar_motion = {"lit": False, "x": "", "tilt": ""}
-            for _attempt in range(6):
-                page.eval_on_selector(".meta-actions", """e => {
-                  const r = e.getBoundingClientRect();
-                  e.dispatchEvent(new PointerEvent('pointerover', {bubbles:true, pointerType:'mouse'}));
-                  e.dispatchEvent(new PointerEvent('pointermove', {
-                    bubbles:true, pointerType:'mouse', clientX:r.left+r.width*.7, clientY:r.top+r.height*.4
-                  }));
-                }""")
-                page.wait_for_timeout(220)
-                toolbar_motion = page.eval_on_selector(".meta-actions", """e => ({
-                  lit: e.classList.contains('liquid-illuminated'),
-                  x: e.style.getPropertyValue('--glass-sheen-x'),
-                  tilt: e.style.getPropertyValue('--glass-tilt-y')
-                })""")
-                if toolbar_motion["x"] != "" and toolbar_motion["tilt"] not in ("", "0deg", "0.000deg"):
-                    break
-                page.wait_for_timeout(280)
-            check("Liquid 小控件跟随光与轻微视差可用", toolbar_motion["lit"] is True
-                  and toolbar_motion["x"] != ""
-                  and toolbar_motion["tilt"] not in ("", "0deg", "0.000deg"))
-
-            refresh_button = page.locator("#btn-refresh2")
-            refresh_button.dispatch_event("pointerdown", {"pointerType": "mouse", "button": 0})
-            check("Liquid 控件按压产生弹性状态",
-                  refresh_button.evaluate("e=>e.classList.contains('liquid-control-pressed')")
-                  and page.locator(".meta-actions").evaluate("e=>e.classList.contains('liquid-pressed')"))
-            page.locator("body").dispatch_event("pointerup", {"pointerType": "mouse", "button": 0})
-            check("Liquid 控件松开恢复",
-                  not refresh_button.evaluate("e=>e.classList.contains('liquid-control-pressed')"))
+            check("移除高开销 SVG 折射滤镜以保障流畅度",
+                  page.locator("#wp-liquid-optics").count() == 0
+                  and "url(" not in page.eval_on_selector(".stage", "e => getComputedStyle(e).backdropFilter || getComputedStyle(e).webkitBackdropFilter || ''"))
+            check("顶栏集成壁纸核心操作", page.locator("#topbar-wallpaper-actions #btn-refresh2").count() == 1)
+            # 整理模式支持顶栏工具删除与添加回来
+            page.click("#btn-layout-edit")
+            page.wait_for_timeout(150)
+            page.locator("#popover-automation .topbar-hide-btn").click()
+            page.wait_for_timeout(150)
+            check("整理模式可从顶栏删除工具并进入恢复托盘",
+                  page.locator("#popover-automation").evaluate("e=>e.classList.contains('module-hidden')")
+                  and "自动与轮换" in page.inner_text("#module-tray-list"))
+            page.locator("#module-tray-list .restore").first.click()
+            page.wait_for_timeout(150)
+            check("整理模式可从托盘将顶栏工具重新添加回来",
+                  not page.locator("#popover-automation").evaluate("e=>e.classList.contains('module-hidden')"))
+            page.click("#btn-layout-edit")
             # SheetJS is an optional CDN script; do not let a slow external CDN
             # make a local persistence assertion wait forever.
             page.reload(wait_until="domcontentloaded")
@@ -539,7 +499,15 @@ def main():
               return bg.length >= 3 && bg.slice(0, 3).every(v => v < 50)
                 && ink.length >= 3 && ink.slice(0, 3).every(v => v > 180);
             }"""))
-            check("暗夜光学控件已点亮结构就绪", page.locator(".liquid-refraction-ready").count() >= 3)
+            check("桌面端左右栏与中央工作区上下对齐且宽度对称", page.evaluate("""() => {
+              const l = document.querySelector('.panel-left .panel-col')?.getBoundingClientRect();
+              const m = document.querySelector('.preview')?.getBoundingClientRect();
+              const r = document.querySelector('.panel-right .panel-col')?.getBoundingClientRect();
+              return !!(l && m && r
+                && Math.abs(l.top - m.top) <= 2 && Math.abs(r.top - m.top) <= 2
+                && Math.abs(l.bottom - m.bottom) <= 2 && Math.abs(r.bottom - m.bottom) <= 2
+                && Math.abs(l.width - r.width) <= 2);
+            }"""))
             page.reload(wait_until="domcontentloaded")
             page.wait_for_selector("#preview-canvas")
             page.wait_for_timeout(300)

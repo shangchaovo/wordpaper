@@ -73,5 +73,38 @@
     return Math.round((target.getTime() - now.getTime()) / 60000);
   }
 
-  window.Reminders = { PRESETS, list, save, add, remove, toggle, addPreset, clearDone, minutesUntil };
+  function defaultPresets() {
+    return PRESETS.map(p => ({ text: p.text, time: p.time || '' }));
+  }
+
+  function getPresets() {
+    const s = window.Store && window.Store.getSettings ? window.Store.getSettings() : null;
+    if (s && Array.isArray(s.reminderPresets)) {
+      return s.reminderPresets
+        .filter(p => p && typeof p.text === 'string' && p.text.trim())
+        .map(p => ({ text: p.text.trim(), time: typeof p.time === 'string' ? p.time : '' }));
+    }
+    return defaultPresets();
+  }
+
+  function savePresets(items) {
+    if (!window.Store || !window.Store.getSettings) return defaultPresets();
+    const clean = (Array.isArray(items) ? items : [])
+      .filter(p => p && typeof p.text === 'string' && p.text.trim())
+      .map(p => ({ text: p.text.trim(), time: typeof p.time === 'string' ? p.time : '' }));
+    const s = window.Store.getSettings();
+    s.reminderPresets = clean;
+    window.Store.saveSettings(s);
+    return clean;
+  }
+
+  function resetPresets() {
+    if (!window.Store || !window.Store.getSettings) return defaultPresets();
+    const s = window.Store.getSettings();
+    delete s.reminderPresets;
+    window.Store.saveSettings(s);
+    return defaultPresets();
+  }
+
+  window.Reminders = { PRESETS, defaultPresets, getPresets, savePresets, resetPresets, list, save, add, remove, toggle, addPreset, clearDone, minutesUntil };
 })();

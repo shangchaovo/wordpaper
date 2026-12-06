@@ -12,7 +12,7 @@ import tempfile
 from e2e import ROOT, PlaywrightError, free_port, sync_playwright, wait_up
 
 
-THEMES = ("liquid", "darkliquid", "editorial", "anime")
+THEMES = ("liquid", "darkliquid")
 VIEWPORTS = ((1460, 980), (390, 650), (900, 500))
 
 

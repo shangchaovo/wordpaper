@@ -106,6 +106,7 @@ def main():
                     expect(page.locator('#plan-count-total')).to_have_text('7')
 
                     # All three goals are selectable; only the chosen action counts.
+                    page.click('.plan-config-fold > summary')
                     page.select_option('#sel-plan-metric', 'sentence')
                     page.fill('#inp-plan-daily', '2'); page.locator('#inp-plan-daily').press('Tab')
                     assert page.locator('#btn-plan-checkin').is_disabled()
@@ -155,7 +156,7 @@ def main():
                     assert page.evaluate('async () => await Store.flush()')
                     output = Path(ROOT) / 'scripts/out_learning'
                     output.mkdir(exist_ok=True)
-                    for theme in ['liquid', 'darkliquid', 'editorial', 'anime']:
+                    for theme in ['liquid', 'darkliquid']:
                         page.evaluate('(theme) => document.documentElement.dataset.uiTheme = theme', theme)
                         page.locator('#module-plan').screenshot(path=str(output / f'goal-{theme}.png'), animations='disabled')
                     for width in [390, 768, 1460]:

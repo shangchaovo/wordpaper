@@ -25,6 +25,7 @@ const wallpaperFiles = require('./lib/wallpaper_files');
 const learningActivity = require('./js/learning-activity');
 const srsPolicy = require('./js/srs-policy');
 const reviewPolicyStore = require('./lib/review-policy-store');
+const patrickReminders = require('./lib/patrick-reminders');
 
 const ROOT = __dirname;
 const DEFAULT_PORT = 8771;
@@ -77,8 +78,8 @@ function loadConfig() {
     library: 'ielts',
     wordsPerGroup: 6,
     bgPattern: 'soft',
-    showReminders: true,
-    uiTheme: 'editorial',          // 'anime' | 'editorial' | 'liquid' | 'darkliquid'（网页外观与小词灵同步）
+    showReminders: false,
+    uiTheme: 'liquid',             // 'liquid' | 'darkliquid'（网页外观与小词灵同步）
     // floating pet window
     petEnabled: true,
     petMode: 'card',              // 'card' 词卡 | 'patrick' 派大星桌面漫游
@@ -142,8 +143,8 @@ if (process.env.WORDPAPER_WEB_ORIGIN && (!nativeAppPath() || process.env.WORDPAP
     if (origin.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(origin.hostname)) CFG.webOrigin = origin.origin;
   } catch {}
 }
-const PET_UI_THEMES = new Set(['anime', 'editorial', 'liquid', 'darkliquid']);
-if (!PET_UI_THEMES.has(CFG.uiTheme)) CFG.uiTheme = 'editorial';
+const PET_UI_THEMES = new Set(['liquid', 'darkliquid']);
+if (!PET_UI_THEMES.has(CFG.uiTheme)) CFG.uiTheme = 'liquid';
 if (process.env.WORDPAPER_PORT) CFG.port = Math.max(1, Number(process.env.WORDPAPER_PORT) || DEFAULT_PORT);
 if (process.env.WORDPAPER_TEST_MODE === '1') { CFG.autoSetWallpaper = false; CFG.petEnabled = false; CFG.hotkeyEnabled = false; }
 function saveConfig() {
@@ -682,35 +683,9 @@ function petScale(W, H) {
   return Math.max(0.74, Math.min(1.65, s));
 }
 
-/* 四套界面主题共用同一套几何与命中区域，只替换材质。Liquid 的外壳会
+/* Liquid / Dark Liquid 两套界面主题共用同一套几何与命中区域，只替换材质。Liquid 的外壳会
  * 露出下方原生 NSGlassEffectView；词卡仍保持较实的承载面，确保细字可读。 */
 const PET_SKINS = {
-  editorial: {
-    font: 'Avenir Next, PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif',
-    shell: '#172731', shell2: '#233945', shellLine: '#49606c', shellOpacity: .965,
-    top1: '#223744', top2: '#1b2e39', top3: '#263e49', topOpacity: 1,
-    card: '#f5f0e7', card2: '#ebe4d9', cardStroke: '#d5cec2', cardOpacity: 1,
-    ink: '#27343b', sub: '#686159', phonetic: '#59615f',
-    moss: '#648f7d', rust: '#b96e55', rustStrong: '#914d3b', gold: '#c7a56b', mist: '#dce4e2',
-    title: '#f5f0e7', titleSub: '#aebdc3', empty: '#f3eee5', emptySub: '#9eafb5', footerSub: '#9eafb5', reminder: '#d8e0df',
-    avatarOuter: '#14232d', avatarStroke: '#c7a56b', avatarFace: '#1d303b', avatarInk: '#e8dfd0', avatarAccent: '#c7a56b',
-    closeFill: '#324955', closeStroke: '#607580', closeInk: '#edf1ef',
-    prevFill: '#2c414c', prevStroke: '#617783', prevInk: '#f6f0e8', memoryFill: '#496f63', memoryStroke: '#7da190', memoryInk: '#f6f0e8', nextFill: '#914d3b', nextStroke: '#c98a72', nextInk: '#f6f0e8',
-    handleFill: '#f5f0e7', handleStroke: '#c7a56b', handleInk: '#233945', shellShadow: '#071116', shellShadowOpacity: .34, cardShadow: '#071116', cardShadowOpacity: .2,
-  },
-  anime: {
-    font: 'Yuanti SC, YouYuan, PingFang SC, Hiragino Sans GB, sans-serif',
-    shell: '#f8f2ff', shell2: '#e9f7ff', shellLine: '#c3a8e8', shellOpacity: .985,
-    top1: '#fff3fa', top2: '#f0eaff', top3: '#d9f5ed', topOpacity: .97,
-    card: '#fffdfd', card2: '#f8f0ff', cardStroke: '#e2cdec', cardOpacity: 1,
-    ink: '#40335f', sub: '#7c709d', phonetic: '#9b79ad',
-    moss: '#65cdb1', rust: '#ff82b2', rustStrong: '#a777e8', gold: '#f3d76b', mist: '#edf9ff',
-    title: '#40335f', titleSub: '#806f9e', empty: '#51416f', emptySub: '#8e7ca9', footerSub: '#8b77a5', reminder: '#5d4b7c',
-    avatarOuter: '#5b4586', avatarStroke: '#f3d76b', avatarFace: '#6d55a0', avatarInk: '#fff6fb', avatarAccent: '#f3d76b',
-    closeFill: '#fffafd', closeStroke: '#d5c2ed', closeInk: '#7a63a6',
-    prevFill: '#f4eeff', prevStroke: '#cbb4ec', prevInk: '#7153a7', memoryFill: '#e4f7ff', memoryStroke: '#9fcef1', memoryInk: '#386888', nextFill: '#ff82b2', nextStroke: '#d967a1', nextInk: '#fffdfd',
-    handleFill: '#fffdfd', handleStroke: '#b9a0df', handleInk: '#7658aa', shellShadow: '#8063ad', shellShadowOpacity: .18, cardShadow: '#8e6bb6', cardShadowOpacity: .14,
-  },
   liquid: {
     font: '-apple-system, BlinkMacSystemFont, SF Pro Text, PingFang SC, sans-serif',
     shell: '#fbfbfd', shell2: '#ececf1', shellLine: '#ffffff', shellOpacity: .36,
@@ -740,7 +715,7 @@ const PET_SKINS = {
     liquid: true, dark: true,
   },
 };
-function petSkin(name) { return PET_SKINS[PET_UI_THEMES.has(name) ? name : 'editorial']; }
+function petSkin(name) { return PET_SKINS[PET_UI_THEMES.has(name) ? name : 'liquid']; }
 
 /* ---------------- Patrick 派大星形态(桌面漫游宠物) ----------------
  * 形态二：无边框透明小窗,派大星精灵图 + 20fps 状态机动画,在桌面自由散步。
@@ -2810,9 +2785,16 @@ function buildStatusBubbleSVG(status, dark) {
   const s = 2;
 
   const dueNow = (status || []).filter(x => x.kind === 'due');
+  const remDue = (status || []).filter(x => x.kind === 'reminder-due');
+  const remCountdown = (status || []).filter(x => x.kind === 'reminder-countdown');
+  const remTodo = (status || []).filter(x => x.kind === 'reminder-todo');
   const timing = (status || []).filter(x => x.kind === 'countdown');
   const fresh = (status || []).filter(x => x.kind === 'new');
   const mastered = (status || []).filter(x => x.kind === 'mastered');
+  const clipLabel = (txt, maxLen) => {
+    const str = String(txt || '');
+    return str.length > maxLen ? str.slice(0, Math.max(1, maxLen - 1)) + '…' : str;
+  };
 
   // 行布局:每段一个 header + 每词一行;总高动态
   let y = 34;   // header 之下
@@ -2835,6 +2817,29 @@ function buildStatusBubbleSVG(status, dark) {
       } else { rows.push({ type: 'word', text: w.word, note: '到点了', color: bad, y: y }); y += 19; }
     });
     y += 4;
+  }
+  if (remDue.length || remCountdown.length || remTodo.length) {
+    rows.push({ type: 'header', text: '⏰ 今日提醒', color: warn, y: y }); y += 20;
+    remDue.slice(0, 2).forEach(it => {
+      rows.push({ type: 'word', text: clipLabel(it.text || it.word, 11), note: it.note || '已到点', color: bad, y: y });
+      y += 19;
+    });
+    remCountdown.slice(0, 3).forEach(it => {
+      const dueStr = it.countdownText ? `${it.time} · ${it.countdownText}后` : (it.time || '');
+      rows.push({ type: 'word', text: clipLabel(it.text || it.word, 10), note: dueStr, color: warn, y: y });
+      y += 19;
+    });
+    const remTodoSlots = Math.max(0, 3 - remDue.length - remCountdown.length);
+    remTodo.slice(0, remTodoSlots).forEach(it => {
+      rows.push({ type: 'word', text: clipLabel(it.text || it.word, 13), note: '待办', color: sub, y: y });
+      y += 18;
+    });
+    const hiddenRem = Math.max(0, remDue.length + remCountdown.length + remTodo.length - (Math.min(2, remDue.length) + Math.min(3, remCountdown.length) + Math.min(remTodoSlots, remTodo.length)));
+    if (hiddenRem > 0) {
+      rows.push({ type: 'more', text: '还有 ' + hiddenRem + ' 条提醒…', y: y });
+      y += 15;
+    }
+    y += 3;
   }
   if (timing.length) {
     rows.push({ type: 'header', text: '⏳ 艾宾浩斯倒计时', color: seaDeep, y: y }); y += 20;
@@ -3540,7 +3545,12 @@ function startPatrickPet() {
   });
   patrickChild.unref();
   renderStatusBubble();
-  patrickBubbleTimer = setInterval(() => { if (patrickVisible) renderStatusBubble(); }, 300000).unref();
+  patrickBubbleTimer = setInterval(() => {
+    if (!patrickVisible) return;
+    const now = Date.now();
+    const hasLiveRem = activeReminders().some(r => !r.done && r.time);
+    if (hasLiveRem || now - lastStatusBubbleAt >= 295000) renderStatusBubble();
+  }, 60000).unref();
   console.log('[companion] 派大星已在桌面散步(单击选中，方向键走动，Enter 背词，C 聊天，? 快捷键；拖动可摆放)');
 }
 
@@ -5252,9 +5262,50 @@ function wordKey(word) { return String((word && word.word) || '') + '|' + String
  * 桌面词变化(bumpPetWordEpoch)与 SRS 写回后都会触发;另有 5 分钟兜底刷新。 */
 let statusBubbleTimer = null;
 let statusBubbleRenderSeq = 0;
+let lastStatusBubbleAt = 0;
+let remindersSyncedFromUi = false;
+function activeReminders() {
+  const fromCfg = patrickReminders.normalizeReminders(CFG.reminders);
+  if (remindersSyncedFromUi || fromCfg.length) return fromCfg;
+  let db = null;
+  try {
+    db = openSrsDb();
+    const userId = db && activeUserId(db);
+    if (db && userId) {
+      const row = db.prepare("SELECT value_json FROM user_state WHERE user_id=? AND namespace='reminders'").get(userId);
+      if (row && row.value_json) return patrickReminders.normalizeReminders(JSON.parse(row.value_json));
+    }
+  } catch {}
+  finally { try { if (db) db.close(); } catch {} }
+  return [];
+}
+function reminderDueTick() {
+  const now = Date.now();
+  const list = activeReminders();
+  if (!list.length) return;
+  const { alerts, nextSeen } = patrickReminders.collectDueAlerts(list, now, state.reminderNoticeKeys, dateKey(new Date()));
+  const prevCount = Object.keys(state.reminderNoticeKeys || {}).length;
+  state.reminderNoticeKeys = nextSeen;
+  if (!alerts.length) {
+    if (Object.keys(nextSeen).length !== prevCount) saveState();
+    return;
+  }
+  saveState();
+  const lines = alerts.slice(0, 3).map(a => ({ text: `⏰ ${a.time} · ${a.text}`, size: 11, bold: true }));
+  const body = alerts.slice(0, 3).map(a => `${a.time} · ${a.text}`).join('\n')
+    + (alerts.length > 3 ? `\n另有 ${alerts.length - 3} 条到点提醒` : '');
+  if (patrickVisible) {
+    const status = alerts.slice(0, 3).map(a => ({ kind: 'reminder-due', text: a.text, time: a.time, note: a.note }));
+    renderStatusBubble(status, () => pushPatrickCmd({ cmd: 'bubble', lines, ms: 10000 }));
+  }
+  if (isMac && process.env.WORDPAPER_TEST_MODE !== '1') {
+    execFile('osascript', ['-e', 'on run argv\ndisplay notification (item 1 of argv) with title "WordPaper · 派大星提醒"\nend run', body], { timeout: 5000 }, () => {});
+  }
+}
 function renderStatusBubble(statusOverride, onReady) {
   try {
     const seq = ++statusBubbleRenderSeq;
+    if (!statusOverride) lastStatusBubbleAt = Date.now();
     const st = statusOverride || currentWordStatus();
     const svg = buildStatusBubbleSVG(st, petSkin(CFG.uiTheme).dark === true);
     const png = path.join(os.tmpdir(), `dw_status_bubble-${process.pid}.png`);
@@ -5289,7 +5340,7 @@ function currentWordStatus() {
     try { if (db) db.close(); } catch {}
   } catch {}
   const now = Date.now();
-  return petFirstPassWords().map(w => {
+  const wordItems = petFirstPassWords().map(w => {
     const rec = srsIndex.get(String(w.word || '').toLowerCase());
     if (!rec) return { word: w.word, kind: 'new' };
     const due = Number(rec.due) || 0;
@@ -5297,6 +5348,13 @@ function currentWordStatus() {
     if (!due || due <= now) return { word: w.word, kind: 'due', stage: Number(rec.stage) || 0 };
     return { word: w.word, kind: 'countdown', stage: Number(rec.stage) || 0, dueInMs: due - now };
   });
+  const remSummary = patrickReminders.summarizeReminders(activeReminders(), now);
+  const remItems = [
+    ...remSummary.due.map(r => ({ kind: 'reminder-due', text: r.text, time: r.time, note: r.note })),
+    ...remSummary.upcoming.map(r => ({ kind: 'reminder-countdown', text: r.text, time: r.time, countdownText: r.countdownText, dueInMs: r.dueInMs })),
+    ...remSummary.untimed.map(r => ({ kind: 'reminder-todo', text: r.text })),
+  ];
+  return wordItems.concat(remItems);
 }
 /* 词页变化/SRS 写回后延迟 2s 重渲(等 sips 空闲),5 分钟兜底 */
 function scheduleStatusBubble() {
@@ -6463,6 +6521,20 @@ const server = http.createServer((req, res) => {
       if (allowedTransitions.has(requestedTransition)) CFG.petTransition = requestedTransition;
       // 壁纸/预览同步总闸：网页推送为准。关→壁纸回退独立随机、预览不跟随。
       if (typeof payload.petWallpaperSync === 'boolean') CFG.petWallpaperSync = payload.petWallpaperSync;
+      let changedShowReminders = false;
+      if (typeof payload.showReminders === 'boolean' && payload.showReminders !== CFG.showReminders) {
+        CFG.showReminders = payload.showReminders;
+        changedShowReminders = true;
+      }
+      let changedReminders = false;
+      if (Array.isArray(payload.reminders)) {
+        remindersSyncedFromUi = true;
+        const nextRem = patrickReminders.normalizeReminders(payload.reminders);
+        if (JSON.stringify(nextRem) !== JSON.stringify(patrickReminders.normalizeReminders(CFG.reminders))) {
+          CFG.reminders = nextRem;
+          changedReminders = true;
+        }
+      }
       CFG.wordsPerGroup = Math.max(1, Math.min(36, Number(payload.wordsPerGroup) || CFG.wordsPerGroup || 6));
       state.petKnownByLibrary[library] = Array.isArray(payload.knownWords) ? payload.knownWords.map(String).slice(0, 10000) : [];
       const deck = ensurePetDeck(library);
@@ -6477,13 +6549,18 @@ const server = http.createServer((req, res) => {
       if (patrickVisible && (changedLibrary || changedWebOrigin || changedUITheme || payload.refresh === true)) startPet();
       else if ((petVisible || petStarting) && (changedLibrary || changedWebOrigin || changedPageKeys || changedTransition || payload.refresh === true)) startPet();
       else if (patrickVisible && (changedPageKeys || changedLibrary)) pushPatrickCmd({ cmd: 'words', words: petWordsForPatrick(), keys: currentPetKeys(), exampleLines: petWordsForPatrick().map(x => x.example).filter(Boolean) });
-      else if (petVisible && changedUITheme) {
+      else if (petVisible && (changedUITheme || changedReminders)) {
         const size = resolvePetSize();
         renderPetPng(size.w, size.h);
       }
+      if (patrickVisible && changedReminders) {
+        scheduleStatusBubble();
+        reminderDueTick();
+      }
       // 页词变了或主题/纹理/版面位置变了都要重推壁纸（同步开启时页词即壁纸词源）。
+      // 提醒变更默认只更新派大星，不重刷静态壁纸（仅当壁纸开启显示提醒时才重渲）。
       if (changedPageKeys) syncWallpaperToPet();
-      else if ((changedWallpaperTheme || changedPattern || changedLayout) && CFG.autoSetWallpaper) enqueueWallpaper();
+      else if ((changedWallpaperTheme || changedPattern || changedLayout || changedShowReminders || (CFG.showReminders && changedReminders)) && CFG.autoSetWallpaper) enqueueWallpaper();
     });
   }
 
@@ -7402,6 +7479,8 @@ server.listen(CFG.port, '127.0.0.1', () => {
     if (CFG.quizAutoStart !== false) startAutoQuiz();
     setTimeout(reviewMaintenanceTick, 1500).unref();
     setInterval(reviewMaintenanceTick, 15000).unref();
+    setTimeout(reminderDueTick, 2500).unref();
+    setInterval(reminderDueTick, 15000).unref();
     // global hotkey listener (independent of the pet; survives pet ✕ close)
     startHotkey();
     // menu bar status item:「App 在跑」的可见指示 + 召唤/退出/更新入口。

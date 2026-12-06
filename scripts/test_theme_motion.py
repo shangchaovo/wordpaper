@@ -84,7 +84,7 @@ with tempfile.TemporaryDirectory(prefix='wordpaper-motion-test-') as temp:
                 page.goto(base, wait_until='domcontentloaded')
                 page.wait_for_selector('#preview-canvas[data-wallpaper-w]')
                 page.wait_for_timeout(800)
-                assert page.locator('.ui-theme-option').count() == 4
+                assert page.locator('.ui-theme-option').count() == 2
                 page.screenshot(path=str(output / '01-liquid.png'))
 
                 def wait_js(expression, arg=None):
@@ -113,7 +113,7 @@ with tempfile.TemporaryDirectory(prefix='wordpaper-motion-test-') as temp:
                 assert not page.evaluate("document.getAnimations().some(a => ['wp-drop','wp-rise','wp-card-enter'].includes(a.animationName) && a.playState === 'running')"), 'theme switch must not replay page entrances'
                 print('PASS composed dissolve includes finished wallpaper; no entrance replay', flush=True)
 
-                for theme in ('editorial', 'anime', 'liquid', 'darkliquid', 'liquid'):
+                for theme in ('liquid', 'darkliquid', 'liquid'):
                     choose(theme)
                 before = page.evaluate('motionRuns.length')
                 choose('liquid')
@@ -124,7 +124,7 @@ with tempfile.TemporaryDirectory(prefix='wordpaper-motion-test-') as temp:
                 # must not swallow clicks and the last requested theme must win.
                 page.locator('.ui-theme-option[data-ui-theme="darkliquid"]').click()
                 wait_js('motionRuns.at(-1).ready')
-                for theme in ('editorial', 'anime', 'liquid'):
+                for theme in ('liquid', 'darkliquid', 'liquid'):
                     box = page.locator(f'.ui-theme-option[data-ui-theme="{theme}"]').bounding_box()
                     page.mouse.click(box['x'] + box['width']/2, box['y'] + box['height']/2)
                 settled('liquid')
@@ -151,12 +151,12 @@ with tempfile.TemporaryDirectory(prefix='wordpaper-motion-test-') as temp:
 
                 page.emulate_media(reduced_motion='no-preference')
                 page.evaluate('document.startViewTransition = undefined')
-                choose('editorial')
+                choose('darkliquid')
                 page.wait_for_timeout(550)
                 assert not page.locator('html').evaluate("e => e.classList.contains('theme-switching')")
                 page.reload(wait_until='domcontentloaded')
                 page.wait_for_selector('#preview-canvas[data-wallpaper-w]')
-                settled('editorial')
+                settled('darkliquid')
                 print('PASS unsupported browser fallback and persisted theme after reload', flush=True)
 
                 page.set_viewport_size({'width': 390, 'height': 844})

@@ -1,12 +1,11 @@
-/* WordPaper interface themes.
+/* WordPaper interface themes (Liquid & Dark Liquid).
  * Wallpaper color remains controlled by settings.theme; this file only skins
- * the application chrome. Anime restores the pre-editorial UI from ae9869d.
- * Liquid follows Apple's content-layer / functional-layer separation. */
+ * the application chrome. */
 
 /* ---------- shared theme switch ---------- */
 .ui-theme-picker {
   display: grid;
-  grid-template-columns: auto repeat(4, auto);
+  grid-template-columns: repeat(2, auto);
   align-items: center;
   gap: 3px;
   padding: 3px;
@@ -53,8 +52,6 @@
   vertical-align: -1px;
   box-shadow: 0 0 0 1px rgba(15,26,31,.14);
 }
-.theme-orb.anime { background: conic-gradient(from 35deg, #ff8fbd, #ffe27a, #67d9c0, #72bdf4, #b999f2, #ff8fbd); }
-.theme-orb.editorial { background: linear-gradient(145deg, #304b5d 0 58%, #d9563d 59%); }
 .theme-orb.darkliquid {
   border: 1px solid rgba(20,26,44,.55);
   background: radial-gradient(circle at 32% 30%, #8fb0f5, #26314e 72%);
@@ -78,107 +75,6 @@
   background: var(--accent-2);
   font: 750 9px/1 var(--font-mono, monospace);
 }
-
-/* ---------- candy anime studio ---------- */
-:root[data-ui-theme="anime"] {
-  color-scheme: light;
-  --bg: #f5efff;
-  --bg-2: #e7f8ff;
-  --panel: #fffdfd;
-  --paper: #fffdfd;
-  --paper-muted: #f8f1ff;
-  --ink: #3e3567;
-  --sub: #766d9a;
-  --accent: #ff82b2;
-  --accent-2: #9a75e8;
-  --accent-soft: #ffe5f0;
-  --accent-ink: #512951;
-  --line: #e5d8f8;
-  --line-strong: #c7afea;
-  --good: #42b995;
-  --danger: #d95c8c;
-  --radius: 28px;
-  --radius-sm: 18px;
-  --font: "Yuanti SC", "YouYuan", "幼圆", "PingFang SC", sans-serif;
-  --font-editorial: "Yuanti SC", "YouYuan", "幼圆", "PingFang SC", sans-serif;
-  --font-mono: "SFMono-Regular", "Menlo", monospace;
-  --shadow: 0 5px 0 rgba(111,77,167,.07), 0 16px 34px rgba(111,77,167,.13);
-  --shadow-sm: 0 3px 0 rgba(111,77,167,.08), 0 7px 16px rgba(111,77,167,.1);
-}
-:root[data-ui-theme="anime"] .ui-theme-picker {
-  padding: 4px;
-  border: 2px solid var(--line);
-  border-radius: 999px;
-  background: rgba(255,253,255,.88);
-  box-shadow: 0 4px 0 rgba(111,77,167,.1), inset 0 1px 0 #fff;
-}
-:root[data-ui-theme="anime"] .ui-theme-option {
-  min-height: 32px;
-  border-radius: 999px;
-  font-weight: 800;
-}
-:root[data-ui-theme="anime"] .ui-theme-option.on {
-  border-color: #c7afea;
-  background: linear-gradient(135deg, #fff4fa, #edf8ff);
-  box-shadow: 0 3px 0 rgba(154,117,232,.18);
-}
-:root[data-ui-theme="anime"] .btn.primary { color: var(--accent-ink); text-shadow: none; }
-:root[data-ui-theme="anime"] .pet-memory-shortcut span { background: #8c6ad2; }
-:root[data-ui-theme="anime"] .memory-card { width: min(680px, calc(100vw - 28px)); max-width: 680px; }
-:root[data-ui-theme="anime"] .memory-entry.due { border-color: rgba(255,130,178,.62); background: linear-gradient(145deg,#fff,#fff0f7); }
-:root[data-ui-theme="anime"] .memory-entry.answered.remembered { border-color: #88c7a2; background: linear-gradient(145deg,#fff,#effbf4); }
-:root[data-ui-theme="anime"] .memory-entry.answered.forgotten { border-color: #e7a7c8; background: linear-gradient(145deg,#fff,#fff1f7); }
-:root[data-ui-theme="anime"] .memory-entry.mastered { border-color: #a7ccb5; background: linear-gradient(145deg,#fbfff9,#edf8f1); }
-:root[data-ui-theme="anime"] button:focus-visible,
-:root[data-ui-theme="anime"] input:focus-visible,
-:root[data-ui-theme="anime"] select:focus-visible,
-:root[data-ui-theme="anime"] textarea:focus-visible,
-:root[data-ui-theme="anime"] summary:focus-visible { outline-color: #8d68d4; }
-
-/* The base UI predates the theme switch and contains a few warm literal
- * colours. Keep the candy palette contained to this mode without changing
- * the editorial and liquid themes. */
-:root[data-ui-theme="anime"] body {
-  background:
-    radial-gradient(circle at 9% 14%, rgba(255, 176, 210, .48), transparent 27%),
-    radial-gradient(circle at 88% 16%, rgba(129, 221, 201, .46), transparent 29%),
-    radial-gradient(circle at 52% 100%, rgba(255, 228, 121, .34), transparent 35%),
-    linear-gradient(145deg, var(--bg), var(--bg-2));
-}
-:root[data-ui-theme="anime"] body::before {
-  background:
-    radial-gradient(circle at 28% 24%, rgba(255,255,255,.78), transparent 22%),
-    radial-gradient(circle at 73% 69%, rgba(181,145,242,.17), transparent 27%);
-}
-:root[data-ui-theme="anime"] .float-deco { color: #a77bdd; }
-:root[data-ui-theme="anime"] .topbar { background: rgba(255,253,255,.78); border-bottom-color: rgba(154,117,232,.2); }
-:root[data-ui-theme="anime"] .logo::after { background: #76d9bf; }
-:root[data-ui-theme="anime"] :is(.btn, .chip, .pattern-chip) { box-shadow: 0 3px 0 rgba(111,77,167,.1), 0 7px 18px rgba(111,77,167,.07); }
-:root[data-ui-theme="anime"] .btn:hover { box-shadow: 0 7px 18px rgba(111,77,167,.16); }
-:root[data-ui-theme="anime"] .btn.primary { box-shadow: 0 9px 20px rgba(216,81,142,.25); text-shadow: 0 1px 2px rgba(125,53,113,.22); }
-:root[data-ui-theme="anime"] .btn.primary:hover { box-shadow: 0 13px 24px rgba(216,81,142,.28); }
-:root[data-ui-theme="anime"] .btn.soft { color: #7250ae; border-color: rgba(154,117,232,.34); background: #eee4ff; box-shadow: 0 5px 14px rgba(154,117,232,.14); }
-:root[data-ui-theme="anime"] .btn.soft:hover { background: #e3f5ff; box-shadow: 0 10px 20px rgba(102,190,236,.18); }
-:root[data-ui-theme="anime"] .btn.ghost { box-shadow: 0 5px 0 rgba(111,77,167,.1); }
-:root[data-ui-theme="anime"] .card { background: rgba(255,253,255,.84); border-color: rgba(166,129,220,.26); box-shadow: 0 11px 30px rgba(111,77,167,.1), inset 0 1px 0 rgba(255,255,255,.84); }
-:root[data-ui-theme="anime"] .panel-col > .card:hover { border-color: rgba(166,129,220,.52); box-shadow: 0 16px 34px rgba(111,77,167,.15), inset 0 1px 0 #fff; }
-:root[data-ui-theme="anime"] .h-emoji { box-shadow: inset 0 0 0 1px rgba(166,129,220,.14); }
-:root[data-ui-theme="anime"] .srs-countdown { color: #7250ae; background: linear-gradient(140deg, #f1e8ff, #e6f7ff); border-color: #d5c0f1; }
-:root[data-ui-theme="anime"] .srs-countdown.due { background: linear-gradient(140deg, #ffe5a2, #ffd3e3); border-color: #ff9fc5; }
-:root[data-ui-theme="anime"] .pattern-chip.on,
-:root[data-ui-theme="anime"] .ink-chip.auto.on { color: #7250ae; background: #f3e9ff; }
-:root[data-ui-theme="anime"] .module-grip { border-color: rgba(154,117,232,.42); background: #faf5ff; }
-:root[data-ui-theme="anime"] .layout-editing .module-card { outline-color: rgba(154,117,232,.52); }
-:root[data-ui-theme="anime"] .panel-col.layout-drop-target { box-shadow: inset 0 0 0 2px rgba(118,217,191,.58); background: rgba(220,255,247,.42); }
-:root[data-ui-theme="anime"] .layout-slot.active { background: linear-gradient(90deg,transparent,rgba(255,130,178,.48),transparent); }
-:root[data-ui-theme="anime"] .support-nav { color: #a34777; border-color: #f4a4c2; background: #fff7fb; }
-:root[data-ui-theme="anime"] .support-nav.on { color: #fff; border-color: #f47cae; background: linear-gradient(135deg, #ff82b2, #9a75e8); }
-:root[data-ui-theme="anime"] .support-hero { background: linear-gradient(125deg, #fff1f7, #edf9ff 52%, #fffbdc); }
-:root[data-ui-theme="anime"] .support-hero::before { color: #b28ae8; opacity: .35; }
-:root[data-ui-theme="anime"] .support-kicker { color: #ad4c76; background: #fff; }
-:root[data-ui-theme="anime"] .support-sparkle { background: linear-gradient(135deg, #ff9dbd, #ad96ff 60%, #73ccf3); }
-:root[data-ui-theme="anime"] .support-card { background: rgba(255,253,255,.86); }
-
 
 /* ---------- Apple-inspired Liquid Glass ----------
  * Apple HIG: glass is a quiet functional layer above content, not a blue skin
@@ -250,7 +146,6 @@
     radial-gradient(ellipse at 50% -15%, rgba(255,255,255,.72), transparent 42%);
   opacity: .68;
 }
-:root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .float-deco { display: none; }
 :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .app { position: relative; z-index: 1; }
 
 /* The toolbar itself is a scroll-edge wash; only its action group is glass. */
@@ -1615,7 +1510,6 @@
 :root .app .pet-dock-face::before,
 :root .app .pet-dock-face::after { content: none; }
 .pet-dock-face .pet-orbit { opacity: .38; }
-:root[data-ui-theme="anime"] .pet-dock::after { display: none; }
 :root .app .pet-dock-copy b { font-family: var(--font); font-weight: 650; letter-spacing: .025em; }
 :root .app .pet-dock-copy span { font-size: 11px; }
 :root .app .pet-dock-fx select { min-height: 30px; padding: 4px 8px; border-radius: 8px; }

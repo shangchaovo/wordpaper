@@ -55,7 +55,7 @@
   ];
 
   let settings = null;
-  const UI_THEMES = new Set(['anime', 'editorial', 'liquid', 'darkliquid']);
+  const UI_THEMES = new Set(['liquid', 'darkliquid']);
   let companionAction = 'start'; // 'start' | 'control' | 'download' | 'remote'
   let liveTimer = null;
   let clockTimer = null;
@@ -73,8 +73,13 @@
   let themeTransition = null;
   let queuedUITheme = null;
   const MODULE_DEFAULTS = {
-    left: ['module-library', 'module-reminders', 'module-srs', 'module-plan', 'module-automation'],
-    right: ['module-appearance', 'module-custom'],
+    left: ['module-library'],
+    right: ['module-srs', 'module-plan'],
+    top: [
+      'top-item-refresh', 'top-item-wallpaper', 'top-item-download', 'top-item-live',
+      'wallpaper-palette', 'wallpaper-pattern', 'popover-canvas',
+      'popover-reminders', 'popover-custom', 'popover-automation',
+    ],
   };
 
   const $ = sel => document.querySelector(sel);
@@ -123,7 +128,6 @@
     $('#chk-rotate').checked = settings.rotateEnabled;
     $('#chk-cycle').checked = settings.cycleEnabled;
     $('#chk-phonetic').checked = settings.showPhonetic;
-    $('#chk-example').checked = settings.showExample;
     $('#chk-reminders').checked = settings.showReminders;
     if ($('#chk-srs')) $('#chk-srs').checked = settings.srsEnabled !== false;
     $('#chk-antitouch').checked = settings.antiTouch;
@@ -311,368 +315,21 @@
     el.addEventListener('animationend', () => el.classList.remove(className), { once: true });
   }
 
-  /* Liquid Glass progressive enhancement. The rounded-rect SDF keeps the
-   * content stable and refracts only the optical rim. A neutral displacement
-   * pass adds edge refraction in Chromium; Safari and Firefox retain the
-   * same light / dark material, highlight and depth without SVG displacement. */
+  /* Liquid Glass lightweight motion layer.
+   * Pure CSS handles hover sheen, specular borders, and spring press feedback
+   * on the compositor thread — zero SVG backdrop-filter displacement readbacks,
+   * zero pointerover getBoundingClientRect thrashing, and zero pointerup
+   * getComputedStyle reflows. */
   function bindLiquidGlassMotion() {
-    const opticalSelector = '.top-actions.layout-actions, .meta-actions, .pet-dock, .stage, .modal-card:not(.memory-card)';
-    const interactiveSelector = 'button, .btn, .chip, .pattern-chip, .seg-btn, .ui-theme-option';
-    const isLiquid = () => ['liquid', 'darkliquid'].includes(document.documentElement.dataset.uiTheme);
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const reducedTransparency = window.matchMedia('(prefers-reduced-transparency: reduce)');
-    const supportsBackdrop = CSS.supports('backdrop-filter', 'blur(1px)') || CSS.supports('-webkit-backdrop-filter', 'blur(1px)');
-    const supportsSvgBackdrop = supportsBackdrop
-      && CSS.supports('backdrop-filter', 'url("#wp-liquid-probe") blur(1px)')
-      && /(?:Chrome|Chromium|Edg)\//.test(navigator.userAgent)
-      && typeof ResizeObserver !== 'undefined';
-    const ns = 'http://www.w3.org/2000/svg';
-    const opticalState = new WeakMap();
-    const motionState = new Map();
-    const displacementCache = new Map();
-    let opticalSeq = 0;
-    let motionFrame = 0;
-
-    const svgNode = (name, attrs) => {
-      const node = document.createElementNS(ns, name);
-      Object.entries(attrs || {}).forEach(([key, value]) => node.setAttribute(key, String(value)));
-      return node;
-    };
-
-    let opticalDefs = null;
-    if (supportsSvgBackdrop) {
-      const svg = svgNode('svg', { width: 0, height: 0, 'aria-hidden': 'true' });
-      svg.id = 'wp-liquid-optics';
-      svg.style.cssText = 'position:fixed;inset:0;width:0;height:0;pointer-events:none;overflow:hidden';
-      opticalDefs = svgNode('defs');
-      svg.appendChild(opticalDefs);
-      document.body.appendChild(svg);
-    }
-
-    function smoothStep(a, b, value) {
-      const t = Math.max(0, Math.min(1, (value - a) / (b - a)));
-      return t * t * (3 - 2 * t);
-    }
-
-    function roundedRectSDF(x, y, halfWidth, halfHeight, radius) {
-      const qx = Math.abs(x) - halfWidth + radius;
-      const qy = Math.abs(y) - halfHeight + radius;
-      return Math.min(Math.max(qx, qy), 0) + Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) - radius;
-    }
-
-    function displacementMap(width, height, cssRadius) {
-      const ratio = Math.min(.55, 240 / Math.max(width, height));
-      const w = Math.max(40, Math.round(width * ratio));
-      const h = Math.max(40, Math.round(height * ratio));
-      const radius = Math.max(2, Math.min(cssRadius * ratio, w / 2 - 1, h / 2 - 1));
-      const key = `${w}x${h}@${Math.round(radius)}`;
-      if (displacementCache.has(key)) return displacementCache.get(key);
-
-      const canvas = document.createElement('canvas');
-      canvas.width = w; canvas.height = h;
-      const context = canvas.getContext('2d', { willReadFrequently: false });
-      const image = context.createImageData(w, h);
-      const halfWidth = w / 2 - 1;
-      const halfHeight = h / 2 - 1;
-      const edgeWidth = Math.min(38, Math.max(10, Math.min(w, h) * .24));
-      const sdf = (x, y) => roundedRectSDF(x, y, halfWidth, halfHeight, radius);
-
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const i = (y * w + x) * 4;
-          const px = x + .5 - w / 2;
-          const py = y + .5 - h / 2;
-          const distance = sdf(px, py);
-          let strength = 0, normalX = 0, normalY = 0;
-          if (distance < 0 && distance > -edgeWidth) {
-            strength = smoothStep(-edgeWidth, -1.4, distance);
-            if (distance > -1.8) strength *= Math.max(0, -distance / 1.8);
-            const gradientX = sdf(px + .75, py) - sdf(px - .75, py);
-            const gradientY = sdf(px, py + .75) - sdf(px, py - .75);
-            const length = Math.max(.001, Math.hypot(gradientX, gradientY));
-            normalX = gradientX / length;
-            normalY = gradientY / length;
-          }
-          image.data[i] = Math.round(128 + normalX * strength * 74);
-          image.data[i + 1] = Math.round(128 + normalY * strength * 74);
-          image.data[i + 2] = 128;
-          image.data[i + 3] = 255;
-        }
-      }
-      context.putImageData(image, 0, 0);
-      const result = canvas.toDataURL('image/png');
-      if (displacementCache.size >= 24) displacementCache.delete(displacementCache.keys().next().value);
-      displacementCache.set(key, result);
-      return result;
-    }
-
-    function rebuildOptic(surface, entry) {
-      const width = surface.clientWidth;
-      const height = surface.clientHeight;
-      const radius = Math.max(0, Math.round(parseFloat(getComputedStyle(surface).borderRadius) || 0));
-      if (reducedTransparency.matches || width < 16 || height < 16 || (entry.width === width && entry.height === height && entry.radius === radius)) return;
-      entry.width = width; entry.height = height; entry.radius = radius;
-      entry.filter.setAttribute('width', width);
-      entry.filter.setAttribute('height', height);
-      entry.image.setAttribute('width', width);
-      entry.image.setAttribute('height', height);
-      entry.image.setAttribute('href', displacementMap(width, height, radius));
-      entry.displace.setAttribute('scale', surface.dataset.liquidOptic === 'thick' ? 24 : 28);
-      surface.style.setProperty('--liquid-refraction', `url(#${entry.id})`);
-      surface.classList.add('liquid-refraction-ready');
-    }
-
-    const resizeObserver = supportsSvgBackdrop ? new ResizeObserver(entries => {
-      if (!isLiquid() || reducedTransparency.matches) return;
-      entries.forEach(({ target }) => {
-        const entry = opticalState.get(target);
-        if (!entry) return;
-        clearTimeout(entry.timer);
-        entry.timer = setTimeout(() => rebuildOptic(target, entry), 200);
-      });
-    }) : null;
-
-    function ensureOptic(surface) {
-      if (!(surface instanceof HTMLElement)) return;
-      surface.dataset.liquidOptic = surface.matches('.stage, .modal-card')
-        ? 'deep'
-        : surface.matches('.pet-dock') ? 'thick' : 'regular';
-      const existing = opticalState.get(surface);
-      if (existing) {
-        rebuildOptic(surface, existing);
-        surface.classList.toggle('liquid-refraction-ready', !reducedTransparency.matches);
-        return;
-      }
-      if (!supportsSvgBackdrop || reducedTransparency.matches) return;
-      // 大面板(.stage/.modal-card,deep)不建 SVG 折射滤镜:它们面积占屏最大,折射+backdrop
-      // blur 每帧对背景重采样是卡顿主因。按设计意图(折射只给小控件,大面板光学稳定),
-      // 大面板只用 shell 渐变+静态高光,外观几乎无差但流畅度天差地别。
-      if (surface.dataset.liquidOptic === 'deep') return;
-
-      const id = `wp-liquid-refraction-${++opticalSeq}`;
-      const filter = svgNode('filter', {
-        id, x: 0, y: 0, width: 1, height: 1,
-        filterUnits: 'userSpaceOnUse', primitiveUnits: 'userSpaceOnUse',
-        'color-interpolation-filters': 'sRGB',
-      });
-      const image = svgNode('feImage', { x: 0, y: 0, width: 1, height: 1, result: 'map', preserveAspectRatio: 'none' });
-      // One neutral displacement pass keeps the centre and text stable. A
-      // small rounded rim provides refraction without tinted RGB fringes.
-      const displace = svgNode('feDisplacementMap', {
-        in: 'SourceGraphic', in2: 'map', scale: 28,
-        xChannelSelector: 'R', yChannelSelector: 'G',
-      });
-      filter.append(image, displace);
-      opticalDefs.appendChild(filter);
-      const entry = { id, filter, image, displace, width: 0, height: 0, radius: -1, timer: 0 };
-      opticalState.set(surface, entry);
-      resizeObserver.observe(surface);
-      rebuildOptic(surface, entry);
-    }
-
-    function activateOptics() {
-      if (!isLiquid() || reducedTransparency.matches) return;
-      document.querySelectorAll(opticalSelector).forEach(ensureOptic);
-    }
-
-    // 指针跟随每帧都要知道面板/按钮的位置；上一帧刚写过 CSS 变量，直接量会强制重算样式。
-    // 位置在滚动、缩放、换主题或指针进入新元素前都不会变，缓存到那时为止。
-    let rectEpoch = 0;
-    const rectCache = new WeakMap();
-    const invalidateRects = () => { rectEpoch++; };
-    function rectOf(el) {
-      const hit = rectCache.get(el);
-      if (hit && hit.epoch === rectEpoch) return hit.rect;
-      const rect = el.getBoundingClientRect();
-      rectCache.set(el, { epoch: rectEpoch, rect });
-      return rect;
-    }
-    window.addEventListener('scroll', invalidateRects, { capture: true, passive: true });
-    window.addEventListener('resize', invalidateRects, { passive: true });
-    document.addEventListener('wordpaper:ui-theme-change', invalidateRects);
-
-    function getMotion(surface) {
-      let state = motionState.get(surface);
-      if (state) return state;
-      const rect = rectOf(surface);
-      // 大面板静态高光:光标不驱动 --glass-x/y(否则每帧重绘整块大玻璃背景,卡顿),
-      // 只在小控件上跟手。大面板仍点亮(illuminated),但高光位置固定。
-      const staticSheen = surface.matches('.stage, .modal-card');
-      state = {
-        x: rect.width / 2, y: rect.height / 2,
-        targetX: rect.width / 2, targetY: rect.height / 2,
-        tiltX: 0, tiltY: 0, targetTiltX: 0, targetTiltY: 0,
-        // 大面板(.stage/.modal-card)不倾斜:倾斜每帧改变 backdrop 内容,触发整面
-        // 玻璃的折射+模糊重采样,是大屏卡顿主因。小控件面积小,保留倾斜代价可忽略。
-        tiltStrength: staticSheen ? 0 : .55,
-        staticSheen,
-        active: false,
-      };
-      motionState.set(surface, state);
-      return state;
-    }
-
-    function animateMotion() {
-      motionFrame = 0;
-      const motionAllowed = isLiquid() && !reducedMotion.matches && !document.hidden;
-      let needsFrame = false;
-      motionState.forEach((state, surface) => {
-        if (!surface.isConnected) { motionState.delete(surface); return; }
-        const ease = state.active ? .24 : .14;
-        state.x += (state.targetX - state.x) * ease;
-        state.y += (state.targetY - state.y) * ease;
-        state.tiltX += (state.targetTiltX - state.tiltX) * ease;
-        state.tiltY += (state.targetTiltY - state.tiltY) * ease;
-        // Only translate the prepainted sheen. Gradients and blur remain static;
-        // stop scheduling as soon as the small interaction spring settles.
-        if (!state.staticSheen) {
-          const rect = rectOf(surface);
-          const gx = `${((state.x / Math.max(1, rect.width) - .5) * 12).toFixed(1)}px`;
-          const gy = `${((state.y / Math.max(1, rect.height) - .5) * 6).toFixed(1)}px`;
-          if (gx !== state._gx) { surface.style.setProperty('--glass-sheen-x', gx); state._gx = gx; }
-          if (gy !== state._gy) { surface.style.setProperty('--glass-sheen-y', gy); state._gy = gy; }
-        }
-        const tx = motionAllowed ? `${state.tiltX.toFixed(3)}deg` : '0deg';
-        const ty = motionAllowed ? `${state.tiltY.toFixed(3)}deg` : '0deg';
-        if (tx !== state._tx) { surface.style.setProperty('--glass-tilt-x', tx); state._tx = tx; }
-        if (ty !== state._ty) { surface.style.setProperty('--glass-tilt-y', ty); state._ty = ty; }
-        const delta = Math.abs(state.targetX - state.x) + Math.abs(state.targetY - state.y)
-          + Math.abs(state.targetTiltX - state.tiltX) * 8 + Math.abs(state.targetTiltY - state.tiltY) * 8;
-        if (delta > .08) needsFrame = true;
-      });
-      if (needsFrame) motionFrame = requestAnimationFrame(animateMotion);
-    }
-
-    function scheduleMotion() {
-      if (!motionFrame && !document.hidden && !reducedMotion.matches && isLiquid()) motionFrame = requestAnimationFrame(animateMotion);
-    }
-
-    function resetSurface(surface) {
-      const state = motionState.get(surface);
-      if (!state) return;
-      const rect = rectOf(surface);
-      state.active = false;
-      state.targetX = rect.width / 2;
-      state.targetY = rect.height / 2;
-      state.targetTiltX = 0;
-      state.targetTiltY = 0;
-      surface.classList.remove('liquid-illuminated', 'liquid-pressed');
-      scheduleMotion();
-    }
-
-    activateOptics();
-    document.addEventListener('wordpaper:ui-theme-settled', () => {
-      // Optical map measurements wait until the composed transition has ended.
-      if (isLiquid()) requestAnimationFrame(() => setTimeout(activateOptics, 0));
-      else motionState.forEach((_, surface) => resetSurface(surface));
+    const hudSrs = $('#hud-srs-pill');
+    if (hudSrs) hudSrs.addEventListener('click', openMemoryNotebook);
+    const hudPlan = $('#hud-plan-pill');
+    if (hudPlan) hudPlan.addEventListener('click', () => {
+      const card = $('#module-plan');
+      if (!card) return;
+      card.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' });
+      playOnce(card, 'card-focus-pulse');
     });
-    document.addEventListener('pointerover', event => {
-      if (!isLiquid() || document.hidden || reducedMotion.matches || !(event.target instanceof Element)) return;
-      invalidateRects();
-      const surface = event.target.closest(opticalSelector);
-      if (!surface) return;
-      ensureOptic(surface);
-      getMotion(surface).active = true;
-      surface.classList.add('liquid-illuminated');
-    }, { passive: true });
-    document.addEventListener('pointerout', event => {
-      if (!(event.target instanceof Element)) return;
-      const surface = event.target.closest(opticalSelector);
-      if (!surface || (event.relatedTarget instanceof Node && surface.contains(event.relatedTarget))) return;
-      resetSurface(surface);
-    }, { passive: true });
-    // Coalesce pointer events and reuse cached bounds. Only small surfaces
-    // move their sheen; the page environment and reading surfaces stay still.
-    let moveScheduled = false;
-    let lastMoveEvent = null;
-    function processMove(event) {
-      const surface = event.target.closest(opticalSelector);
-      if (!surface) return;   // 未命中面板:不点亮,空挥鼠标零开销
-      const rect = rectOf(surface);
-      const state = getMotion(surface);
-      state.active = true;
-      // 大面板静态高光/不倾斜:不更新 targetX/Y/tilt,只点亮,避免每帧背景重绘。
-      if (!state.staticSheen) {
-        const localX = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
-        const localY = Math.max(0, Math.min(rect.height, event.clientY - rect.top));
-        const nx = rect.width ? localX / rect.width - .5 : 0;
-        const ny = rect.height ? localY / rect.height - .5 : 0;
-        state.targetX = localX;
-        state.targetY = localY;
-        state.targetTiltX = -ny * state.tiltStrength;
-        state.targetTiltY = nx * state.tiltStrength * 1.15;
-      }
-      surface.classList.add('liquid-illuminated');
-      scheduleMotion();
-    }
-    document.addEventListener('pointermove', event => {
-      if (!isLiquid() || document.hidden || reducedMotion.matches || event.pointerType === 'touch' || !(event.target instanceof Element)) return;
-      lastMoveEvent = event;
-      if (moveScheduled) return;
-      moveScheduled = true;
-      requestAnimationFrame(() => { moveScheduled = false; if (lastMoveEvent && isLiquid() && !document.hidden && !reducedMotion.matches) processMove(lastMoveEvent); });
-    }, { passive: true });
-    const pressAnimations = new Map();
-    document.addEventListener('pointerdown', event => {
-      if (!isLiquid() || document.hidden || reducedMotion.matches || !(event.target instanceof Element)) return;
-      const control = event.target.closest(interactiveSelector);
-      if (!control || control.matches(':disabled, [aria-disabled="true"]')) return;
-      pressAnimations.get(control)?.cancel();
-      control.classList.add('liquid-control-pressed');
-      if (control.animate) pressAnimations.set(control, control.animate([{ scale: '1' }, { scale: '.955 .97' }], { duration: 120, fill: 'forwards', easing: 'ease-out' }));
-      const surface = control.closest(opticalSelector);
-      if (surface) surface.classList.add('liquid-pressed', 'liquid-illuminated');
-    }, { passive: true });
-    const releasePressed = (rebound = true) => {
-      document.querySelectorAll('.liquid-pressed').forEach(surface => surface.classList.remove('liquid-pressed'));
-      document.querySelectorAll('.liquid-control-pressed').forEach(control => {
-        const current = getComputedStyle(control).scale;
-        pressAnimations.get(control)?.cancel();
-        pressAnimations.delete(control);
-        control.classList.remove('liquid-control-pressed');
-        if (rebound && !document.hidden && !reducedMotion.matches && isLiquid() && control.animate) {
-          const animation = control.animate([{ scale: current === 'none' ? '1' : current }, { scale: '1.025 .99', offset: .55 }, { scale: '1' }], { duration: 330, easing: 'cubic-bezier(.22,1,.36,1)' });
-          pressAnimations.set(control, animation);
-          animation.onfinish = () => { if (pressAnimations.get(control) === animation) pressAnimations.delete(control); };
-        }
-      });
-    };
-    document.addEventListener('pointerup', () => releasePressed(), { passive: true });
-    document.addEventListener('pointercancel', () => releasePressed(false), { passive: true });
-    function stopMotion() {
-      cancelAnimationFrame(motionFrame);
-      motionFrame = 0;
-      lastMoveEvent = null;
-      pressAnimations.forEach(animation => animation.cancel());
-      pressAnimations.clear();
-      releasePressed(false);
-      motionState.forEach((state, surface) => {
-        state.active = false;
-        state.tiltX = state.tiltY = state.targetTiltX = state.targetTiltY = 0;
-        const rect = rectOf(surface);
-        state.x = state.targetX = rect.width / 2;
-        state.y = state.targetY = rect.height / 2;
-        state._gx = state._gy = state._tx = state._ty = null;
-        ['--glass-sheen-x', '--glass-sheen-y', '--glass-tilt-x', '--glass-tilt-y'].forEach(key => surface.style.removeProperty(key));
-        surface.classList.remove('liquid-illuminated', 'liquid-pressed');
-      });
-    }
-    window.addEventListener('blur', stopMotion);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) stopMotion(); });
-    document.addEventListener('wordpaper:ui-theme-change', stopMotion);
-    reducedMotion.addEventListener('change', stopMotion);
-    reducedTransparency.addEventListener('change', () => {
-      document.querySelectorAll(opticalSelector).forEach(surface => {
-        if (reducedTransparency.matches) surface.classList.remove('liquid-refraction-ready');
-      });
-      activateOptics();
-    });
-    if ('IntersectionObserver' in window) {
-      const visibility = new IntersectionObserver(entries => {
-        entries.forEach(({ target, isIntersecting }) => { if (!isIntersecting) resetSurface(target); });
-      });
-      document.querySelectorAll(opticalSelector).forEach(surface => visibility.observe(surface));
-    }
   }
 
   function updateTypoLabels() {
@@ -687,6 +344,12 @@
     $('#cycle-sec-row').style.display = settings.cycleEnabled ? '' : 'none';
     $('#anti-ms-row').style.display = settings.antiTouch ? '' : 'none';
     $('#custom-fields').style.display = settings.custom.enabled ? '' : 'none';
+    const customDot = $('#topbar-custom-dot');
+    if (customDot) customDot.hidden = !settings.custom.enabled;
+    const autoDot = $('#topbar-auto-dot');
+    if (autoDot) autoDot.hidden = !(settings.rotateEnabled || settings.cycleEnabled);
+    const photoDot = $('#topbar-photo-dot');
+    if (photoDot) photoDot.hidden = !settings.bgImage;
   }
 
   function bindControls() {
@@ -721,12 +384,31 @@
         menu.focus();
       }
     });
-    const palette = $('#wallpaper-palette');
-    palette.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && palette.open) {
-        palette.open = false;
-        palette.querySelector('summary').focus({ preventScroll: true });
-      }
+    const topPopovers = [
+      $('#wallpaper-palette'),
+      $('#wallpaper-pattern'),
+      $('#popover-canvas'),
+      $('#popover-reminders'),
+      $('#popover-custom'),
+      $('#popover-automation'),
+    ].filter(Boolean);
+    topPopovers.forEach(disclosure => {
+      disclosure.addEventListener('toggle', () => {
+        if (!disclosure.open) return;
+        topPopovers.forEach(other => { if (other !== disclosure) other.open = false; });
+        if (!panel.hidden) setToolsExpanded(false);
+      });
+      disclosure.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && disclosure.open) {
+          disclosure.open = false;
+          disclosure.querySelector('summary').focus({ preventScroll: true });
+        }
+      });
+    });
+    document.addEventListener('pointerdown', event => {
+      topPopovers.forEach(disclosure => {
+        if (disclosure.open && !disclosure.contains(event.target)) disclosure.open = false;
+      });
     });
     $$('.ui-theme-option').forEach(button => button.addEventListener('click', () => {
       switchUITheme(button.dataset.uiTheme);
@@ -762,8 +444,7 @@
     $('#chk-cycle').addEventListener('change', e => { settings.cycleEnabled = e.target.checked; syncDependentUI(); commit(); });
     $('#inp-cycle-sec').addEventListener('change', e => { settings.cycleSeconds = clampInt(e.target.value, 5, 3600, 120); commit(); });
     $('#chk-phonetic').addEventListener('change', e => { settings.showPhonetic = e.target.checked; commit(); });
-    $('#chk-example').addEventListener('change', e => { settings.showExample = e.target.checked; commit(); });
-    $('#chk-reminders').addEventListener('change', e => { settings.showReminders = e.target.checked; commit(); });
+    $('#chk-reminders').addEventListener('change', e => { settings.showReminders = e.target.checked; commit(); syncCompanionLearningContext(); });
     $('#chk-antitouch').addEventListener('change', e => { settings.antiTouch = e.target.checked; syncDependentUI(); commit(); });
     $('#inp-anti-ms').addEventListener('change', e => { settings.antiTouchMs = clampInt(e.target.value, 300, 5000, 1200); commit(); });
     $('#chk-custom').addEventListener('change', e => { settings.custom.enabled = e.target.checked; syncDependentUI(); commit(); });
@@ -858,6 +539,7 @@
     bindBgPhoto();
     bindWordInspector();
     bindDrag();
+    bindStageResize();
   }
 
   function bindCompanionControls() {
@@ -912,45 +594,80 @@
     setInterval(checkPet, 5000);
   }
 
-  /* ---------- ordered module layout ---------- */
-  function moduleColumns() { return { left: $('.panel-left .panel-col'), right: $('.panel-right .panel-col') }; }
+  /* ---------- ordered module layout (sidebars + topbar tools) ---------- */
+  function moduleColumns() {
+    return {
+      left: $('.panel-left .panel-col'),
+      right: $('.panel-right .panel-col'),
+      top: $('#topbar-wallpaper-actions'),
+    };
+  }
   function normalizeModuleLayout(saved) {
-    const valid = new Set(MODULE_DEFAULTS.left.concat(MODULE_DEFAULTS.right));
-    const result = { left: [], right: [] }, used = new Set();
+    const validSide = new Set(MODULE_DEFAULTS.left.concat(MODULE_DEFAULTS.right));
+    const validTop = new Set(MODULE_DEFAULTS.top);
+    const result = { left: [], right: [], top: [] };
+    const usedSide = new Set(), usedTop = new Set();
     ['left', 'right'].forEach(side => {
       (saved && Array.isArray(saved[side]) ? saved[side] : []).forEach(id => {
-        if (valid.has(id) && !used.has(id)) { result[side].push(id); used.add(id); }
+        if (validSide.has(id) && !usedSide.has(id)) { result[side].push(id); usedSide.add(id); }
       });
     });
     ['left', 'right'].forEach(side => MODULE_DEFAULTS[side].forEach(id => {
-      if (!used.has(id)) { result[side].push(id); used.add(id); }
+      if (!usedSide.has(id)) { result[side].push(id); usedSide.add(id); }
     }));
+    (saved && Array.isArray(saved.top) ? saved.top : []).forEach(id => {
+      if (validTop.has(id) && !usedTop.has(id)) { result.top.push(id); usedTop.add(id); }
+    });
+    MODULE_DEFAULTS.top.forEach(id => {
+      if (!usedTop.has(id)) { result.top.push(id); usedTop.add(id); }
+    });
     return result;
+  }
+  function syncEmptySidebars() {
+    const wb = $('#workspace-view');
+    const cols = moduleColumns();
+    if (!wb || !cols.left || !cols.right) return;
+    const countVisible = col => Array.from(col.querySelectorAll(':scope > .module-card'))
+      .filter(el => el.id !== 'module-typography' && !el.hidden && !el.classList.contains('module-hidden')).length;
+    const leftEmpty = countVisible(cols.left) === 0;
+    const rightEmpty = countVisible(cols.right) === 0;
+    const changed = wb.classList.toggle('left-empty', leftEmpty) !== leftEmpty
+      || wb.classList.toggle('right-empty', rightEmpty) !== rightEmpty;
+    wb.classList.toggle('left-empty', leftEmpty);
+    wb.classList.toggle('right-empty', rightEmpty);
+    if (lastPaint) requestAnimationFrame(() => repaintPreview());
+    return changed;
   }
   function applyModuleLayout(saved) {
     const columns = moduleColumns(), layout = normalizeModuleLayout(saved);
-    ['left', 'right'].forEach(side => layout[side].forEach(id => {
-      const card = document.getElementById(id); if (card && columns[side]) columns[side].appendChild(card);
+    ['left', 'right', 'top'].forEach(zone => layout[zone].forEach(id => {
+      const node = document.getElementById(id);
+      if (node && columns[zone]) columns[zone].appendChild(node);
     }));
+    syncEmptySidebars();
   }
   function saveModuleLayout() {
-    const columns = moduleColumns(), layout = { left: [], right: [] };
+    const columns = moduleColumns(), layout = { left: [], right: [], top: [] };
     ['left', 'right'].forEach(side => {
       if (!columns[side]) return;
       layout[side] = Array.from(columns[side].querySelectorAll(':scope > .module-card')).map(card => card.id);
     });
+    if (columns.top) {
+      layout.top = Array.from(columns.top.querySelectorAll(':scope > .topbar-item')).map(item => item.id);
+    }
     window.Store.write('moduleLayout', layout);
   }
 
-  /* ---------- 隐藏 / 恢复模块 ----------
-   * 有些功能不是每个用户都需要,全堆在侧栏太乱。整理模式下每张卡右上角有「✕」可隐藏,
-   * 被隐藏的模块收进左栏顶部的恢复托盘,点「+」即可加回来。隐藏只是不显示,不影响其设置。 */
+  /* ---------- 隐藏 / 恢复模块（侧栏 + 顶栏统一支持删除与添加） ----------
+   * 整理模式下每张侧栏卡和每个顶栏工具右上角有「✕」可移除，
+   * 被移除的项目收进左栏顶部的恢复托盘，点「+」即可添加回来。隐藏不影响其设置。 */
   function moduleTitle(card) {
     if (!card) return '';
+    if (card.dataset && card.dataset.moduleLabel) return card.dataset.moduleLabel;
     const head = card.querySelector('h2, summary');
     if (!head) return card.id.replace(/^module-/, '');
     const clone = head.cloneNode(true);
-    clone.querySelectorAll('.h-emoji, .module-grip, .module-hide-btn, button, select, input').forEach(n => n.remove());
+    clone.querySelectorAll('.h-emoji, .module-grip, .module-hide-btn, .topbar-hide-btn, button, select, input').forEach(n => n.remove());
     return (clone.textContent || '').replace(/\s+/g, ' ').trim() || card.id.replace(/^module-/, '');
   }
   function readHiddenModules() {
@@ -969,40 +686,44 @@
       const label = document.createElement('span'); label.textContent = moduleTitle(card);
       const btn = document.createElement('button');
       btn.type = 'button'; btn.className = 'restore'; btn.textContent = '+';
-      btn.title = `恢复「${moduleTitle(card)}」`; btn.setAttribute('aria-label', `恢复 ${moduleTitle(card)}`);
+      btn.title = `添加「${moduleTitle(card)}」`; btn.setAttribute('aria-label', `添加 ${moduleTitle(card)}`);
       btn.addEventListener('click', () => restoreModule(id));
       chip.appendChild(label); chip.appendChild(btn);
       list.appendChild(chip);
     });
-    tray.hidden = !(moduleEditing && hidden.length);   // 只在整理模式且有隐藏模块时显示
+    tray.hidden = !(moduleEditing && hidden.length);
   }
   function applyHiddenModules() {
     const hidden = new Set(readHiddenModules());
-    $$('.module-card').forEach(card => card.classList.toggle('module-hidden', hidden.has(card.id)));
+    $$('.module-card, .topbar-item').forEach(el => el.classList.toggle('module-hidden', hidden.has(el.id)));
     refreshModuleTray();
+    syncEmptySidebars();
   }
   function hideModule(id) {
     const card = document.getElementById(id); if (!card) return;
+    if (card.tagName === 'DETAILS') card.open = false;
     const hidden = readHiddenModules();
     if (!hidden.includes(id)) hidden.push(id);
     window.Store.write('hiddenModules', hidden);
     applyHiddenModules();
-    toast(`已隐藏「${moduleTitle(card)}」,整理模式下点左上角托盘的 + 可恢复`);
+    toast(`已移除「${moduleTitle(card)}」，整理模式下点左侧托盘的 + 可重新添加`);
   }
   function restoreModule(id) {
     window.Store.write('hiddenModules', readHiddenModules().filter(x => x !== id));
     applyHiddenModules();
     const card = document.getElementById(id);
-    if (card) toast(`已恢复「${moduleTitle(card)}」`);
+    if (card) toast(`已添加「${moduleTitle(card)}」`);
   }
   function toggleModuleEditing(force) {
     moduleEditing = force == null ? !moduleEditing : !!force;
     document.body.classList.toggle('layout-editing', moduleEditing);
+    if (moduleEditing) $$('.topbar-popover[open]').forEach(d => { d.open = false; });
     const edit = $('#btn-layout-edit'), reset = $('#btn-layout-reset');
-    if (edit) edit.textContent = moduleEditing ? '✓ 完成摆放' : '↕️ 整理模块';
+    if (edit) edit.textContent = moduleEditing ? '✓' : '↕';
     if (reset) reset.hidden = !moduleEditing;
     if (!moduleEditing) saveModuleLayout();
-    refreshModuleTray();   // 托盘只在整理模式显示
+    refreshModuleTray();
+    syncEmptySidebars();
   }
   function moduleColumnAt(clientX, clientY) {
     return document.elementsFromPoint(clientX, clientY)
@@ -1058,6 +779,7 @@
     $$('.panel-col .module-card').forEach(c => { c.style.transition = ''; c.style.transform = ''; });
     moduleDrag = null;
     saveModuleLayout();
+    syncEmptySidebars();
   }
   function startModuleFloatDrag(card, event, isTouch) {
     const pt = isTouch ? event.touches[0] : event;
@@ -1088,19 +810,108 @@
     document.addEventListener(isTouch ? 'touchend' : 'mouseup', end, { once: true });
     if (isTouch) document.addEventListener('touchcancel', end, { once: true });
   }
+  /* ---------- 顶栏工具平滑水平拖拽重排 ---------- */
+  let topbarDrag = null;
+  function visibleTopbarItems(bar) {
+    return Array.from(bar.querySelectorAll(':scope > .topbar-item'))
+      .filter(el => el !== (topbarDrag && topbarDrag.item) && !el.classList.contains('module-hidden') && el.offsetParent !== null);
+  }
+  function stepTopbarDrag() {
+    topbarDrag.raf = 0;
+    const d = topbarDrag; if (!d) return;
+    d.item.style.transform = `translate(${d.x - d.grabDX - d.origL}px, ${d.y - d.grabDY - d.origT}px)`;
+    let before = null;
+    for (const el of visibleTopbarItems(d.bar)) {
+      const r = el.getBoundingClientRect();
+      if (d.x < r.left + r.width / 2) { before = el; break; }
+    }
+    const already = (before && d.ph.nextSibling === before) || (!before && d.ph.parentNode === d.bar && !d.ph.nextSibling);
+    if (d.ph.parentNode === d.bar && already) return;
+    const movers = visibleTopbarItems(d.bar);
+    const first = new Map(movers.map(el => [el, el.getBoundingClientRect().left]));
+    if (before) d.bar.insertBefore(d.ph, before); else d.bar.appendChild(d.ph);
+    movers.forEach(el => {
+      const dx = first.get(el) - el.getBoundingClientRect().left;
+      if (!dx) return;
+      el.style.transition = 'none';
+      el.style.transform = `translateX(${dx}px)`;
+      requestAnimationFrame(() => { el.style.transition = 'transform .18s cubic-bezier(.2,.75,.25,1)'; el.style.transform = ''; });
+    });
+  }
+  function dropTopbarDrag() {
+    const d = topbarDrag; if (!d) return;
+    if (d.ph.parentNode) d.ph.parentNode.insertBefore(d.item, d.ph);
+    d.ph.remove();
+    d.item.classList.remove('topbar-drag-float');
+    d.item.style.width = ''; d.item.style.left = ''; d.item.style.top = ''; d.item.style.transform = '';
+    visibleTopbarItems(d.bar).forEach(el => { el.style.transition = ''; el.style.transform = ''; });
+    topbarDrag = null;
+    saveModuleLayout();
+  }
+  function startTopbarDrag(item, event, isTouch) {
+    const bar = $('#topbar-wallpaper-actions');
+    if (!bar) return;
+    const pt = isTouch ? event.touches[0] : event;
+    const rect = item.getBoundingClientRect();
+    const ph = document.createElement('span');
+    ph.className = 'topbar-placeholder';
+    ph.style.width = rect.width + 'px';
+    ph.style.height = rect.height + 'px';
+    bar.insertBefore(ph, item);
+    item.classList.add('topbar-drag-float');
+    item.style.width = rect.width + 'px';
+    item.style.left = rect.left + 'px';
+    item.style.top = rect.top + 'px';
+    topbarDrag = { bar, item, ph, grabDX: pt.clientX - rect.left, grabDY: pt.clientY - rect.top, origL: rect.left, origT: rect.top, x: pt.clientX, y: pt.clientY, raf: 0 };
+    item.style.transform = 'translate(0px, 0px)';
+    const move = e => {
+      const p = isTouch ? e.touches[0] : e;
+      if (!p) return;
+      if (isTouch) e.preventDefault();
+      topbarDrag.x = p.clientX; topbarDrag.y = p.clientY;
+      if (!topbarDrag.raf) topbarDrag.raf = requestAnimationFrame(stepTopbarDrag);
+    };
+    const end = () => {
+      document.removeEventListener(isTouch ? 'touchmove' : 'mousemove', move);
+      if (topbarDrag && topbarDrag.raf) { cancelAnimationFrame(topbarDrag.raf); topbarDrag.raf = 0; }
+      dropTopbarDrag();
+    };
+    document.addEventListener(isTouch ? 'touchmove' : 'mousemove', move, { passive: false });
+    document.addEventListener(isTouch ? 'touchend' : 'mouseup', end, { once: true });
+    if (isTouch) document.addEventListener('touchcancel', end, { once: true });
+  }
   function initModuleLayout() {
     applyModuleLayout(window.Store.read('moduleLayout', null));
-    // 每张模块卡右上角注入「✕ 隐藏」按钮(仅整理模式显示)。details 卡放进 summary,
-    // 否则收起时按钮会被一并隐藏;与抓手同级、相对卡片定位。
     $$('.module-card').forEach(card => {
+      if (card.id === 'module-typography') return;
       const hide = document.createElement('button');
       hide.type = 'button'; hide.className = 'module-hide-btn'; hide.textContent = '✕';
-      hide.title = '隐藏此模块(整理模式下可从顶部托盘恢复)'; hide.setAttribute('aria-label', `隐藏 ${moduleTitle(card)}`);
+      hide.title = '移除此模块(整理模式下可从左侧托盘添加回来)'; hide.setAttribute('aria-label', `移除 ${moduleTitle(card)}`);
       hide.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); hideModule(card.id); });
       const summary = card.tagName === 'DETAILS' ? card.querySelector('summary') : null;
       if (summary) summary.appendChild(hide); else card.appendChild(hide);
     });
-    applyHiddenModules();   // 还原上次隐藏的模块
+    $$('.topbar-item').forEach(item => {
+      const hide = document.createElement('button');
+      hide.type = 'button'; hide.className = 'topbar-hide-btn'; hide.textContent = '✕';
+      hide.title = `从顶栏移除「${moduleTitle(item)}」`; hide.setAttribute('aria-label', `移除 ${moduleTitle(item)}`);
+      hide.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); hideModule(item.id); });
+      const host = item.tagName === 'DETAILS' ? item.querySelector(':scope > summary') : item;
+      if (host) host.appendChild(hide);
+      // 整理模式下拦截普通点击，改为拖拽排列或点击 ✕ 删除
+      item.addEventListener('click', e => {
+        if (!moduleEditing || e.target.closest('.topbar-hide-btn')) return;
+        e.preventDefault(); e.stopPropagation();
+      }, true);
+      const beginTopDrag = (event, isTouch) => {
+        if (!moduleEditing || event.target.closest('.topbar-hide-btn') || (!isTouch && event.button !== 0)) return;
+        event.preventDefault(); event.stopPropagation();
+        startTopbarDrag(item, event, isTouch);
+      };
+      item.addEventListener('mousedown', e => beginTopDrag(e, false));
+      item.addEventListener('touchstart', e => beginTopDrag(e, true), { passive: false });
+    });
+    applyHiddenModules();
     const movable = new Set(MODULE_DEFAULTS.left.concat(MODULE_DEFAULTS.right));
     $$('.module-card').filter(card => movable.has(card.id)).forEach(card => {
       const grip = document.createElement('button');
@@ -1110,10 +921,8 @@
         event.preventDefault(); event.stopPropagation();
         startModuleFloatDrag(card, event, isTouch);
       };
-      // 使用 document 级 mousemove，避免浏览器在离开小把手后丢失拖动事件；触控也可用。
       grip.addEventListener('mousedown', event => beginDrag(event, false));
       grip.addEventListener('touchstart', event => beginDrag(event, true), { passive: false });
-      // closed <details> 会隐藏 summary 以外的子元素，把把手放入 summary 才能始终可抓。
       const summary = card.tagName === 'DETAILS' ? card.querySelector('summary') : null;
       if (summary) {
         grip.addEventListener('click', event => { event.preventDefault(); event.stopPropagation(); });
@@ -1122,7 +931,13 @@
     });
     const edit = $('#btn-layout-edit'), reset = $('#btn-layout-reset');
     if (edit) edit.addEventListener('click', () => toggleModuleEditing());
-    if (reset) reset.addEventListener('click', () => { applyModuleLayout(MODULE_DEFAULTS); saveModuleLayout(); toast('已恢复默认模块布局'); });
+    if (reset) reset.addEventListener('click', () => {
+      window.Store.write('hiddenModules', []);
+      applyHiddenModules();
+      applyModuleLayout(MODULE_DEFAULTS);
+      saveModuleLayout();
+      toast('已恢复默认布局与全部模块');
+    });
   }
 
   function clampInt(v, min, max, dflt) { const n = parseInt(v, 10); return isNaN(n) ? dflt : Math.max(min, Math.min(max, n)); }
@@ -1134,10 +949,21 @@
   }
 
   let commitTimer = null;
+  let lightPaintRaf = 0;
   function commit(light) {
-    saveSettings();
-    if (light) { repaintPreview(); clearTimeout(commitTimer); commitTimer = setTimeout(() => refresh(false), 200); }
-    else refresh(false);
+    if (light) {
+      if (!lightPaintRaf) {
+        lightPaintRaf = requestAnimationFrame(() => {
+          lightPaintRaf = 0;
+          repaintPreview();
+        });
+      }
+      clearTimeout(commitTimer);
+      commitTimer = setTimeout(() => { saveSettings(); refresh(false); }, 180);
+    } else {
+      saveSettings();
+      refresh(false);
+    }
   }
 
   /* ---------- library cards ---------- */
@@ -1422,15 +1248,30 @@
 
   function renderPatternPicker() {
     const box = $('#pattern-picker');
+    const fold = $('#wallpaper-pattern');
+    const sample = $('#pattern-sample');
+    const label = $('#pattern-name');
+    if (!box) return;
     box.innerHTML = '';
+    const activePattern = BG_PATTERNS.find(p => p.id === settings.bgPattern) || BG_PATTERNS[BG_PATTERNS.length - 1];
+    if (sample) sample.textContent = activePattern.icon;
+    if (label) label.textContent = activePattern.name;
     BG_PATTERNS.forEach(p => {
+      const active = p.id === settings.bgPattern;
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'pattern-chip' + (p.id === settings.bgPattern ? ' on' : '');
-      b.innerHTML = `${p.icon} ${p.name}`;
+      b.className = 'pattern-chip' + (active ? ' on' : '');
+      b.setAttribute('aria-pressed', String(active));
+      b.innerHTML = `<span class="pattern-chip-ic" aria-hidden="true">${p.icon}</span><span>${p.name}</span>`;
       b.addEventListener('click', () => {
         if (settings.bgPattern !== p.id) requestPreviewSwap();
-        settings.bgPattern = p.id; renderPatternPicker(); commit();
+        settings.bgPattern = p.id;
+        if (fold) {
+          fold.open = false;
+          fold.querySelector('summary')?.focus({ preventScroll: true });
+        }
+        renderPatternPicker();
+        commit();
       });
       box.appendChild(b);
     });
@@ -1538,6 +1379,7 @@
     const has = !!settings.bgImage;
     $('#bgphoto-preview').hidden = !has;
     const legend = $('#drag-legend'); if (legend) legend.hidden = !has;
+    const photoDot = $('#topbar-photo-dot'); if (photoDot) photoDot.hidden = !has;
     if (has) $('#bgphoto-thumb').src = settings.bgImage;
   }
   // Rehydrate the decoded Image on load (settings.bgImage is a dataURL string).
@@ -1666,20 +1508,105 @@
   }
 
   /* ---------- reminders ---------- */
+  let editingPresets = false;
+  function renderPresetReminders() {
+    const presetBox = $('#preset-reminders');
+    const editBtn = $('#btn-preset-edit');
+    const resetBtn = $('#btn-preset-reset');
+    const addRow = $('#preset-add-row');
+    const tip = document.querySelector('.preset-tip');
+    if (!presetBox) return;
+    const presets = window.Reminders.getPresets();
+    presetBox.innerHTML = '';
+    presetBox.classList.toggle('is-editing', editingPresets);
+    if (editBtn) editBtn.textContent = editingPresets ? '完成' : '编辑常用';
+    if (resetBtn) resetBtn.hidden = !editingPresets;
+    if (addRow) addRow.hidden = !editingPresets;
+    if (tip) tip.textContent = editingPresets ? '可直接修改文字/时间或删除' : '点击即加入今日提醒';
+    if (!editingPresets) {
+      if (!presets.length) {
+        presetBox.innerHTML = '<div class="muted">暂无常用提醒，点「编辑常用」添加～</div>';
+        return;
+      }
+      presets.forEach(p => {
+        const chip = document.createElement('button');
+        chip.type = 'button'; chip.className = 'chip';
+        chip.textContent = '+ ' + p.text + (p.time ? ' · ' + p.time : '');
+        chip.addEventListener('click', () => { window.Reminders.addPreset(p); renderReminderUI(); commit(true); syncCompanionLearningContext(); });
+        presetBox.appendChild(chip);
+      });
+      return;
+    }
+    presets.forEach((p, idx) => {
+      const row = document.createElement('div');
+      row.className = 'preset-edit-row';
+      const txt = document.createElement('input');
+      txt.type = 'text'; txt.value = p.text; txt.placeholder = '提醒内容';
+      txt.setAttribute('aria-label', `常用提醒 ${idx + 1} 内容`);
+      const tm = document.createElement('input');
+      tm.type = 'time'; tm.value = p.time || '';
+      tm.setAttribute('aria-label', `常用提醒 ${idx + 1} 时间`);
+      const saveRow = () => {
+        const next = window.Reminders.getPresets();
+        if (!next[idx]) return;
+        const val = txt.value.trim();
+        if (!val) { txt.value = next[idx].text; return; }
+        next[idx] = { text: val, time: tm.value || '' };
+        settings.reminderPresets = window.Reminders.savePresets(next);
+      };
+      txt.addEventListener('change', saveRow);
+      tm.addEventListener('change', saveRow);
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'rem-del'; del.textContent = '×';
+      del.title = '删除此常用项'; del.setAttribute('aria-label', `删除常用提醒 ${p.text}`);
+      del.addEventListener('click', () => {
+        const next = window.Reminders.getPresets().filter((_, i) => i !== idx);
+        settings.reminderPresets = window.Reminders.savePresets(next);
+        renderPresetReminders();
+      });
+      row.append(txt, tm, del);
+      presetBox.appendChild(row);
+    });
+  }
   function bindReminders() {
     $('#btn-add-reminder').addEventListener('click', () => {
       window.Reminders.add($('#inp-reminder').value, $('#inp-reminder-time').value);
       $('#inp-reminder').value = ''; $('#inp-reminder-time').value = '';
-      renderReminderUI(); commit(true);
+      renderReminderUI(); commit(true); syncCompanionLearningContext();
     });
-    $('#btn-clear-done').addEventListener('click', () => { window.Reminders.clearDone(); renderReminderUI(); commit(true); });
-    const presetBox = $('#preset-reminders');
-    window.Reminders.PRESETS.forEach(p => {
-      const chip = document.createElement('button');
-      chip.type = 'button'; chip.className = 'chip'; chip.textContent = '+ ' + p.text;
-      chip.addEventListener('click', () => { window.Reminders.addPreset(p); renderReminderUI(); commit(true); });
-      presetBox.appendChild(chip);
+    $('#btn-clear-done').addEventListener('click', () => { window.Reminders.clearDone(); renderReminderUI(); commit(true); syncCompanionLearningContext(); });
+    const editBtn = $('#btn-preset-edit');
+    if (editBtn) editBtn.addEventListener('click', () => {
+      editingPresets = !editingPresets;
+      renderPresetReminders();
     });
+    const resetBtn = $('#btn-preset-reset');
+    if (resetBtn) resetBtn.addEventListener('click', () => {
+      window.Reminders.resetPresets();
+      delete settings.reminderPresets;
+      renderPresetReminders();
+      toast('已恢复默认常用提醒');
+    });
+    const addPresetBtn = $('#btn-preset-add');
+    const newPresetInput = $('#inp-preset-new');
+    const newPresetTime = $('#inp-preset-time');
+    const commitNewPreset = () => {
+      if (!newPresetInput) return;
+      const val = newPresetInput.value.trim();
+      if (!val) return;
+      const next = window.Reminders.getPresets();
+      next.push({ text: val, time: (newPresetTime && newPresetTime.value) || '' });
+      settings.reminderPresets = window.Reminders.savePresets(next);
+      newPresetInput.value = '';
+      if (newPresetTime) newPresetTime.value = '';
+      renderPresetReminders();
+      toast(`已添加常用提醒「${val}」`);
+    };
+    if (addPresetBtn) addPresetBtn.addEventListener('click', commitNewPreset);
+    if (newPresetInput) newPresetInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); commitNewPreset(); }
+    });
+    renderPresetReminders();
   }
 
   let reminderIdsSeen = null;
@@ -1687,6 +1614,12 @@
   function renderReminderUI() {
     const list = window.Reminders.list();
     const box = $('#reminder-list');
+    const remBadge = $('#topbar-rem-badge');
+    if (remBadge) {
+      const pendingCount = list.filter(r => !r.done).length;
+      remBadge.textContent = String(pendingCount);
+      remBadge.hidden = pendingCount === 0;
+    }
     const prevIds = reminderIdsSeen;
     const toggled = reminderJustToggled;
     reminderIdsSeen = new Set(list.map(r => r.id));
@@ -1700,14 +1633,14 @@
         + (r.id === toggled && r.done ? ' rem-just-done' : '');
       const cb = document.createElement('input');
       cb.type = 'checkbox'; cb.checked = !!r.done;
-      cb.addEventListener('change', () => { reminderJustToggled = r.id; window.Reminders.toggle(r.id); renderReminderUI(); commit(true); });
+      cb.addEventListener('change', () => { reminderJustToggled = r.id; window.Reminders.toggle(r.id); renderReminderUI(); commit(true); syncCompanionLearningContext(); });
       const label = document.createElement('span');
       label.className = 'rem-text';
       label.textContent = r.text + (r.time ? ' · ' + r.time : '');
       const del = document.createElement('button');
       del.type = 'button'; del.className = 'rem-del'; del.textContent = '×';
       del.addEventListener('click', () => {
-        const remove = () => { window.Reminders.remove(r.id); renderReminderUI(); commit(true); };
+        const remove = () => { window.Reminders.remove(r.id); renderReminderUI(); commit(true); syncCompanionLearningContext(); };
         if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { remove(); return; }
         del.disabled = true;
         row.style.height = row.offsetHeight + 'px';
@@ -2030,14 +1963,33 @@
   /* Scale the preview to fill the stage width normally; while dragging, shrink
    * it to fit the viewport so the WHOLE wallpaper stays visible as the block
    * moves anywhere on a tall canvas. */
+  let stageResizeRaf = 0;
+  function bindStageResize() {
+    const stage = $('#preview-stage');
+    if (!stage || typeof ResizeObserver === 'undefined') return;
+    let lastW = 0, lastH = 0;
+    new ResizeObserver(() => {
+      const w = stage.clientWidth, h = stage.clientHeight;
+      if (Math.abs(w - lastW) < 4 && Math.abs(h - lastH) < 4) return;
+      lastW = w; lastH = h;
+      if (!lastPaint || stageResizeRaf) return;
+      stageResizeRaf = requestAnimationFrame(() => {
+        stageResizeRaf = 0;
+        repaintPreview();
+      });
+    }).observe(stage);
+  }
   function applyDisplaySize(disp, size, fitToScreen) {
     const stage = $('#preview-stage');
-    let s = Math.min(1, (stage.clientWidth - 24) / size.width);
-    // 也让预览高度适配视口：整页一屏看全，不用上下滚动
-    const dock = $('#pet-dock');
-    const dockH = dock && !dock.hidden ? dock.offsetHeight + 10 : 0;
-    const availH = window.innerHeight - (fitToScreen ? 150 : 195) - dockH;
-    if (availH > 120) s = Math.min(s, Math.max(0.14, availH / size.height));
+    const padX = 28;
+    const padY = 28;
+    let s = Math.min(1, Math.max(0.14, (stage.clientWidth - padX) / size.width));
+    const inspector = $('#word-inspector');
+    const inspectorH = inspector && !inspector.hidden ? inspector.offsetHeight + 14 : 0;
+    const stageAvailH = stage.clientHeight > 180
+      ? stage.clientHeight - padY - inspectorH
+      : window.innerHeight - (fitToScreen ? 150 : 195) - ($('#pet-dock') && !$('#pet-dock').hidden ? $('#pet-dock').offsetHeight + 10 : 0);
+    if (stageAvailH > 120) s = Math.min(s, Math.max(0.14, stageAvailH / size.height));
     // 尺寸没变就不写样式：拖动时逐帧重画，写一次样式就会让下一帧的读取强制重排。
     const cssW = Math.round(size.width * s) + 'px', cssH = Math.round(size.height * s) + 'px';
     if (disp.style.width !== cssW) disp.style.width = cssW;
@@ -2201,6 +2153,8 @@
     if (Store.isGuest()) $('#btn-guest-remember').hidden = !enabled || selectedWordIndex == null;
     const petOpenBtn = $('#btn-pet-memory'); if (petOpenBtn) petOpenBtn.disabled = false;
     const st = window.Review.stats(settings.library);
+    const firstHint = $('#first-review-hint');
+    if (firstHint) firstHint.hidden = !enabled || st.total > 0;
     $('#srs-status').innerHTML = enabled
       ? `共学 <b>${st.total}</b> 词 · 还在记 <b>${st.pending}</b> 词 · 已经记住 <b>${st.done}</b> 词${st.failures ? ` · 遗忘 <b>${st.failures}</b> 次` : ''}`
       : '已关闭记忆轮换';
@@ -2209,8 +2163,18 @@
     const petBadge = $('#pet-memory-badge');
     renderPlanModule();
     renderOverdueStatus(); updateNotebookTimes();
-    if (!enabled) { cd.hidden = true; if (petBadge) petBadge.hidden = true; return 0; }
+    const hudSrsVal = $('#hud-srs-val');
+    const hudSrsPill = $('#hud-srs-pill');
+    if (!enabled) {
+      cd.hidden = true;
+      if (petBadge) petBadge.hidden = true;
+      if (hudSrsVal) hudSrsVal.textContent = '关';
+      if (hudSrsPill) hudSrsPill.classList.remove('has-due');
+      return 0;
+    }
     const due = window.Review.dueWords(settings.library);
+    if (hudSrsVal) hudSrsVal.textContent = String(due.length);
+    if (hudSrsPill) hudSrsPill.classList.toggle('has-due', due.length > 0);
     if (petBadge) {
       petBadge.textContent = String(due.length);
       petBadge.hidden = !due.length;
@@ -2241,10 +2205,7 @@
     box.innerHTML = '';
     if (!enabled) return;
     const records = window.Review.recentWords(settings.library, 4);
-    if (!records.length) {
-      box.innerHTML = Store.isGuest() ? '' : '<div class="srs-record empty">在桌面小词灵点词卡完成首轮后，单词会进入这里的复习周期。</div>';
-      return;
-    }
+    if (!records.length) return;
     records.forEach(item => {
       const row = document.createElement('div'); row.className = 'srs-record';
       const word = document.createElement('b'); word.textContent = item.word.word;
@@ -2340,6 +2301,10 @@
     bar.setAttribute('aria-valuemax', plan.dailyGoal);
     bar.setAttribute('aria-valuetext', `${PLAN_METRICS[plan.metric]} ${count} / ${plan.dailyGoal} 次`);
     $('#plan-progress-text').textContent = `${count}/${plan.dailyGoal} 次`;
+    const hudPlanVal = $('#hud-plan-val');
+    const hudPlanPill = $('#hud-plan-pill');
+    if (hudPlanVal) hudPlanVal.textContent = `${count}/${plan.dailyGoal}`;
+    if (hudPlanPill) hudPlanPill.classList.toggle('reached', reached);
     $('#plan-rule').textContent = plan.metric === 'total'
       ? '背诵 1 次 + 造句 1 次 = 2 次学习。各词库合计，同一个词反复练习也计入。'
       : plan.metric === 'recite'
@@ -2853,6 +2818,8 @@
             offReminders: settings.offReminders,
             petTransition: settings.petTransition || 'dissolve-pop',
             petWallpaperSync: settings.petWallpaperSync !== false,
+            showReminders: settings.showReminders === true,
+            reminders: window.Reminders.list(),
             webOrigin: window.location.origin,
             knownWords: Array.from(window.Store.getKnownWords(settings.library)),
             customWords: settings.library === 'custom' ? window.Store.getCustomWords() : undefined,
@@ -3932,7 +3899,7 @@
       if (changes.has('customWords') || changes.has('knownWords')) renderLibraryCards();
       if (['settings','customWords','knownWords','engine'].some(key => changes.has(key))) await refresh(false);
       else if (changes.has('reminders')) repaintPreview();
-      if (['settings','uiTheme','knownWords','customWords'].some(key => changes.has(key))) syncCompanionLearningContext();
+      if (['settings','uiTheme','knownWords','customWords','reminders'].some(key => changes.has(key))) syncCompanionLearningContext();
     };
     const visible = () => !document.hidden;
     const syncRemote = async () => {

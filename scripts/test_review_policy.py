@@ -89,7 +89,7 @@ def main():
                     page.locator('#srs-overdue button').filter(has_text='late').click()
                     card = page.locator('.memory-entry[data-review-key="late|逾期"]')
                     expect(card.locator('.memory-overdue')).to_contain_text('第 4 轮降至第 3 轮')
-                    for theme in ['liquid', 'darkliquid', 'editorial', 'anime']:
+                    for theme in ['liquid', 'darkliquid']:
                         page.evaluate('(t) => document.documentElement.dataset.uiTheme = t', theme)
                         assert card.evaluate('e => e.querySelector(".memory-actions").getBoundingClientRect().top >= e.querySelector(".memory-overdue").getBoundingClientRect().bottom'), theme
                     page.evaluate('document.documentElement.dataset.uiTheme = "liquid"')

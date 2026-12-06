@@ -164,7 +164,7 @@ childProcess.execFile = function (command, args, ...rest) {
     const petContext = {
       PET_BTN: 36, PET_FRAME: 12, PET_FOOTER_H: 80, PET_RESIZE: 32,
       MIN_PET_W: 200, MIN_PET_H: 200, MAX_PET: 1000,
-      CFG: { port: 18125, uiTheme: 'editorial' }, petWords: [],
+      CFG: { port: 18125, uiTheme: 'liquid' }, petWords: [],
       petWordKey: word => word.word, petSkin: () => ({ dark: false }),
     };
     vm.runInNewContext(petFactory, petContext);

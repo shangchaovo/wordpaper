@@ -36,7 +36,7 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
       WORDPAPER_CUSTOM_WORDS_PATH: path.join(temp, 'custom-words.json'),
     }),
   });
-  const theme = process.argv[2] || 'editorial';
+  const theme = process.argv[2] || 'liquid';
   try {
     await waitForServer(base);
     let r = await fetch(base + '/pet-sync.php', {

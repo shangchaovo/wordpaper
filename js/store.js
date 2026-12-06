@@ -29,7 +29,7 @@
   const timers = new Map();
 
   const DEFAULT_SETTINGS = {
-    uiTheme: 'liquid',         // 'anime' | 'editorial' | 'liquid' | 'darkliquid'（网站界面皮肤）
+    uiTheme: 'liquid',         // 'liquid' | 'darkliquid'（网站界面皮肤）
     library: 'ielts',          // see LIBRARIES in app.js (chuzhong/gaozhong/cet4/.../custom)
     layout: 'group',           // 唯一版式;旧数据里的 'poster' 会自动落到 group 渲染
     size: 'desktop-1920x1080',   // see SIZES in app.js (本软件不面向手机)
@@ -63,7 +63,7 @@
     cycleSeconds: 120,         // page cycle interval
     showPhonetic: true,
     showExample: true,
-    showReminders: true,
+    showReminders: false,
     srsEnabled: true,          // 艾宾浩斯记忆轮换：到期的旧单词组混回壁纸复习
     petWallpaperSync: true,    // 壁纸/预览与小词灵当前页词同步（总闸，可关）
     antiTouch: true,           // require long-press to interact (live mode)
@@ -596,18 +596,18 @@
       merged.bgImagePos = Object.assign({}, DEFAULT_SETTINGS.bgImagePos, s.bgImagePos || {});
       merged.bgImageZoom = Math.max(1, Number(s.bgImageZoom) || DEFAULT_SETTINGS.bgImageZoom);
       const mirroredTheme = read('uiTheme', null);
-      merged.uiTheme = ['anime', 'editorial', 'liquid', 'darkliquid'].includes(mirroredTheme)
+      merged.uiTheme = ['liquid', 'darkliquid'].includes(mirroredTheme)
         ? mirroredTheme
-        : (['anime', 'editorial', 'liquid', 'darkliquid'].includes(merged.uiTheme) ? merged.uiTheme : DEFAULT_SETTINGS.uiTheme);
-      if (!['anime', 'editorial', 'liquid', 'darkliquid'].includes(mirroredTheme)) write('uiTheme', merged.uiTheme);
+        : (['liquid', 'darkliquid'].includes(merged.uiTheme) ? merged.uiTheme : DEFAULT_SETTINGS.uiTheme);
+      if (!['liquid', 'darkliquid'].includes(mirroredTheme)) write('uiTheme', merged.uiTheme);
       return merged;
     },
     saveSettings(settings) {
-      write('uiTheme', ['anime', 'editorial', 'liquid', 'darkliquid'].includes(settings.uiTheme) ? settings.uiTheme : DEFAULT_SETTINGS.uiTheme);
+      write('uiTheme', ['liquid', 'darkliquid'].includes(settings.uiTheme) ? settings.uiTheme : DEFAULT_SETTINGS.uiTheme);
       write('settings', settings);
     },
     setUITheme(theme) {
-      const value = ['anime', 'editorial', 'liquid', 'darkliquid'].includes(theme) ? theme : DEFAULT_SETTINGS.uiTheme;
+      const value = ['liquid', 'darkliquid'].includes(theme) ? theme : DEFAULT_SETTINGS.uiTheme;
       write('uiTheme', value);
       return value;
     },

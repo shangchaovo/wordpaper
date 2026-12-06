@@ -128,8 +128,10 @@ def main():
             # seed a known library + a few reminders for deterministic-ish output
             page.locator('[data-group-toggle="english"]').click()
             page.locator("#library-cards .lib-card", has_text="四级").first.click()
+            page.locator("#popover-reminders > summary").click()
             page.fill("#inp-reminder", "背单词 30 分钟")
             page.click("#btn-add-reminder")
+            page.locator("#popover-reminders > summary").click()
             page.wait_for_timeout(400)
 
             # ---- 1. baseline group render ----
@@ -171,7 +173,9 @@ def main():
             check("背景照片生效(角落非奶油色)", not (r > 240 and g > 230 and b > 210))
 
             # clear the photo for the next checks
+            page.locator("#popover-canvas > summary").click()
             page.click("#btn-bgphoto-clear")
+            page.locator("#popover-canvas > summary").click()
             page.wait_for_timeout(400)
 
             # ---- 4. repositioning the words block actually moves it ----
@@ -199,8 +203,7 @@ def main():
             seed_pos(0)
 
             # ---- 5. custom title dragged off default position ----
-            # (自定义文字 card is a collapsed <details> — open it to reach the inputs)
-            page.locator("details.card summary", has_text="自定义文字").click()
+            page.locator("#popover-custom > summary").click()
             page.wait_for_timeout(150)
             page.click("#chk-custom")
             page.fill("#inp-custom-title", "坚持 100 天")

@@ -101,9 +101,12 @@ def leave(page):
 
 
 def add_reminder(page, text):
+    if not page.locator('#inp-reminder').is_visible():
+        page.locator('#popover-reminders > summary').click()
     page.locator('#inp-reminder').fill(text)
     page.locator('#btn-add-reminder').click()
     expect(page.locator('#reminder-list')).to_contain_text(text)
+    page.locator('#popover-reminders > summary').click()
 
 
 def test_public(engine, base, temp):
@@ -125,7 +128,9 @@ def test_public(engine, base, temp):
         expect(page.locator('#btn-guest-remember')).to_be_disabled()
         add_reminder(page, GUEST_NOTE)
         context.set_offline(False)
+        page.locator('#popover-canvas > summary').click()
         page.locator('#file-bgphoto').set_input_files(Path(ROOT) / 'assets' / 'favicon-128.png')
+        page.locator('#popover-canvas > summary').click()
         expect(page.locator('#bgphoto-preview')).to_have_js_property('hidden', False)
         photo = page.evaluate('Store.getSettings().bgImage')
         assert photo.startswith('data:image/png;base64,')
