@@ -1782,3 +1782,13 @@ body:not(.layout-editing) .app .workbench.right-empty > .panel-right {
   border-radius: 10px;
   font-size: 12px;
 }
+
+.media-progress-pill {
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  font: 600 11.5px/1.35 var(--font);
+  font-variant-numeric: tabular-nums;
+}
+.media-progress-pill[hidden] { display: none !important; }

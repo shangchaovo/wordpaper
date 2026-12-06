@@ -16,6 +16,10 @@
   let activeNovelVocab = null;  // { totalHits, uniqueCount, matches }
   let novelAutoTimer = null;
   let lastRemoteNovelSeq = 0;
+  let novelPretranslateRunning = false;
+  let novelPretranslateStop = false;
+  let podcastPretranslateRunning = false;
+  let podcastPretranslateStop = false;
 
   // Podcast state
   let podcastList = [];
@@ -441,6 +445,75 @@
     renderNovelDeck();
     notifyWallpaperUpdate(true);
     pushNovelToPatrick(false);
+    // 智能后台预翻：双语或目标语阅读时，自动提前翻译接下来的 2 页，翻页零等待
+    if (activeNovel && activeNovel.displayMode !== 'original' && !novelPretranslateRunning) {
+      prefetchNextNovelPages(activeNovel.id, activeNovel.pageIndex + 1, activeNovel.targetLang || 'en');
+    }
+  }
+
+  async function prefetchNextNovelPages(novelId, startPage, targetLang) {
+    try {
+      await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}/translate`, {
+        method: 'POST',
+        body: { targetLang, pageIndex: startPage, count: 2 },
+      });
+    } catch {}
+  }
+
+  async function runOneClickNovelPretranslate() {
+    if (!activeNovel) return;
+    const btn = $('#btn-novel-translate-batch');
+    const prog = $('#novel-translate-progress');
+    if (novelPretranslateRunning) {
+      novelPretranslateStop = true;
+      if (btn) btn.textContent = '正在暂停…';
+      return;
+    }
+    novelPretranslateRunning = true;
+    novelPretranslateStop = false;
+    const novelId = activeNovel.id;
+    const targetLang = $('#sel-novel-lang').value || 'en';
+    const total = Math.max(1, activeNovel.totalPages || 1);
+    const startFrom = activeNovel.pageIndex || 0;
+    const maxPagesToPre = Math.min(total - startFrom, 30);
+    if (btn) btn.textContent = '⏸ 暂停预翻译';
+    if (prog) { prog.hidden = false; prog.textContent = `AI 正在连续预翻译接下来的 ${maxPagesToPre} 页（0/${maxPagesToPre}）…`; }
+
+    let done = 0;
+    try {
+      for (let offset = 0; offset < maxPagesToPre; offset += 3) {
+        if (novelPretranslateStop || !activeNovel || activeNovel.id !== novelId) break;
+        const batch = Math.min(3, maxPagesToPre - offset);
+        const data = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}/translate`, {
+          method: 'POST',
+          body: { targetLang, pageIndex: startFrom + offset, count: batch },
+        });
+        done += batch;
+        activeNovel = data.novel;
+        activeNovelPage = data.page;
+        activeNovelVocab = data.vocabMatch;
+        if (offset === 0 && activeNovel.displayMode === 'original') {
+          const patched = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}`, {
+            method: 'PATCH',
+            body: { displayMode: 'bilingual', targetLang },
+          });
+          activeNovel = patched.novel;
+          activeNovelPage = patched.page;
+        }
+        if (prog) prog.textContent = `AI 预翻译进度：${done} / ${maxPagesToPre} 页（已缓存，可直接翻页阅读）`;
+        renderNovelShelf();
+        renderNovelDeck();
+        if (offset === 0) notifyWallpaperUpdate(true);
+      }
+      toast(novelPretranslateStop ? `已暂停预翻译（已缓存 ${done} 页）` : `已完成 ${done} 页 AI 预翻译并本地缓存 ✓`);
+    } catch (err) {
+      toast(err.message || '预翻译中断');
+    } finally {
+      novelPretranslateRunning = false;
+      novelPretranslateStop = false;
+      if (btn) btn.textContent = '🚀 一键 AI 预翻译';
+      if (prog) setTimeout(() => { if (!novelPretranslateRunning) prog.hidden = true; }, 3500);
+    }
   }
 
   function pushNovelToPatrick(speak) {
@@ -1137,7 +1210,7 @@
       notifyWallpaperUpdate(false);
     });
     $('#btn-novel-translate')?.addEventListener('click', () => translateNovelPages(1));
-    $('#btn-novel-translate-batch')?.addEventListener('click', () => translateNovelPages(5));
+    $('#btn-novel-translate-batch')?.addEventListener('click', runOneClickNovelPretranslate);
     $('#btn-novel-patrick')?.addEventListener('click', () => { pushNovelToPatrick(true); toast('派大星正在同步朗读当前页'); });
 
     // Podcast controls
@@ -1204,25 +1277,48 @@
     $('#btn-podcast-translate')?.addEventListener('click', async () => {
       if (!activePodcast) return;
       const btn = $('#btn-podcast-translate');
-      const old = btn.textContent;
-      btn.disabled = true; btn.textContent = '预翻译中…';
+      const prog = $('#podcast-translate-progress');
+      if (podcastPretranslateRunning) {
+        podcastPretranslateStop = true;
+        btn.textContent = '正在暂停…';
+        return;
+      }
+      podcastPretranslateRunning = true;
+      podcastPretranslateStop = false;
+      const podId = activePodcast.id;
+      const targetLang = $('#sel-podcast-lang')?.value || 'zh';
+      const totalCues = activePodcastCues.length || 0;
+      if (!totalCues) {
+        podcastPretranslateRunning = false;
+        return toast('请先导入或抓取字幕后再一键预翻译');
+      }
+      btn.textContent = '⏸ 暂停翻译';
+      if (prog) { prog.hidden = false; prog.textContent = `AI 正在一键预翻译全集字幕（共 ${totalCues} 句）…`; }
       try {
-        const targetLang = $('#sel-podcast-lang')?.value || 'zh';
-        const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(activePodcast.id)}/translate`, {
-          method: 'POST',
-          body: { targetLang, startIndex: Math.max(0, activeCueIndex), batchSize: 25 },
-        });
-        activePodcast = res.podcast;
-        activePodcastCues = res.cues || [];
-        activePodcastVocab = res.vocabMatch;
-        renderPodcastList();
-        renderPodcastDeck();
-        syncCurrentCueToPatrick(true);
-        toast(res.remaining > 0 ? `已翻译本批 25 句（剩余 ${res.remaining} 句可继续点）` : '全部字幕已预翻译完成 ✓');
+        for (let startIdx = 0; startIdx < totalCues; startIdx += 25) {
+          if (podcastPretranslateStop || !activePodcast || activePodcast.id !== podId) break;
+          const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/translate`, {
+            method: 'POST',
+            body: { targetLang, startIndex: startIdx, batchSize: 25 },
+          });
+          activePodcast = res.podcast;
+          activePodcastCues = res.cues || [];
+          activePodcastVocab = res.vocabMatch;
+          const doneCues = totalCues - (Number(res.remaining) || 0);
+          if (prog) prog.textContent = `AI 字幕预翻译进度：${doneCues} / ${totalCues} 句`;
+          renderPodcastList();
+          renderPodcastDeck();
+          syncCurrentCueToPatrick(true);
+          if (!res.remaining) break;
+        }
+        toast(podcastPretranslateStop ? '已暂停字幕预翻译（已翻部分已自动缓存）' : '全集播客字幕已全部 AI 预翻译完成 ✓');
       } catch (err) {
         toast(err.message || '预翻译失败');
       } finally {
-        btn.disabled = false; btn.textContent = old;
+        podcastPretranslateRunning = false;
+        podcastPretranslateStop = false;
+        btn.textContent = '🚀 一键 AI 预翻译全集';
+        if (prog) setTimeout(() => { if (!podcastPretranslateRunning) prog.hidden = true; }, 3500);
       }
     });
     $('#btn-podcast-transcribe')?.addEventListener('click', async () => {
