@@ -708,8 +708,11 @@ if (window.GuestWorkspace?.selected()) {
   <form id="model-form" class="model-form">
     <label for="model-protocol">接口格式</label>
     <select id="model-protocol"><option value="openai">OpenAI 兼容（含 DeepSeek）</option><option value="anthropic">Anthropic Messages（Claude）</option></select>
+    <div id="model-magpie-bar" class="account-actions" hidden>
+      <select id="model-magpie-select" aria-label="选择本机 Magpie 模型" style="flex:1;min-width:0"></select>
+      <button id="model-magpie" class="btn soft" type="button">🐦 直连所选 Magpie</button>
+    </div>
     <div class="account-actions">
-      <button id="model-magpie" class="btn soft" type="button">🐦 一键直连本机 Magpie</button>
       <button id="model-deepseek" class="btn" type="button">填入 DeepSeek 官方配置</button>
     </div>
     <label for="model-base-url">接口地址（Base URL）</label>
@@ -1042,7 +1045,7 @@ if (window.GuestWorkspace?.selected()) {
 <script src="js/engine.js?v=20260816a"></script>
 <script src="js/patrick-shortcuts.js?v=20261030-mastery-examples"></script>
 <script src="js/pet-shortcut-settings.js?v=20261124-guest"></script>
-<script src="js/model-settings.js?v=20261206f"></script>
+<script src="js/model-settings.js?v=20261206g"></script>
 <script src="js/speech-settings.js?v=20261120b"></script>
 <script src="js/local-google.js?v=20261123-local-google"></script>
 <script src="js/media-channels.js?v=20261206f"></script>

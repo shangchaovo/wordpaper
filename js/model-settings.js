@@ -33,6 +33,7 @@
       const current = ++generation;
       if (!dialog.open) dialog.showModal();
       say('正在读取当前账号…');
+      loadLocalMagpieOptions(current);
       try {
         const data = await request('GET');
         if (generation !== current || !dialog.open) return;
@@ -71,24 +72,44 @@
       key.value = ''; key.focus();
       say('已填入 DeepSeek 官方地址和模型，请填写该平台的 API Key 后验证绑定。');
     });
+    async function loadLocalMagpieOptions(current) {
+      const bar = $('model-magpie-bar');
+      const sel = $('model-magpie-select');
+      if (!bar || !sel) return;
+      try {
+        const res = await fetch('/api/media/local-magpie', { cache: 'no-store' });
+        const data = await res.json().catch(() => ({}));
+        if (current !== generation || !res.ok || !data.available) { bar.hidden = true; return; }
+        const models = Array.isArray(data.models) && data.models.length ? data.models : [data.model].filter(Boolean);
+        sel.innerHTML = '';
+        models.forEach(id => {
+          const opt = document.createElement('option');
+          opt.value = id; opt.textContent = id;
+          if (id === data.model) opt.selected = true;
+          sel.appendChild(opt);
+        });
+        bar.hidden = false;
+      } catch { bar.hidden = true; }
+    }
     const magpieBtn = $('model-magpie');
     if (magpieBtn) {
       magpieBtn.addEventListener('click', async () => {
         if (busy) return;
         const current = ++generation;
         busy = true;
-        dialog.querySelectorAll('input, select, button').forEach(el => { el.disabled = true; });
-        say('正在检测并直连本机 Magpie 模型…');
+        const pickedModel = ($('model-magpie-select') && $('model-magpie-select').value) || '';
+        dialog.querySelectorAll('input, select, button').forEach(el => { if (el.id !== 'btn-close-model') el.disabled = true; });
+        say(`正在直连本机 Magpie${pickedModel ? '（' + pickedModel + '）' : ''}…`);
         try {
           const response = await fetch('/api/media/bind-local-magpie', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': Store.csrfToken() },
-            body: '{}',
+            body: JSON.stringify({ model: pickedModel }),
           });
           const data = await response.json().catch(() => ({}));
           if (!response.ok) throw new Error(data.error || '未能连接本机 Magpie 模型');
           if (current !== generation) return;
-          render({ configured: true, protocol: 'openai', baseUrl: data.baseUrl || '', model: data.model || '' });
+          render({ configured: true, protocol: 'openai', baseUrl: data.baseUrl || '', model: data.model || pickedModel });
           say(data.message || '已一键直连本机 Magpie 模型 ✓');
         } catch (error) {
           if (current === generation) say(error.message, true);
