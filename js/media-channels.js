@@ -454,39 +454,60 @@
   function renderPermissionGuide(kind, listEl, modalEl) {
     const isBooks = kind === 'books';
     const appName = isBooks ? 'Apple 图书' : 'Apple 播客';
-    const localBtnLabel = isBooks ? '📄 先导入本地 TXT / EPUB' : '🎵 先导入本地音频 / 字幕';
+    const localBtnLabel = isBooks ? '📄 拖入或选择 TXT / EPUB' : '🎵 拖入或选择本地音频 / 字幕';
+    const appIconSrc = 'assets/favicon-128.png?v=20261022';
     listEl.innerHTML = `
       <div class="perm-guide">
         <div class="perm-stage" aria-hidden="true">
-          <div class="perm-win">
-            <div class="perm-win-bar">
-              <span class="perm-dot r"></span><span class="perm-dot y"></span><span class="perm-dot g"></span>
-              <span class="perm-win-title">隐私与安全性 · 完全磁盘访问权限</span>
+          <div class="perm-dual">
+            <div class="perm-win perm-win-finder">
+              <div class="perm-win-bar">
+                <span class="perm-dot r"></span><span class="perm-dot y"></span><span class="perm-dot g"></span>
+                <span class="perm-win-title">访达 · 应用程序</span>
+              </div>
+              <div class="perm-finder-body">
+                <div class="perm-finder-item">
+                  <img class="perm-app-icon" src="${appIconSrc}" alt="WordPaper" width="36" height="36">
+                  <span>WordPaper.app</span>
+                </div>
+              </div>
             </div>
-            <div class="perm-win-row">
-              <span class="perm-app-badge">W</span>
-              <div class="perm-app-copy">
-                <b>WordPaper</b>
-                <span>允许读取本机 ${appName} 书库与缓存</span>
+            <div class="perm-drag-bridge">
+              <span class="perm-drag-line"></span>
+              <span class="perm-drag-chevron">›</span>
+            </div>
+            <div class="perm-win perm-win-settings">
+              <div class="perm-win-bar">
+                <span class="perm-dot r"></span><span class="perm-dot y"></span><span class="perm-dot g"></span>
+                <span class="perm-win-title">完全磁盘访问权限</span>
               </div>
-              <div class="perm-toggle-wrap">
-                <span class="perm-toggle-track"><span class="perm-toggle-knob"></span></span>
-                <span class="perm-pointer-ring"></span>
-                <span class="perm-pointer-arrow">↖</span>
+              <div class="perm-win-row perm-drop-slot">
+                <img class="perm-app-icon small" src="${appIconSrc}" alt="WordPaper" width="28" height="28">
+                <div class="perm-app-copy">
+                  <b>WordPaper</b>
+                  <span>拖入此处即授权</span>
+                </div>
+                <div class="perm-toggle-wrap">
+                  <span class="perm-toggle-track"><span class="perm-toggle-knob"></span></span>
+                  <span class="perm-pointer-ring"></span>
+                </div>
               </div>
+            </div>
+            <div class="perm-drag-ghost">
+              <img class="perm-app-icon" src="${appIconSrc}" alt="" width="34" height="34">
+              <span class="perm-ghost-cursor">↖</span>
             </div>
           </div>
         </div>
         <ol class="perm-steps">
-          <li><span class="perm-step-num">1</span><span>点击下方按钮，直接打开 macOS <b>完全磁盘访问权限</b></span></li>
-          <li><span class="perm-step-num">2</span><span>在列表中找到 <b>WordPaper</b>，打开右侧开关（如未列出可点左下角 <b>+</b> 添加）</span></li>
-          <li><span class="perm-step-num">3</span><span>按系统提示点「退出并重新打开」，回来即可一键扫描本机${appName}</span></li>
+          <li><span class="perm-step-num">1</span><span>点下方按钮，会<b>同时为你打开「访达（已选中 WordPaper）」与「完全磁盘访问权限」</b></span></li>
+          <li><span class="perm-step-num">2</span><span>你只需把选中的 <b>WordPaper 图标直接拖进右侧系统设置窗口</b>（并确认开关开启）</span></li>
+          <li><span class="perm-step-num">3</span><span>按系统提示点「退出并重新打开」，回来即可一键导入本机${appName}；也可以直接把电子书/音频文件拖进 WordPaper 窗口</span></li>
         </ol>
         <div class="perm-actions">
-          <button id="btn-open-mac-privacy" class="btn primary perm-cta" type="button">⚙️ 一键跳转「完全磁盘访问权限」 →</button>
+          <button id="btn-open-mac-privacy" class="btn primary perm-cta" type="button">✨ 一键打开设置与访达（只需拖入 WordPaper）→</button>
           <div class="perm-sub-actions">
-            <button id="btn-perm-reveal" class="btn small ghost" type="button">📂 定位 WordPaper</button>
-            <button id="btn-perm-rescan" class="btn small soft" type="button">↻ 已授权，重新扫描</button>
+            <button id="btn-perm-rescan" class="btn small soft" type="button">↻ 拖完已授权，重新扫描</button>
             <button id="btn-perm-local" class="btn small ghost" type="button">${localBtnLabel}</button>
           </div>
         </div>
@@ -496,27 +517,16 @@
     if (openBtn) {
       openBtn.addEventListener('click', async () => {
         openBtn.disabled = true;
-        openBtn.textContent = '正在打开系统设置…';
+        openBtn.textContent = '正在同时打开访达与系统设置…';
         try {
           await apiJson('/api/media/open-privacy', { method: 'POST', body: {} });
-          openBtn.textContent = '✓ 已打开系统设置 · 请勾选 WordPaper';
-          toast('已为你跳转到「完全磁盘访问权限」，打开 WordPaper 开关即可');
+          openBtn.textContent = '✓ 已打开 · 直接把 WordPaper 拖进系统设置窗口即可';
+          toast('已同时打开「访达」与「完全磁盘访问权限」，把 WordPaper 拖进去即可');
         } catch (err) {
           toast(err.message || '打开系统设置失败');
-          openBtn.textContent = '⚙️ 打开「完全磁盘访问权限」 →';
+          openBtn.textContent = '✨ 一键打开设置与访达（只需拖入 WordPaper）→';
         } finally {
           setTimeout(() => { openBtn.disabled = false; }, 1200);
-        }
-      });
-    }
-    const revealBtn = $('#btn-perm-reveal', listEl);
-    if (revealBtn) {
-      revealBtn.addEventListener('click', async () => {
-        try {
-          await apiJson('/api/media/reveal-app', { method: 'POST', body: {} });
-          toast('已在访达中选中 WordPaper，可直接拖入「完全磁盘访问权限」列表');
-        } catch (err) {
-          toast(err.message || '定位失败');
         }
       });
     }
@@ -1097,9 +1107,129 @@
     });
   }
 
+  async function importNovelFile(file) {
+    toast(`正在解析《${file.name}》…`);
+    const isEpub = /\.epub$/i.test(file.name);
+    const body = {
+      source: 'local',
+      fileName: file.name,
+      vocabLibrary: currentVocabLibrary(),
+      targetLang: $('#sel-novel-lang')?.value || 'en',
+    };
+    if (isEpub) body.base64 = await readFileAsBase64(file);
+    else body.content = await file.text();
+    const res = await apiJson('/api/media/novels/import', { method: 'POST', body });
+    setChannel('novel');
+    await loadNovels();
+    await selectNovel(res.novel.id, true);
+    openVocabModal(res.novel.title, res.vocabMatch);
+  }
+
+  async function importPodcastFile(file) {
+    const isSub = /\.(srt|vtt|ttml|lrc)$/i.test(file.name);
+    if (isSub && activeChannel === 'podcast' && activePodcast) {
+      const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(activePodcast.id)}/subtitles`, {
+        method: 'POST',
+        body: { subtitleText: await file.text(), subtitleFileName: file.name },
+      });
+      activePodcast = res.podcast;
+      activePodcastCues = res.cues || [];
+      activePodcastVocab = res.vocabMatch;
+      activeCueIndex = activePodcastCues.length ? 0 : -1;
+      renderPodcastList();
+      renderPodcastDeck();
+      openVocabModal(activePodcast.title, activePodcastVocab);
+      return;
+    }
+    const body = {
+      source: 'local',
+      title: file.name,
+      vocabLibrary: currentVocabLibrary(),
+      targetLang: $('#sel-podcast-lang')?.value || 'zh',
+    };
+    if (isSub) {
+      body.subtitleText = await file.text();
+      body.subtitleFileName = file.name;
+    } else {
+      if (file.size > 24 * 1024 * 1024) throw new Error('单次拖入音频请小于 24MB，或授权后从 Apple 播客直接读取');
+      toast(`正在导入音频 ${file.name}…`);
+      body.audioBase64 = await readFileAsBase64(file);
+      body.audioFileName = file.name;
+    }
+    const res = await apiJson('/api/media/podcasts/import', { method: 'POST', body });
+    setChannel('podcast');
+    await loadPodcasts();
+    await selectPodcast(res.podcast.id);
+    if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) {
+      openVocabModal(res.podcast.title, res.vocabMatch);
+    } else {
+      toast(`已导入播客《${res.podcast.title}》`);
+    }
+  }
+
+  function bindGlobalDropZone() {
+    let overlay = $('#global-drop-overlay');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'global-drop-overlay';
+      overlay.className = 'global-drop-overlay';
+      overlay.hidden = true;
+      overlay.innerHTML = `
+        <div class="global-drop-card">
+          <img class="perm-app-icon" src="assets/favicon-128.png?v=20261022" alt="WordPaper" width="48" height="48">
+          <strong>松手即可导入到 WordPaper</strong>
+          <span>支持直接拖入小说（EPUB / TXT）、播客音频（MP3 / M4A / WAV）或字幕（SRT / VTT / TTML）</span>
+        </div>
+      `;
+      document.body.appendChild(overlay);
+    }
+    let depth = 0;
+    const isFileDrag = (e) => {
+      const types = e.dataTransfer && e.dataTransfer.types;
+      return Boolean(types && Array.from(types).includes('Files'));
+    };
+    window.addEventListener('dragenter', (e) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      depth += 1;
+      overlay.hidden = false;
+    });
+    window.addEventListener('dragover', (e) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    });
+    window.addEventListener('dragleave', (e) => {
+      if (!isFileDrag(e)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) overlay.hidden = true;
+    });
+    window.addEventListener('drop', async (e) => {
+      if (!isFileDrag(e)) return;
+      const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+      const mediaFile = files.find(f => /\.(epub|txt|mp3|m4a|wav|aac|ogg|srt|vtt|ttml|lrc)$/i.test(f.name));
+      depth = 0;
+      overlay.hidden = true;
+      if (!mediaFile) return;
+      e.preventDefault();
+      const picker = $('#media-picker-modal');
+      if (picker) picker.hidden = true;
+      try {
+        if (/\.(epub|txt)$/i.test(mediaFile.name)) {
+          await importNovelFile(mediaFile);
+        } else {
+          await importPodcastFile(mediaFile);
+        }
+      } catch (err) {
+        toast(err.message || '拖入导入失败');
+      }
+    });
+  }
+
   function init(bridge) {
     appBridge = bridge;
     bindEvents();
+    bindGlobalDropZone();
   }
 
   window.MediaChannels = {

@@ -1476,3 +1476,126 @@ body:not(.layout-editing) .app .workbench.right-empty > .panel-right {
   flex: 1 1 auto;
   justify-content: center;
 }
+
+/* Dual-window animated drag demo (Finder WordPaper.app -> macOS Full Disk Access) */
+.perm-dual {
+  position: relative;
+  display: grid;
+  grid-template-columns: 0.88fr auto 1.12fr;
+  align-items: stretch;
+  gap: 8px;
+}
+.perm-app-icon {
+  display: block;
+  border-radius: 9px;
+  object-fit: cover;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .16);
+  flex: 0 0 auto;
+}
+.perm-app-icon.small { border-radius: 7px; }
+.perm-finder-body {
+  display: grid;
+  place-items: center;
+  padding: 12px 8px;
+}
+.perm-finder-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.perm-finder-item span {
+  font: 600 10.5px/1 var(--font);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.perm-drag-bridge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: var(--accent);
+  font-weight: 800;
+}
+.perm-drag-line {
+  width: 18px;
+  height: 2px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, transparent, var(--accent));
+}
+.perm-drag-chevron { font-size: 16px; line-height: 1; }
+.perm-drop-slot {
+  position: relative;
+  margin: 8px;
+  padding: 9px 10px !important;
+  border-radius: 10px;
+  border: 1.5px dashed transparent;
+  animation: wp-perm-drop-slot 3.4s ease-in-out infinite;
+}
+.perm-drag-ghost {
+  position: absolute;
+  left: 16%;
+  top: 52%;
+  z-index: 6;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  animation: wp-perm-drag-ghost 3.4s cubic-bezier(.4, 0, .2, 1) infinite;
+}
+.perm-ghost-cursor {
+  margin-left: -6px;
+  margin-top: 22px;
+  font: 900 15px/1 var(--font);
+  color: var(--ink);
+  text-shadow: 0 1px 4px rgba(255, 255, 255, .95);
+}
+@keyframes wp-perm-drag-ghost {
+  0%, 10% { opacity: 0; transform: translate(0, 0) scale(.92); }
+  18% { opacity: 1; transform: translate(0, -4px) scale(1.06); }
+  52% { opacity: 1; transform: translate(175px, -2px) scale(1.02); }
+  62% { opacity: 0; transform: translate(185px, 0) scale(.86); }
+  100% { opacity: 0; transform: translate(185px, 0) scale(.86); }
+}
+@keyframes wp-perm-drop-slot {
+  0%, 38% { border-color: rgba(142, 142, 147, .35); background: transparent; }
+  48%, 62% { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
+  70%, 100% { border-color: transparent; background: color-mix(in srgb, #34c759 9%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .perm-drag-ghost { display: none; }
+  .perm-drop-slot { animation: none; border-color: var(--accent); }
+}
+
+/* Full-window drag-and-drop overlay for direct book/podcast/subtitle drop */
+.global-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--bg, #eef2f7) 68%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  pointer-events: none;
+  animation: wp-perm-in .16s ease-out;
+}
+.global-drop-overlay[hidden] { display: none !important; }
+.global-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 36px;
+  border-radius: 22px;
+  border: 2px dashed var(--accent);
+  background: var(--lg-solid, var(--paper));
+  box-shadow: 0 24px 56px rgba(0, 0, 0, .2);
+  text-align: center;
+  max-width: min(440px, calc(100vw - 40px));
+}
+.global-drop-card strong { font-size: 16px; color: var(--ink); }
+.global-drop-card span { font-size: 12.5px; color: var(--sub); line-height: 1.5; }
