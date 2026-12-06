@@ -463,7 +463,9 @@
       const books = data.books || [];
       list.innerHTML = '';
       if (!books.length) {
-        list.innerHTML = '<div class="muted">未在 Apple Books 中找到 EPUB / TXT 图书，你也可以直接点「TXT / EPUB」导入本地文件。</div>';
+        list.innerHTML = data.permissionRequired
+          ? '<div class="muted">macOS 隐私保护拦截了对 Apple Books 容器的读取。请在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」中勾选 WordPaper 后重启，或直接点击「TXT / EPUB」导入本地电子书。</div>'
+          : '<div class="muted">未在 Apple Books 中找到 EPUB / TXT 图书，你也可以直接点「TXT / EPUB」导入本地文件。</div>';
         return;
       }
       books.forEach(b => {
@@ -706,7 +708,9 @@
       const episodes = data.episodes || [];
       list.innerHTML = '';
       if (!episodes.length) {
-        list.innerHTML = '<div class="muted">未发现 Apple Podcasts 已缓存单集，请先在 Apple 播客里下载/播放一集，或点「本地音频/字幕」导入。</div>';
+        list.innerHTML = data.permissionRequired
+          ? '<div class="muted">macOS 隐私保护拦截了对 Apple 播客缓存目录的读取。请在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」中勾选 WordPaper 后重启，或直接点击「本地音频/字幕」导入。</div>'
+          : '<div class="muted">未发现 Apple Podcasts 已缓存单集，请先在 Apple 播客里下载/播放一集，或点「本地音频/字幕」导入。</div>';
         return;
       }
       episodes.forEach(ep => {
