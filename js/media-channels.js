@@ -976,9 +976,9 @@
   async function openApplePodcastsPicker() {
     const modal = $('#media-picker-modal');
     $('#media-picker-title').textContent = '从 macOS Apple 播客导入';
-    $('#media-picker-hint').textContent = '已自动扫描本机 Apple Podcasts 已缓存单集与内置 TTML 字幕。';
+    $('#media-picker-hint').textContent = '已自动扫描本机 Apple Podcasts 已缓存单集、内置 TTML 官方字幕及最近订阅。';
     const list = $('#media-picker-list');
-    list.innerHTML = '<div class="muted">正在扫描本机 Apple 播客缓存…</div>';
+    list.innerHTML = '<div class="muted">正在扫描本机 Apple 播客缓存与内置字幕…</div>';
     modal.hidden = false;
     try {
       const data = await apiJson('/api/media/podcasts/apple-podcasts');
@@ -992,17 +992,45 @@
         }
         return;
       }
+      const toolbar = document.createElement('div');
+      toolbar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:12px;color:var(--ink-soft)';
+      const cachedCount = episodes.filter(e => e.hasTranscript).length;
+      toolbar.innerHTML = `<span>已发现 ${cachedCount} 集现成 Apple 官方字幕（共 ${episodes.length} 集）</span>`;
+      const refreshBtn = document.createElement('button');
+      refreshBtn.type = 'button'; refreshBtn.className = 'btn small soft'; refreshBtn.textContent = '🔄 刷新扫描';
+      refreshBtn.addEventListener('click', () => openApplePodcastsPicker());
+      toolbar.appendChild(refreshBtn);
+      list.appendChild(toolbar);
+
       episodes.forEach(ep => {
         const row = document.createElement('div');
         row.className = 'media-picker-row';
+        const subBadge = ep.hasTranscript
+          ? ' · ✨ 已抓到 Apple 官方字幕'
+          : (ep.hasAppleTranscript ? ' · 📝 Apple 官方有字幕（点开字幕后刷新即抓）' : ' · 🎙 无官方字幕（可 Whisper 提取）');
+        const sizePart = ep.sizeMB ? ` · ${ep.sizeMB} MB` : '';
         row.innerHTML = `
           <div class="media-picker-info">
             <strong>${escapeHtml(ep.title)}</strong>
-            <span>${escapeHtml(ep.showTitle)} · ${ep.sizeMB} MB${ep.durationSec ? ' · ' + fmtTime(ep.durationSec) : ''}${ep.hasTranscript ? ' · ✓ 含内置字幕' : ''}</span>
+            <span>${escapeHtml(ep.showTitle)}${sizePart}${ep.durationSec ? ' · ' + fmtTime(ep.durationSec) : ''}${subBadge}</span>
           </div>
         `;
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;gap:6px;flex-shrink:0;align-items:center';
+        if (!ep.hasTranscript && ep.hasAppleTranscript && ep.appleEpisodeUrl) {
+          const openEpBtn = document.createElement('button');
+          openEpBtn.type = 'button'; openEpBtn.className = 'btn small soft'; openEpBtn.textContent = '去播客点字幕';
+          openEpBtn.title = '在 Apple 播客打开这一集，点一下「字幕」图标让系统缓存 TTML 后，回这里点「刷新扫描」即可抓取';
+          openEpBtn.addEventListener('click', async () => {
+            try {
+              await apiJson('/api/media/open-apple-podcast', { method: 'POST', body: { url: ep.appleEpisodeUrl } });
+              toast('已在 Apple 播客打开该单集，点一下「字幕」图标后回这里点「🔄 刷新扫描」即可抓取');
+            } catch (err) { toast(err.message || '打开 Apple 播客失败'); }
+          });
+          actions.appendChild(openEpBtn);
+        }
         const btn = document.createElement('button');
-        btn.type = 'button'; btn.className = 'btn small primary'; btn.textContent = '导入';
+        btn.type = 'button'; btn.className = 'btn small primary'; btn.textContent = ep.hasTranscript ? '带字幕导入' : '导入';
         btn.addEventListener('click', async () => {
           btn.disabled = true; btn.textContent = '导入中…';
           try {
@@ -1014,6 +1042,7 @@
                 showTitle: ep.showTitle,
                 audioPath: ep.audioPath,
                 audioUrl: ep.audioUrl,
+                feedUrl: ep.feedUrl,
                 ttmlPath: ep.ttmlPath,
                 durationSec: ep.durationSec,
                 vocabLibrary: currentVocabLibrary(),
@@ -1025,15 +1054,18 @@
             await selectPodcast(res.podcast.id);
             if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) {
               openVocabModal(res.podcast.title, res.vocabMatch);
+            } else if (res.cues && res.cues.length) {
+              toast(`已自动抓取《${res.podcast.title}》的 ${res.cues.length} 句官方字幕 ✓`);
             } else {
-              toast(`已导入播客《${res.podcast.title}》${res.cues.length ? '' : '，可点「导入字幕」或「本地转写」添加字幕'}`);
+              toast(`已导入《${res.podcast.title}》（官方未发布字幕，可点「自动提取字幕」用本机 Whisper 提取）`);
             }
           } catch (err) {
             toast(err.message || '导入播客失败');
-            btn.disabled = false; btn.textContent = '导入';
+            btn.disabled = false; btn.textContent = ep.hasTranscript ? '带字幕导入' : '导入';
           }
         });
-        row.appendChild(btn);
+        actions.appendChild(btn);
+        row.appendChild(actions);
         list.appendChild(row);
       });
     } catch (err) {
@@ -1423,7 +1455,13 @@
     setChannel('podcast');
     await loadPodcasts();
     await selectPodcast(res.podcast.id);
-    toast(`已导入播客《${res.podcast.title}》`);
+    if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) {
+      openVocabModal(res.podcast.title, res.vocabMatch);
+    } else if (res.cues && res.cues.length) {
+      toast(`已自动抓取《${res.podcast.title}》的 ${res.cues.length} 句官方字幕 ✓`);
+    } else {
+      toast(`已导入《${res.podcast.title}》（已检查 Apple TTML 与 RSS，该单集无官方字幕；可一键 Whisper 自动提取）`);
+    }
   }
 
   function bindGlobalDropZone() {
