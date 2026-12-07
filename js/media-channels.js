@@ -1567,7 +1567,7 @@
       if (prog) { prog.hidden = false; prog.textContent = `AI 正在并发预翻译全集字幕（共 ${totalCues} 句）…`; }
       try {
         // Order chunks starting from current playback position first, then wrap around so 100% of episode is covered!
-        const CHUNK = 30;
+        const CHUNK = 20;
         const curStart = Math.floor(Math.max(0, activeCueIndex) / CHUNK) * CHUNK;
         const queue = [];
         for (let s = curStart; s < totalCues; s += CHUNK) queue.push(s);
@@ -1585,11 +1585,19 @@
           while (cursor < pendingStarts.length) {
             if (podcastPretranslateStop || !activePodcast || activePodcast.id !== podId) break;
             const startIdx = pendingStarts[cursor++];
-            const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/translate`, {
-              method: 'POST',
-              body: { targetLang, startIndex: startIdx, batchSize: CHUNK },
-            });
-            if (!activePodcast || activePodcast.id !== podId) break;
+            let res = null;
+            for (let attempt = 0; attempt < 2; attempt++) {
+              try {
+                res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/translate`, {
+                  method: 'POST',
+                  body: { targetLang, startIndex: startIdx, batchSize: CHUNK },
+                });
+                break;
+              } catch (e) {
+                if (attempt === 1) throw e;
+              }
+            }
+            if (!res || !activePodcast || activePodcast.id !== podId) break;
             activePodcast = res.podcast;
             activePodcastCues = res.cues || [];
             activePodcastVocab = res.vocabMatch;
