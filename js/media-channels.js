@@ -229,7 +229,7 @@
           title: activePodcast.title,
           timeLabel: cue ? fmtTime(cue.startSec) : '',
           primary: lines.primary || activePodcast.title,
-          secondary: lines.secondary || (activePodcastCues.length ? '' : '点击「导入字幕」或「本地转写」开启同步字幕'),
+          secondary: lines.secondary || (activePodcastCues.length ? '' : '点击左侧「✨ 抓 Apple 字幕」或「导入字幕」开启同步字幕'),
           vocabMatches: (activePodcastVocab && activePodcastVocab.matches) || [],
         },
         metaLabel: `播客 · ${activePodcast.title}`,
@@ -944,7 +944,7 @@
         try {
           await apiJson('/api/media/open-apple-podcast', { method: 'POST', body: { url: appleUrl } });
           startAppleTtmlWatcher(activePodcast.id);
-          toast('已在 Apple 播客打开本集，点一下「字幕」图标即可自动秒同步进 WordPaper ✓');
+          toast('已在 Apple 播客直达本集！点「··· → 查看文字稿」（或右下角引号字幕图标）后将自动秒同步 ✓');
         } catch (err) { toast(err.message || '打开 Apple 播客失败'); }
       });
       $('#btn-podcast-fix-perm', list)?.addEventListener('click', async () => {
@@ -1225,7 +1225,7 @@
     let ticks = 0;
     appleTtmlWatchTimer = setInterval(async () => {
       ticks += 1;
-      if (ticks > 50 || !activePodcast || activePodcast.id !== podId || activePodcastCues.length > 0) {
+      if (ticks > 120 || !activePodcast || activePodcast.id !== podId || activePodcastCues.length > 0) {
         stopAppleTtmlWatcher();
         if (prog && !podcastPretranslateRunning && !activePodcastCues.length) prog.hidden = true;
         return;
@@ -1253,10 +1253,12 @@
         activeCueIndex = 0;
         renderPodcastList();
         renderPodcastDeck();
+        onPodcastTimeUpdate();
         if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+        alignActivePodcast({ force: true, silent: true });
         ensureUpcomingPodcastTranslations();
         const srcLabel = res.source === 'rss-transcript' ? 'RSS 官方字幕' : 'Apple 播客官方字幕';
-        toast(`✨ 已抓到 ${srcLabel}（${res.cues.length} 句）并开始自动翻译 ✓`);
+        toast(`✨ 已抓到 ${srcLabel}（${res.cues.length} 句）并开始自动对齐与翻译 ✓`);
         return true;
       }
       lastPodcastSyncMeta = {
