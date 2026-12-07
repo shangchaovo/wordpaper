@@ -1387,114 +1387,148 @@ function run(argv){
   var podDrag = null;
   var podBtnPlayRect = null, podBtnCloseRect = null;
 
-  function drawPodcastPatrickPose(R){
-    var rx = R.origin.x, ry = R.origin.y, rw = R.size.width, rh = R.size.height;
-    var cx = rx + rw * 0.50;
-    // 1. 底部静坐播客圆垫（让派大星视觉上安稳「落座」在桌面听播客，与平时站立巡逻明显区分）
-    var padW = rw * 0.78, padH = rh * 0.14;
-    var padRect = $.NSMakeRect(cx - padW / 2, ry + rh * 0.015, padW, padH);
-    rgba(0.10, 0.16, 0.28, darkSkin ? 0.65 : 0.22).setFill;
-    $.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(padRect.origin.x + 2, padRect.origin.y - 2, padW, padH)).fill;
-    (darkSkin ? rgba(0.17, 0.24, 0.38, 0.94) : rgba(0.95, 0.97, 1.0, 0.94)).setFill;
-    var cushion = $.NSBezierPath.bezierPathWithOvalInRect(padRect);
-    cushion.fill;
-    (podMode.playing ? rgba(0.24, 0.52, 0.96, 0.85) : rgba(0.55, 0.62, 0.74, 0.65)).setStroke;
-    cushion.lineWidth = 2.0;
-    cushion.stroke;
+  function drawCenteredText(str, rect, attrs){
+    var ns = $.NSString.stringWithString(String(str || ''));
+    var sz = ns.sizeWithAttributes(attrs);
+    var tx = rect.origin.x + (rect.size.width - sz.width) / 2;
+    var ty = rect.origin.y + (rect.size.height - sz.height) / 2;
+    ns.drawAtPointWithAttributes($.NSMakePoint(tx, ty), attrs);
+  }
 
-    // 2. 头戴式录音棚大耳机（贴合派大星尖顶海星头部轮廓，静态稳重）
-    var earY = ry + rh * 0.50;
-    var earW = rw * 0.145, earH = rh * 0.235;
-    var leftEarX = cx - rw * 0.305 - earW * 0.45;
-    var rightEarX = cx + rw * 0.305 - earW * 0.55;
-    var topArcY = ry + rh * 0.885;
+  function truncateTextToWidth(str, attrs, maxW){
+    var s = String(str || '');
+    var ns = $.NSString.stringWithString(s);
+    if (ns.sizeWithAttributes(attrs).width <= maxW) return s;
+    var lo = 0, hi = s.length;
+    while (lo < hi) {
+      var mid = Math.ceil((lo + hi) / 2);
+      var cand = $.NSString.stringWithString(s.slice(0, mid) + '…');
+      if (cand.sizeWithAttributes(attrs).width <= maxW) lo = mid;
+      else hi = mid - 1;
+    }
+    return s.slice(0, Math.max(1, lo)) + '…';
+  }
 
-    // 头梁（深灰金属外弧 + 高光内弧 + 顶部柔软头垫）
-    var band = $.NSBezierPath.bezierPath;
-    band.moveToPoint($.NSMakePoint(leftEarX + earW * 0.52, earY + earH * 0.72));
-    band.curveToPointControlPoint1ControlPoint2(
-      $.NSMakePoint(rightEarX + earW * 0.48, earY + earH * 0.72),
-      $.NSMakePoint(leftEarX - rw * 0.02, topArcY + rh * 0.10),
-      $.NSMakePoint(rightEarX + earW + rw * 0.02, topArcY + rh * 0.10)
-    );
-    band.lineCapStyle = $.NSLineCapStyleRound;
-    rgba(0.11, 0.14, 0.20, 0.96).setStroke;
-    band.lineWidth = Math.max(6, rw * 0.056);
-    band.stroke;
-    rgba(0.36, 0.44, 0.58, 0.75).setStroke;
-    band.lineWidth = Math.max(2, rw * 0.018);
-    band.stroke;
+  function drawPodcastPatrickScene(R){
+    var isPatrickPack = (CELL.w === 192 && CELL.h === 208 && CELL.cols === 6 && CELL.rows >= 3 && String(M.sheetPath || '').indexOf('patrick') >= 0);
+    var OUT        = rgba(0.055, 0.024, 0.04, 1);
+    var CUSH       = rgba(0.16, 0.20, 0.28, 1);
+    var CUSH_HI    = rgba(0.28, 0.34, 0.45, 1);
+    var SHELL_BASE = rgba(0.93, 0.96, 1.00, 1);
+    var SHELL_HI   = rgba(1.00, 1.00, 1.00, 1);
+    var SHELL_SHAD = rgba(0.73, 0.80, 0.90, 1);
+    var BAND_DARK  = rgba(0.20, 0.25, 0.35, 1);
+    var BAND_MID   = rgba(0.35, 0.43, 0.56, 1);
+    var BAND_HI    = rgba(0.56, 0.65, 0.79, 1);
+    var ACCENT     = podMode.playing ? rgba(0.16, 0.54, 0.98, 1) : rgba(0.58, 0.65, 0.76, 1);
+    var ACCENT_HI  = podMode.playing ? rgba(0.48, 0.80, 1.00, 1) : rgba(0.76, 0.81, 0.89, 1);
+    var BLUSH      = rgba(0.95, 0.43, 0.46, 0.50);
 
-    // 顶部缓冲软垫
-    var crownPad = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(
-      $.NSMakeRect(cx - rw * 0.15, topArcY - rh * 0.015, rw * 0.30, rh * 0.055), 7, 7);
-    rgba(0.19, 0.24, 0.34, 0.98).setFill;
-    crownPad.fill;
+    function withGrid(fn){
+      $.NSGraphicsContext.saveGraphicsState;
+      var tr = $.NSAffineTransform.transform;
+      tr.translateXByYBy(R.origin.x, R.origin.y);
+      tr.scaleXByYBy(R.size.width / 192, R.size.height / 208);
+      tr.concat;
+      fn(function(gx, gy, gw, gh, col){
+        if (col) col.setFill;
+        $.NSBezierPath.fillRect($.NSMakeRect(gx * 4, (52 - gy - (gh || 1)) * 4, (gw || 1) * 4, (gh || 1) * 4));
+      });
+      $.NSGraphicsContext.restoreGraphicsState;
+    }
+    function mxTop(x, w){ return 48 - x - (w || 1); }
+    function mxEar(x, w){ return 47 - x - (w || 1); }
 
-    // 左右大耳罩 + 发光环（播放中发柔亮海蓝光，暂停时柔和暖灰）
-    var accentGlow = podMode.playing ? rgba(0.26, 0.62, 1.0, 0.95) : rgba(0.92, 0.66, 0.32, 0.88);
-    [leftEarX, rightEarX].forEach(function(ex, sideIdx){
-      // 软耳垫（靠内侧）
-      var cushX = sideIdx === 0 ? ex + earW * 0.36 : ex - earW * 0.18;
-      rgba(0.12, 0.14, 0.19, 0.96).setFill;
-      $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(cushX, earY + 2, earW * 0.82, earH - 4), 8, 8).fill;
-      // 哑光金属外壳
-      rgba(0.19, 0.23, 0.31, 0.98).setFill;
-      var cup = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(ex, earY, earW, earH), 9, 9);
-      cup.fill;
-      rgba(0.85, 0.91, 1.0, 0.25).setStroke;
-      cup.lineWidth = 1.2;
-      cup.stroke;
-      // 外侧氛围灯环
-      accentGlow.setStroke;
-      var ring = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(ex + earW * 0.24, earY + earH * 0.22, earW * 0.52, earH * 0.56), 5, 5);
-      ring.lineWidth = 2.0;
-      ring.stroke;
+    // 1. 像素落地阴影 + 后置像素头梁（让派大星标志性的粉色尖头自然露在头梁前方）
+    withGrid(function(px){
+      px(10, 49, 28, 1, rgba(0.08, 0.13, 0.22, darkSkin ? 0.32 : 0.15));
+      px(8,  50, 32, 1, rgba(0.08, 0.13, 0.22, darkSkin ? 0.24 : 0.11));
+      if (isPatrickPack) {
+        var archSteps = [
+          [10, 12, 3], [11, 10, 2], [12, 8, 2], [13, 7, 2], [14, 6, 2], [15, 5, 2], [16, 5, 2]
+        ];
+        archSteps.forEach(function(s){
+          var sx = s[0], sy = s[1], sh = s[2];
+          px(sx - 1, sy, 1, sh, OUT);
+          px(sx,     sy, 1, sh, BAND_HI);
+          px(sx + 1, sy, 2, sh, BAND_DARK);
+          px(sx + 3, sy, 1, sh, OUT);
+          px(mxTop(sx - 1, 1), sy, 1, sh, OUT);
+          px(mxTop(sx,     1), sy, 1, sh, BAND_MID);
+          px(mxTop(sx + 1, 2), sy, 2, sh, BAND_DARK);
+          px(mxTop(sx + 3, 1), sy, 1, sh, OUT);
+        });
+        px(16, 4, 16, 1, OUT);
+        px(17, 5, 14, 2, BAND_DARK);
+        px(17, 7, 14, 1, OUT);
+      }
     });
 
-    // 迷你播客麦克风支杆（从右侧耳罩自然伸向嘴角一侧）
-    var mic = $.NSBezierPath.bezierPath;
-    mic.moveToPoint($.NSMakePoint(rightEarX + earW * 0.4, earY + earH * 0.2));
-    mic.curveToPointControlPoint1ControlPoint2(
-      $.NSMakePoint(cx + rw * 0.08, ry + rh * 0.45),
-      $.NSMakePoint(rightEarX + earW * 0.1, ry + rh * 0.44),
-      $.NSMakePoint(cx + rw * 0.17, ry + rh * 0.44)
-    );
-    rgba(0.16, 0.20, 0.27, 0.95).setStroke;
-    mic.lineWidth = 2.4;
-    mic.stroke;
-    rgba(0.13, 0.16, 0.22, 0.98).setFill;
-    $.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(cx + rw * 0.04, ry + rh * 0.43, rw * 0.065, rh * 0.042)).fill;
+    // 2. 绘制派大星原装像素坐姿（Slot 17）或自定义宠物精灵
+    drawSprite(isPatrickPack ? 17 : FR.idle0, R);
 
-    // 播放中在耳罩外侧绘制干净的静态声波弧线（不晃动、不闪烁，保持静态克制感）
-    if (podMode.playing) {
-      for (var w = 0; w < 2; w++) {
-        var gap = 5 + w * 6;
-        var a = 0.62 - w * 0.26;
-        rgba(0.28, 0.64, 1.0, a).setStroke;
-        var lArc = $.NSBezierPath.bezierPath;
-        lArc.appendBezierPathWithArcWithCenterRadiusStartAngleEndAngleClockwise(
-          $.NSMakePoint(leftEarX + 2, earY + earH * 0.5), earH * 0.34 + gap, 142, 218, false);
-        lArc.lineWidth = 1.8; lArc.lineCapStyle = $.NSLineCapStyleRound; lArc.stroke;
-        var rArc = $.NSBezierPath.bezierPath;
-        rArc.appendBezierPathWithArcWithCenterRadiusStartAngleEndAngleClockwise(
-          $.NSMakePoint(rightEarX + earW - 2, earY + earH * 0.5), earH * 0.34 + gap, -38, 38, false);
-        rArc.lineWidth = 1.8; rArc.lineCapStyle = $.NSLineCapStyleRound; rArc.stroke;
+    // 3. 前景同网格像素录音棚耳罩、红晕与律动像素音符（无客服麦杆、无底部冗余胶囊标）
+    withGrid(function(px){
+      if (!isPatrickPack) {
+        var topSteps = [[11, 12, 3], [12, 9, 3], [14, 6, 3], [16, 4, 2]];
+        topSteps.forEach(function(s){
+          px(s[0] - 1, s[1], 1, s[2], OUT); px(s[0], s[1], 2, s[2], BAND_DARK); px(s[0] + 2, s[1], 1, s[2], OUT);
+          px(mxTop(s[0] - 1, 1), s[1], 1, s[2], OUT); px(mxTop(s[0], 2), s[1], 2, s[2], BAND_DARK); px(mxTop(s[0] + 2, 1), s[1], 1, s[2], OUT);
+        });
+        px(17, 3, 14, 1, OUT); px(17, 4, 14, 1, BAND_HI); px(17, 5, 14, 1, OUT);
       }
-    }
+      px(9, 14, 1, 1, OUT); px(10, 14, 3, 1, BAND_MID); px(13, 14, 1, 1, OUT);
+      px(mxEar(9, 1), 14, 1, 1, OUT); px(mxEar(10, 3), 14, 3, 1, BAND_MID); px(mxEar(13, 1), 14, 1, 1, OUT);
 
-    // 底部精致「🎧 PODCAST / LIVE」胶囊标签
-    var badgeW = Math.min(rw * 0.62, 108), badgeH = 19;
-    var bx = cx - badgeW / 2, by = ry + rh * 0.025;
-    (podMode.playing ? rgba(0.13, 0.44, 0.92, 0.92) : rgba(0.24, 0.28, 0.36, 0.88)).setFill;
-    $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(bx, by, badgeW, badgeH), 9.5, 9.5).fill;
-    var bAttrs = $.NSMutableDictionary.alloc.init;
-    bAttrs.setObjectForKey(fontAt(9.5, true), $.NSFontAttributeName);
-    bAttrs.setObjectForKey(rgba(1, 1, 1, 0.96), $.NSForegroundColorAttributeName);
-    var pStyle = $.NSMutableParagraphStyle.alloc.init;
-    pStyle.setAlignment($.NSTextAlignmentCenter);
-    bAttrs.setObjectForKey(pStyle, $.NSParagraphStyleAttributeName);
-    $.NSString.stringWithString(podMode.playing ? '🎧 播客同步中' : '🎧 播客已暂停').drawInRectWithAttributes($.NSMakeRect(bx, by + 2.5, badgeW, badgeH - 2), bAttrs);
+      // 左侧像素耳罩
+      px(9, 15, 5, 1, OUT);
+      px(8, 16, 1, 1, OUT); px(14, 16, 1, 1, OUT);
+      px(7, 17, 1, 7, OUT); px(15, 17, 1, 7, OUT);
+      px(8, 24, 1, 1, OUT); px(14, 24, 1, 1, OUT);
+      px(9, 25, 5, 1, OUT);
+      px(13, 16, 1, 8, CUSH); px(14, 17, 1, 7, CUSH); px(13, 17, 1, 2, CUSH_HI);
+      px(9, 16, 3, 8, SHELL_BASE); px(8, 17, 4, 7, SHELL_BASE);
+      px(9, 24, 4, 1, SHELL_SHAD); px(8, 23, 1, 1, SHELL_SHAD); px(12, 16, 1, 8, SHELL_SHAD);
+      px(9, 16, 2, 1, SHELL_HI); px(8, 17, 1, 3, SHELL_HI);
+      px(10, 18, 1, 5, ACCENT); px(10, 18, 1, 2, ACCENT_HI);
+
+      // 右侧像素耳罩（与右脸颊精确像素对称）
+      px(mxEar(9, 5), 15, 5, 1, OUT);
+      px(mxEar(8, 1), 16, 1, 1, OUT); px(mxEar(14, 1), 16, 1, 1, OUT);
+      px(mxEar(7, 1), 17, 1, 7, OUT); px(mxEar(15, 1), 17, 1, 7, OUT);
+      px(mxEar(8, 1), 24, 1, 1, OUT); px(mxEar(14, 1), 24, 1, 1, OUT);
+      px(mxEar(9, 5), 25, 5, 1, OUT);
+      px(mxEar(13, 1), 16, 1, 8, CUSH); px(mxEar(14, 1), 17, 1, 7, CUSH); px(mxEar(13, 1), 17, 1, 2, CUSH_HI);
+      px(mxEar(9, 3), 16, 3, 8, SHELL_BASE); px(mxEar(8, 4), 17, 4, 7, SHELL_BASE);
+      px(mxEar(9, 4), 24, 4, 1, SHELL_SHAD); px(mxEar(8, 1), 23, 1, 1, SHELL_SHAD); px(mxEar(12, 1), 16, 1, 8, SHELL_SHAD);
+      px(mxEar(9, 2), 16, 2, 1, SHELL_HI); px(mxEar(8, 1), 17, 1, 3, SHELL_HI);
+      px(mxEar(10, 1), 18, 1, 5, ACCENT); px(mxEar(10, 1), 18, 1, 2, ACCENT_HI);
+
+      if (isPatrickPack) {
+        px(14, 28, 2, 1, BLUSH);
+        px(31, 28, 2, 1, BLUSH);
+      }
+
+      if (podMode.playing) {
+        var nCol = rgba(0.18, 0.54, 0.98, 0.92);
+        var nHi  = rgba(0.50, 0.80, 1.00, 0.96);
+        // 左侧像素八分音符 ♪
+        px(3, 9,  2, 1, nHi);
+        px(5, 10, 1, 1, nCol);
+        px(3, 10, 1, 3, nCol);
+        px(1, 13, 3, 2, nCol);
+        px(1, 13, 1, 1, nHi);
+        // 右侧像素双联音符 ♫
+        px(42, 6,  3, 1, nHi);
+        px(44, 5,  3, 1, nHi);
+        px(42, 7,  1, 4, nCol);
+        px(46, 6,  1, 4, nCol);
+        px(40, 10, 3, 2, nCol);
+        px(40, 10, 1, 1, nHi);
+        px(44, 9,  3, 2, nCol);
+        px(44, 9,  1, 1, nHi);
+      }
+    });
   }
 
   function makeHighlightedAttrStr(text, highlights, size, bold, baseColor, accentColor){
@@ -1617,49 +1651,74 @@ function run(argv){
       'drawRect:': function(rect){
         try {
           var Wc = podSubW, Hc = podSubH;
-          var cardBg = darkSkin ? rgba(0.08, 0.11, 0.19, 0.86) : rgba(0.99, 0.995, 1.0, 0.88);
-          var cardBorder = darkSkin ? rgba(1, 1, 1, 0.16) : rgba(0.18, 0.30, 0.46, 0.16);
+          var cardBg = darkSkin
+            ? rgba(0.08, 0.11, 0.19, podSubGlass ? 0.76 : 0.88)
+            : rgba(0.99, 0.995, 1.0, podSubGlass ? 0.76 : 0.92);
+          var cardBorder = podSubGlass
+            ? (darkSkin ? rgba(1, 1, 1, 0.10) : rgba(1, 1, 1, 0.55))
+            : (darkSkin ? rgba(1, 1, 1, 0.14) : rgba(0.15, 0.24, 0.38, 0.12));
           var accentCol = darkSkin ? rgba(0.48, 0.72, 1.0, 1) : rgba(0.16, 0.45, 0.90, 1);
           var shape = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(0.5, 0.5, Wc - 1, Hc - 1), 18, 18);
           cardBg.setFill; shape.fill;
           cardBorder.setStroke; shape.lineWidth = 1; shape.stroke;
 
-          // 顶部信息栏（直播点 + 节目名 + 时间 + 播控/退出按钮）
-          var topY = Hc - 28;
-          (podMode.playing ? rgba(0.20, 0.68, 0.48, 1) : rgba(0.62, 0.66, 0.74, 0.8)).setFill;
-          $.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(16, topY + 5, 7, 7)).fill;
+          // 顶部信息栏（直播点 + 节目名 + 完整时间码 + 几何精确居中播控/退出按钮）
+          var topY = Hc - 29;
+          (podMode.playing ? rgba(0.20, 0.70, 0.49, 1) : rgba(0.62, 0.66, 0.74, 0.85)).setFill;
+          $.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(16, topY + 6.5, 7, 7)).fill;
 
-          var headerTxt = (podMode.showTitle ? podMode.showTitle + ' · ' : '') + (podMode.title || '播客字幕同步');
-          if (headerTxt.length > 34) headerTxt = headerTxt.slice(0, 33) + '…';
-          var hAttrs = $.NSMutableDictionary.alloc.init;
-          hAttrs.setObjectForKey(fontAt(11, true), $.NSFontAttributeName);
-          hAttrs.setObjectForKey(accentCol, $.NSForegroundColorAttributeName);
-          $.NSString.stringWithString(headerTxt).drawInRectWithAttributes($.NSMakeRect(28, topY + 1, Wc - 150, 16), hAttrs);
-
-          // 右侧时间码 + 暂停/播放按钮 + 关闭按钮
-          if (podMode.timeLabel) {
-            var tAttrs = $.NSMutableDictionary.alloc.init;
-            tAttrs.setObjectForKey($.NSFont.monospacedDigitSystemFontOfSizeWeight(10.5, 0.2), $.NSFontAttributeName);
-            tAttrs.setObjectForKey(SUB, $.NSForegroundColorAttributeName);
-            var trp = $.NSMutableParagraphStyle.alloc.init;
-            trp.setAlignment($.NSTextAlignmentRight);
-            tAttrs.setObjectForKey(trp, $.NSParagraphStyleAttributeName);
-            $.NSString.stringWithString(podMode.timeLabel).drawInRectWithAttributes($.NSMakeRect(Wc - 134, topY + 1.5, 74, 15), tAttrs);
-          }
-
-          podBtnPlayRect = $.NSMakeRect(Wc - 54, topY - 1, 20, 20);
-          podBtnCloseRect = $.NSMakeRect(Wc - 30, topY - 1, 20, 20);
+          podBtnPlayRect = $.NSMakeRect(Wc - 58, topY - 0.5, 21, 21);
+          podBtnCloseRect = $.NSMakeRect(Wc - 33, topY - 0.5, 21, 21);
           var pillBg = darkSkin ? rgba(1, 1, 1, 0.12) : rgba(0.12, 0.20, 0.34, 0.08);
           pillBg.setFill;
           $.NSBezierPath.bezierPathWithOvalInRect(podBtnPlayRect).fill;
           $.NSBezierPath.bezierPathWithOvalInRect(podBtnCloseRect).fill;
-          var btnAttrs = $.NSMutableDictionary.alloc.init;
-          btnAttrs.setObjectForKey(fontAt(10.5, true), $.NSFontAttributeName);
-          btnAttrs.setObjectForKey(INK, $.NSForegroundColorAttributeName);
-          var bp = $.NSMutableParagraphStyle.alloc.init; bp.setAlignment($.NSTextAlignmentCenter);
-          btnAttrs.setObjectForKey(bp, $.NSParagraphStyleAttributeName);
-          $.NSString.stringWithString(podMode.playing ? '❚❚' : '▶').drawInRectWithAttributes($.NSMakeRect(podBtnPlayRect.origin.x, podBtnPlayRect.origin.y + 3, 20, 15), btnAttrs);
-          $.NSString.stringWithString('✕').drawInRectWithAttributes($.NSMakeRect(podBtnCloseRect.origin.x, podBtnCloseRect.origin.y + 3, 20, 15), btnAttrs);
+
+          INK.setFill;
+          INK.setStroke;
+          var pcx = podBtnPlayRect.origin.x + 10.5, pcy = podBtnPlayRect.origin.y + 10.5;
+          if (podMode.playing) {
+            $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(pcx - 4.0, pcy - 4.2, 2.5, 8.4), 0.9, 0.9).fill;
+            $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(pcx + 1.5, pcy - 4.2, 2.5, 8.4), 0.9, 0.9).fill;
+          } else {
+            var tri = $.NSBezierPath.bezierPath;
+            tri.moveToPoint($.NSMakePoint(pcx - 2.6, pcy - 4.4));
+            tri.lineToPoint($.NSMakePoint(pcx - 2.6, pcy + 4.4));
+            tri.lineToPoint($.NSMakePoint(pcx + 4.4, pcy));
+            tri.closePath;
+            tri.fill;
+          }
+          var ccx = podBtnCloseRect.origin.x + 10.5, ccy = podBtnCloseRect.origin.y + 10.5;
+          var xPath = $.NSBezierPath.bezierPath;
+          xPath.moveToPoint($.NSMakePoint(ccx - 3.3, ccy - 3.3));
+          xPath.lineToPoint($.NSMakePoint(ccx + 3.3, ccy + 3.3));
+          xPath.moveToPoint($.NSMakePoint(ccx - 3.3, ccy + 3.3));
+          xPath.lineToPoint($.NSMakePoint(ccx + 3.3, ccy - 3.3));
+          xPath.lineWidth = 1.6;
+          xPath.lineCapStyle = $.NSLineCapStyleRound;
+          xPath.stroke;
+
+          // 动态测宽绘制时间码（兼容数小时长播客 1:16:46 / 2:45:10，绝不换行裁切）
+          var timeLeftX = podBtnPlayRect.origin.x - 8;
+          if (podMode.timeLabel) {
+            var tAttrs = $.NSMutableDictionary.alloc.init;
+            tAttrs.setObjectForKey($.NSFont.monospacedDigitSystemFontOfSizeWeight(10.5, 0.2), $.NSFontAttributeName);
+            tAttrs.setObjectForKey(SUB, $.NSForegroundColorAttributeName);
+            var tStr = $.NSString.stringWithString(String(podMode.timeLabel));
+            var tSz = tStr.sizeWithAttributes(tAttrs);
+            timeLeftX = podBtnPlayRect.origin.x - 10 - Math.ceil(tSz.width);
+            tStr.drawAtPointWithAttributes($.NSMakePoint(timeLeftX, topY + (20 - tSz.height) / 2), tAttrs);
+          }
+
+          var rawHeader = (podMode.showTitle ? podMode.showTitle + ' · ' : '') + (podMode.title || '播客字幕同步');
+          var hAttrs = $.NSMutableDictionary.alloc.init;
+          hAttrs.setObjectForKey(fontAt(11, true), $.NSFontAttributeName);
+          hAttrs.setObjectForKey(accentCol, $.NSForegroundColorAttributeName);
+          var headerAvailW = Math.max(80, timeLeftX - 10 - 28);
+          var cleanHeader = truncateTextToWidth(rawHeader, hAttrs, headerAvailW);
+          var hNs = $.NSString.stringWithString(cleanHeader);
+          var hSz = hNs.sizeWithAttributes(hAttrs);
+          hNs.drawAtPointWithAttributes($.NSMakePoint(28, topY + (20 - hSz.height) / 2), hAttrs);
 
           // 字幕正文（顶部向下排布，Cocoa 坐标系从 y 递减）
           var curY = topY - 8;
@@ -1847,27 +1906,22 @@ function run(argv){
           accentCol.setFill;
           $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(novelTransRect, 14, 14).fill;
 
-          var cp = $.NSMutableParagraphStyle.alloc.init;
-          cp.setAlignment($.NSTextAlignmentCenter);
           var bAttr = $.NSMutableDictionary.alloc.init;
           bAttr.setObjectForKey(fontAt(11.5, true), $.NSFontAttributeName);
           bAttr.setObjectForKey(INK, $.NSForegroundColorAttributeName);
-          bAttr.setObjectForKey(cp, $.NSParagraphStyleAttributeName);
-          $.NSString.stringWithString('◀ 上一页').drawInRectWithAttributes($.NSMakeRect(7, 13, 70, 17), bAttr);
-          $.NSString.stringWithString('下一页 ▶').drawInRectWithAttributes($.NSMakeRect(Wc - 134, 13, 70, 17), bAttr);
+          drawCenteredText('◀ 上一页', novelPrevRect, bAttr);
+          drawCenteredText('下一页 ▶', novelNextRect, bAttr);
 
           var tAttr = $.NSMutableDictionary.alloc.init;
           tAttr.setObjectForKey(fontAt(11.5, true), $.NSFontAttributeName);
           tAttr.setObjectForKey(rgba(1, 1, 1, 0.98), $.NSForegroundColorAttributeName);
-          tAttr.setObjectForKey(cp, $.NSParagraphStyleAttributeName);
-          $.NSString.stringWithString('✨ 译').drawInRectWithAttributes($.NSMakeRect(Wc - 60, 13, 53, 17), tAttr);
+          drawCenteredText('✨ 译', novelTransRect, tAttr);
 
           var pageStr = ((Number(novelMode.pageIndex) || 0) + 1) + ' / ' + Math.max(1, Number(novelMode.totalPages) || 1);
           var pAttr = $.NSMutableDictionary.alloc.init;
           pAttr.setObjectForKey($.NSFont.monospacedDigitSystemFontOfSizeWeight(11.5, 0.3), $.NSFontAttributeName);
           pAttr.setObjectForKey(accentCol, $.NSForegroundColorAttributeName);
-          pAttr.setObjectForKey(cp, $.NSParagraphStyleAttributeName);
-          $.NSString.stringWithString(pageStr).drawInRectWithAttributes($.NSMakeRect(80, 13, Wc - 218, 17), pAttr);
+          drawCenteredText(pageStr, $.NSMakeRect(80, 7, Wc - 218, 28), pAttr);
         } catch (e) {}
       },
     }});
@@ -1921,10 +1975,9 @@ function run(argv){
       // 不 fill 背景:窗口 backgroundColor=clear、视图不画底色即保持透明。
       var f = win.frame;
       if (podMode.active) {
-        // 播客专属静态形态：完全不晃动、不倾斜、不弹委屈/生气，绘制定制耳机+坐垫姿态
+        // 播客专属像素坐姿耳机形态：完全不晃动、不倾斜、不弹委屈/生气
         var podR = $.NSMakeRect(0, 0, f.size.width, f.size.height);
-        drawSprite(FR.idle0, podR);
-        drawPodcastPatrickPose(podR);
+        drawPodcastPatrickScene(podR);
         return;
       }
       // 答错:整窗轻微左右抖动(用平移整个绘制内容模拟)
