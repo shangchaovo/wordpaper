@@ -969,7 +969,10 @@
       ts.className = 'podcast-cue-ts';
       ts.textContent = fmtTime(cue.startSec);
       const lines = resolveCueDisplay(cue, activePodcast);
-      const main = renderInteractiveParagraph(lines.primary, hitSet, cue.text);
+      const useKara = Boolean(cue.words && cue.words.length && (activePodcast.displayMode || 'bilingual') !== 'target');
+      const main = useKara
+        ? renderKaraokeParagraph(cue.words, hitSet, cue.text)
+        : renderInteractiveParagraph(lines.primary, hitSet, cue.text);
       el.append(ts, main);
       if (lines.secondary) {
         const sub = renderInteractiveParagraph(lines.secondary, hitSet, lines.secondary);
@@ -988,6 +991,74 @@
       });
       list.appendChild(el);
     });
+    karaLastKey = '';
+    applyKaraoke();
+  }
+
+  /* ---------- Karaoke: highlight the word being spoken, using Apple's per-word timings ---------- */
+  let karaTimer = null;
+  let karaLastKey = '';
+
+  function renderKaraokeParagraph(words, hitSet, contextText) {
+    const wrap = document.createElement('div');
+    wrap.className = 'kara-line';
+    words.forEach((w, i) => {
+      const tok = String(w[2] || '');
+      const clean = tok.replace(/^[^A-Za-zÀ-ÿ']+|[^A-Za-zÀ-ÿ']+$/g, '');
+      const hit = clean ? hitSet[clean.toLowerCase()] : null;
+      const span = document.createElement('span');
+      span.className = 'media-word' + (hit ? ' hit' : '');
+      span.dataset.wi = String(i);
+      span.textContent = tok;
+      if (hit && hit.meaning) span.title = `${hit.word} ${hit.phonetic || ''} · ${hit.meaning}`;
+      if (clean) {
+        span.addEventListener('click', (e) => {
+          e.stopPropagation();
+          lookupWord(hit ? hit.word : clean, contextText);
+        });
+      }
+      if (i) wrap.appendChild(document.createTextNode(' '));
+      wrap.appendChild(span);
+    });
+    return wrap;
+  }
+
+  function findWordIndex(words, t) {
+    if (!words.length || t < words[0][0] - 0.05) return -1;
+    let lo = 0, hi = words.length - 1, ans = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (words[mid][0] <= t + 0.03) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return ans;
+  }
+
+  // Event-driven: wakes exactly at the next word boundary instead of polling every frame.
+  function applyKaraoke() {
+    clearTimeout(karaTimer);
+    karaTimer = null;
+    const audio = $('#podcast-audio');
+    const list = $('#podcast-cue-list');
+    if (!audio || !activePodcast || !list) return;
+    const cue = activePodcastCues[activeCueIndex];
+    const line = list.querySelector(`.podcast-cue[data-cue-index="${activeCueIndex}"] .kara-line`);
+    if (!cue || !cue.words || !line) return;
+    const t = (Number(audio.currentTime) || 0) + (Number(podcastSyncOffset) || 0);
+    const wi = podcastAdBreak ? -1 : findWordIndex(cue.words, t);
+    const key = `${activeCueIndex}:${wi}`;
+    if (key !== karaLastKey) {
+      karaLastKey = key;
+      line.querySelectorAll('[data-wi]').forEach((s) => {
+        const i = Number(s.dataset.wi);
+        s.classList.toggle('kara-done', i < wi);
+        s.classList.toggle('kara-now', i === wi);
+      });
+    }
+    if (audio.paused || audio.ended) return;
+    const next = cue.words[wi + 1];
+    const rate = Number(audio.playbackRate) || 1;
+    const delay = next ? ((next[0] - t) / rate) * 1000 : 250;
+    karaTimer = setTimeout(applyKaraoke, Math.max(16, Math.min(400, delay)));
   }
 
   function highlightActiveCue(scrollIntoView) {
@@ -1412,6 +1483,7 @@
         ensureUpcomingPodcastTranslations();
       }
     }
+    applyKaraoke();
     if (!audio.paused && activePodcastCues.length) {
       const now = Date.now();
       const alignEvery = podcastAdBreak ? 5000 : 22000;
@@ -2156,8 +2228,8 @@
     connectDesktopLiveEvents();
     $('#btn-apple-takeover')?.addEventListener('click', takeOverFromApple);
     const podAudio = $('#podcast-audio');
-    podAudio?.addEventListener('play', renderAppleNowBar);
-    podAudio?.addEventListener('pause', renderAppleNowBar);
+    podAudio?.addEventListener('play', () => { renderAppleNowBar(); applyKaraoke(); });
+    podAudio?.addEventListener('pause', () => { renderAppleNowBar(); applyKaraoke(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) pollAppleNow(); });
     startAppleNowPolling();
   }

@@ -1119,6 +1119,14 @@ body:not(.layout-editing) .app .workbench.right-empty > .panel-right {
   transition: background-color .12s ease;
 }
 .media-word:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+/* Karaoke: words already spoken stay solid, upcoming words are dimmed, the current word glows. */
+.kara-line .media-word { transition: color .14s ease, background-color .14s ease; }
+.podcast-cue.active .kara-line .media-word { color: var(--sub); }
+.podcast-cue.active .kara-line .media-word.kara-done { color: var(--ink); }
+.podcast-cue.active .kara-line .media-word.kara-now {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
 .media-word.hit {
   background: var(--accent-soft);
   color: var(--accent-2);

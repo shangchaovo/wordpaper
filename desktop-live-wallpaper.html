@@ -100,6 +100,7 @@
   }
   .canvas-layer.instant { transition: none; }
   .canvas-layer.on { opacity: 1; }
+  .canvas-layer:not([src]) { display: none; }
 
   .top-strip {
     display: flex;
@@ -204,9 +205,7 @@
     border-radius: 0 6px 6px 0;
     background: var(--accent);
   }
-  .slide-enter {
-    animation: gentleSlide 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-  }
+  .slide-enter { animation: none; }
   @keyframes gentleSlide {
     0% { opacity: 0.55; transform: translateY(8px); }
     100% { opacity: 1; transform: translateY(0); }
@@ -229,7 +228,18 @@
   }
   #pod-main-grid {
     transform: translate(var(--pod-ox, 0vw), var(--pod-oy, 0vh));
-    transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #active-primary.kara .kw {
+    color: var(--sub);
+    border-radius: 8px;
+    transition: color 0.16s ease, background-color 0.16s ease;
+  }
+  #active-primary.kara .kw.done { color: var(--ink); }
+  #active-primary.kara .kw.now {
+    color: var(--accent);
+    background: var(--accent-soft);
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
   }
   .active-secondary:empty { display: none; }
 
@@ -645,29 +655,59 @@
     $('#view-podcast').hidden = useCanvas || ch !== 'podcast';
     $('#view-novel').hidden = useCanvas || ch !== 'novel';
     $('#view-words').hidden = useCanvas || ch !== 'words';
+    // The canvas frame already contains the background: drop the full-screen background
+    // layers so WebKit doesn't keep extra retina-sized compositing surfaces in memory.
+    ['#bg-photo', '#bg-scrim', '#bg-pattern'].forEach(sel => { $(sel).style.display = useCanvas ? 'none' : ''; });
+    if (!useCanvas) releaseCanvasSlots();
   }
 
-  function renderCanvasLayer() {
+  const canvasSlotUrl = { a: '', b: '' };
+  function setSlotImage(slot, url) {
+    const img = $(slot === 'a' ? '#canvas-img-a' : '#canvas-img-b');
+    const old = canvasSlotUrl[slot];
+    canvasSlotUrl[slot] = url;
+    if (url) img.src = url; else img.removeAttribute('src');
+    if (old && old !== url) URL.revokeObjectURL(old);
+    return img;
+  }
+  function releaseCanvasSlots() {
+    setSlotImage('a', '');
+    setSlotImage('b', '');
+    $('#canvas-img-a').classList.remove('on');
+    $('#canvas-img-b').classList.remove('on');
+    lastCanvasVer = 0;
+  }
+
+  // Frames arrive as blobs: only the visible frame (plus one during the cross-fade) stays decoded,
+  // and old frames are released immediately instead of piling up in WebKit's image cache.
+  async function renderCanvasLayer() {
     const ver = Number(state.canvasVer) || 0;
     if (ver <= 0 || ver === lastCanvasVer) return;
     lastCanvasVer = ver;
+    let blob;
+    try {
+      const r = await fetch(`/desktop-live-canvas.png?v=${ver}`, { cache: 'no-store' });
+      if (!r.ok) return;
+      blob = await r.blob();
+    } catch { return; }
+    if (ver < lastCanvasVer) return; // a newer frame is already on its way
     const nextSlot = activeCanvasSlot === 'a' ? 'b' : 'a';
-    const nextImg = $(nextSlot === 'a' ? '#canvas-img-a' : '#canvas-img-b');
-    const prevImg = $(activeCanvasSlot === 'a' ? '#canvas-img-a' : '#canvas-img-b');
-    const loader = new Image();
-    loader.onload = () => {
-      if (ver < lastCanvasVer) return; // drop stale out-of-order frame during fast drags
-      const now = Date.now();
-      const rapid = (now - lastCanvasSwapAt) < 280;
-      lastCanvasSwapAt = now;
-      nextImg.classList.toggle('instant', rapid);
-      prevImg.classList.toggle('instant', rapid);
-      nextImg.src = loader.src;
-      nextImg.classList.add('on');
-      prevImg.classList.remove('on');
-      activeCanvasSlot = nextSlot;
-    };
-    loader.src = `/desktop-live-canvas.png?v=${ver}`;
+    const prevSlot = activeCanvasSlot;
+    const nextImg = setSlotImage(nextSlot, URL.createObjectURL(blob));
+    try { await nextImg.decode(); } catch {}
+    if (ver < lastCanvasVer) return;
+    const prevImg = $(prevSlot === 'a' ? '#canvas-img-a' : '#canvas-img-b');
+    const now = Date.now();
+    const rapid = (now - lastCanvasSwapAt) < 280;
+    lastCanvasSwapAt = now;
+    nextImg.classList.toggle('instant', rapid);
+    prevImg.classList.toggle('instant', rapid);
+    nextImg.classList.add('on');
+    prevImg.classList.remove('on');
+    activeCanvasSlot = nextSlot;
+    setTimeout(() => {
+      if (activeCanvasSlot === nextSlot && !prevImg.classList.contains('on')) setSlotImage(prevSlot, '');
+    }, rapid ? 30 : 320);
   }
 
   /* ---- PODCAST RENDER (event/250ms driven, ZERO 60fps rAF!) ---- */
@@ -800,7 +840,13 @@
       $('#prev-line').textContent = prev ? resolvePodLines(prev).primary : '';
       const card = $('#active-card');
       card.classList.remove('slide-enter'); void card.offsetWidth; card.classList.add('slide-enter');
-      $('#active-primary').innerHTML = highlightTextHtml(lines.primary, state.vocabDict);
+      const mode = state.displayMode || 'bilingual';
+      const kara = Boolean(cur && cur.words && cur.words.length && mode !== 'target' && mode !== 'zh');
+      const primaryEl = $('#active-primary');
+      primaryEl.innerHTML = kara ? karaokeHtml(cur.words, state.vocabDict) : highlightTextHtml(lines.primary, state.vocabDict);
+      primaryEl.classList.toggle('kara', kara);
+      karaCueIdx = kara ? idx : -1;
+      karaKey = '';
       $('#active-secondary').textContent = lines.secondary || '';
       $('#next-line-1').textContent = next1 ? resolvePodLines(next1).primary : '';
       $('#next-line-2').textContent = next2 ? resolvePodLines(next2).primary : '';
@@ -818,6 +864,63 @@
       clearInterval(podTickTimer);
       podTickTimer = null;
     }
+    tickKaraoke();
+  }
+
+  /* ---- KARAOKE: highlight the spoken word using Apple's per-word timings.
+   *      Wakes exactly at each word boundary (no animation loop -> near-zero CPU). ---- */
+  let karaCueIdx = -1;
+  let karaKey = '';
+  let karaTimer = null;
+
+  function karaokeHtml(words, dict) {
+    const map = dict || {};
+    return words.map((w, i) => {
+      const tok = String(w[2] || '');
+      const clean = tok.replace(/^[^A-Za-z']+|[^A-Za-z']+$/g, '').toLowerCase();
+      const hl = clean && map[clean] ? ' vocab-hl' : '';
+      return `<span class="kw${hl}" data-wi="${i}">${escapeHtml(tok)}</span>`;
+    }).join(' ');
+  }
+
+  function liveTtmlTime() {
+    const elapsed = state.playing && state.updatedAt
+      ? Math.max(0, (Date.now() - state.updatedAt) / 1000) * (Number(state.playbackRate) || 1)
+      : 0;
+    return Math.max(0, (Number(state.currentTime) || 0) + elapsed + (Number(state.timeOffset) || 0));
+  }
+
+  function tickKaraoke() {
+    clearTimeout(karaTimer);
+    karaTimer = null;
+    if (state.channel !== 'podcast' || state.adBreak || karaCueIdx < 0) return;
+    const cue = (state.cues || [])[karaCueIdx];
+    if (!cue || !cue.words || !cue.words.length) return;
+    const words = cue.words;
+    const t = liveTtmlTime();
+    let wi = -1;
+    if (t >= words[0][0] - 0.05) {
+      let lo = 0, hi = words.length - 1;
+      wi = 0;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (words[mid][0] <= t + 0.03) { wi = mid; lo = mid + 1; } else hi = mid - 1;
+      }
+    }
+    const key = `${karaCueIdx}:${wi}`;
+    if (key !== karaKey) {
+      karaKey = key;
+      $('#active-primary').querySelectorAll('.kw').forEach((s) => {
+        const i = Number(s.dataset.wi);
+        s.classList.toggle('done', i < wi);
+        s.classList.toggle('now', i === wi);
+      });
+    }
+    if (!state.playing) return;
+    const next = words[wi + 1];
+    const rate = Number(state.playbackRate) || 1;
+    const delay = next ? ((next[0] - t) / rate) * 1000 : 250;
+    karaTimer = setTimeout(tickKaraoke, Math.max(16, Math.min(400, delay)));
   }
 
   /* ---- NOVEL RENDER (only on page/translation change -> 0% idle CPU!) ---- */
