@@ -30,6 +30,7 @@
   let lastPatrickCueKey = '';
   let podcastLiveActive = false;
   let podcastAutoTransBusy = false;
+  let podcastTranscribePollTimer = null;
   let lastLiveHeartbeatAt = 0;
   let lastLiveThemeSig = '';
   let lastPodcastActionSeq = 0;
@@ -680,7 +681,11 @@
           await loadPodcasts();
           await selectPodcast(res.podcast.id);
           if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) openVocabModal(res.podcast.title, res.vocabMatch);
-          else toast(res.transcriptFetched ? `已抓取《${res.podcast.title}》与 ${res.cues.length} 句字幕 ✓` : `已抓取《${res.podcast.title}》，该源未附带官方字幕，可点「本地转写」或拖入字幕`);
+          else if (res.transcriptFetched) toast(`已抓取《${res.podcast.title}》与 ${res.cues.length} 句官方字幕 ✓`);
+          else if (res.autoTranscribing) {
+            startTranscribePoller(res.podcast.id);
+            toast(`已导入《${res.podcast.title}》，本机 Whisper 正在自动流式提取字幕（约 8 秒出首批字幕）`);
+          } else toast(`已抓取《${res.podcast.title}》，可点「自动提取字幕」或拖入字幕`);
         } catch (err) {
           toast(err.message || '抓取失败');
         } finally {
@@ -871,6 +876,7 @@
       }
       notifyWallpaperUpdate(false);
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+      if (data.transcribing) startTranscribePoller(activePodcast.id);
     } catch (err) {
       toast(err.message || '打开播客失败');
     }
@@ -1031,6 +1037,9 @@
       theme: style.theme || null,
       bgPattern: style.bgPattern || 'soft',
       bgImage: style.bgImage || '',
+      fontScale: Number(style.fontScale) || 1,
+      layoutOffsetX: Number(style.layoutOffsetX) || 0,
+      layoutOffsetY: Number(style.layoutOffsetY) || 0,
     };
     if (opts.forceFull) {
       const { vocabDict, vocabOrder } = buildLiveVocabPayload(activePodcastVocab);
@@ -1039,7 +1048,7 @@
       body.vocabOrder = vocabOrder;
     }
     lastLiveHeartbeatAt = Date.now();
-    lastLiveThemeSig = JSON.stringify([body.theme && body.theme.name, body.bgPattern, (body.bgImage || '').length]);
+    lastLiveThemeSig = JSON.stringify([body.theme && body.theme.name, body.bgPattern, (body.bgImage || '').length, body.fontScale, body.layoutOffsetX, body.layoutOffsetY]);
     try {
       await fetch('desktop-live-podcast.php', {
         method: 'POST',
@@ -1110,9 +1119,74 @@
   function syncLiveTheme() {
     if (!podcastLiveActive || !activePodcast) return;
     const style = (appBridge && appBridge.getWallpaperStyle && appBridge.getWallpaperStyle()) || {};
-    const sig = JSON.stringify([style.theme && style.theme.name, style.bgPattern, (style.bgImage || '').length]);
+    const sig = JSON.stringify([style.theme && style.theme.name, style.bgPattern, (style.bgImage || '').length, style.fontScale, style.layoutOffsetX, style.layoutOffsetY]);
     if (sig === lastLiveThemeSig) return;
     syncPodcastLiveDesktop({ forceFull: false });
+  }
+
+  function startTranscribePoller(podId) {
+    if (!podId) return;
+    clearInterval(podcastTranscribePollTimer);
+    const prog = $('#podcast-translate-progress');
+    if (prog && !podcastPretranslateRunning) {
+      prog.hidden = false;
+      prog.textContent = '🎙️ 本机 Whisper 正在自动流式提取字幕（首批约 8 秒出字）…';
+    }
+    podcastTranscribePollTimer = setInterval(async () => {
+      if (!activePodcast || activePodcast.id !== podId) {
+        clearInterval(podcastTranscribePollTimer);
+        podcastTranscribePollTimer = null;
+        return;
+      }
+      try {
+        const prevCount = activePodcastCues.length;
+        const data = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}`);
+        if (!activePodcast || activePodcast.id !== podId) return;
+        const nextCues = data.cues || [];
+        if (nextCues.length !== prevCount) {
+          activePodcast = data.podcast;
+          activePodcastCues = nextCues;
+          activePodcastVocab = data.vocabMatch;
+          if (activeCueIndex < 0 && nextCues.length) activeCueIndex = 0;
+          renderPodcastList();
+          renderPodcastDeck();
+          if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+          ensureUpcomingPodcastTranslations();
+          if (prevCount === 0 && nextCues.length > 0) {
+            toast(`已自动流式提取出首批 ${nextCues.length} 句字幕并开始自动翻译 ✓`);
+          }
+        }
+        if (prog && !podcastPretranslateRunning) {
+          if (data.transcribing) {
+            prog.hidden = false;
+            prog.textContent = `🎙️ Whisper 流式提取中… 已就绪 ${nextCues.length} 句字幕（边播边提取）`;
+          } else {
+            prog.textContent = `✓ 本集字幕提取完成（共 ${nextCues.length} 句）`;
+            setTimeout(() => { if (!podcastPretranslateRunning && prog) prog.hidden = true; }, 3500);
+            clearInterval(podcastTranscribePollTimer);
+            podcastTranscribePollTimer = null;
+          }
+        } else if (!data.transcribing) {
+          clearInterval(podcastTranscribePollTimer);
+          podcastTranscribePollTimer = null;
+        }
+      } catch {}
+    }, 2400);
+  }
+
+  async function triggerStreamingTranscribeIfEmpty(seekSec = null) {
+    if (!activePodcast || !activePodcast.hasAudio) return;
+    if (activePodcastCues.length > 0 && seekSec == null) return;
+    const podId = activePodcast.id;
+    try {
+      const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/transcribe`, {
+        method: 'POST',
+        body: seekSec != null ? { seekSec } : {},
+      });
+      if (res.streaming || res.transcribing) {
+        startTranscribePoller(podId);
+      }
+    } catch {}
   }
 
   function syncCurrentCueToPatrick(force = false) {
@@ -1191,7 +1265,11 @@
           await loadPodcasts();
           await selectPodcast(res.podcast.id);
           if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) openVocabModal(res.podcast.title, res.vocabMatch);
-          else toast(res.transcriptFetched ? `已抓取《${res.podcast.title}》与 ${res.cues.length} 句官方字幕 ✓` : `已导入《${res.podcast.title}》，可一键 Whisper 自动提取字幕`);
+          else if (res.transcriptFetched) toast(`已抓取《${res.podcast.title}》与 ${res.cues.length} 句官方字幕 ✓`);
+          else if (res.autoTranscribing) {
+            startTranscribePoller(res.podcast.id);
+            toast(`已导入《${res.podcast.title}》，本机 Whisper 正在自动流式提取字幕（约 8 秒出首批字幕）`);
+          } else toast(`已导入《${res.podcast.title}》，可一键 Whisper 自动提取字幕`);
         } catch (err) {
           toast(err.message || '抓取失败');
         } finally {
@@ -1263,6 +1341,9 @@
               openVocabModal(res.podcast.title, res.vocabMatch);
             } else if (res.cues && res.cues.length) {
               toast(`已自动抓取《${res.podcast.title}》的 ${res.cues.length} 句官方字幕 ✓`);
+            } else if (res.autoTranscribing) {
+              startTranscribePoller(res.podcast.id);
+              toast(`已导入《${res.podcast.title}》，本机 Whisper 正在自动流式提取字幕（约 8 秒出首批字幕）`);
             } else {
               toast(`已导入《${res.podcast.title}》（官方未发布字幕，可点「自动提取字幕」用本机 Whisper 提取）`);
             }
@@ -1416,7 +1497,7 @@
       });
     }
 
-    // Poll companion novel page-turn triggers (from Patrick keyboard '[' / ']')
+    // Poll companion novel page-turn & translate triggers (from Patrick dock buttons & desktop hotkeys!)
     setInterval(async () => {
       if (activeChannel !== 'novel' || !activeNovel) return;
       try {
@@ -1427,10 +1508,13 @@
         if (seq > lastRemoteNovelSeq) {
           const isFirst = lastRemoteNovelSeq === 0;
           lastRemoteNovelSeq = seq;
-          if (!isFirst && d.dir) turnNovelPage(Number(d.dir) < 0 ? -1 : 1);
+          if (!isFirst) {
+            if (d.action === 'translate') translateNovelPages(1);
+            else if (d.dir) turnNovelPage(Number(d.dir) < 0 ? -1 : 1);
+          }
         }
       } catch {}
-    }, 1200);
+    }, 300);
     $('#btn-novel-vocab-hits')?.addEventListener('click', () => {
       if (activeNovel) openVocabModal(activeNovel.title, activeNovelVocab);
     });
@@ -1529,6 +1613,7 @@
     podAudioEl?.addEventListener('timeupdate', onPodcastTimeUpdate);
     podAudioEl?.addEventListener('play', () => {
       syncPodcastLiveDesktop({ forceFull: true, activeOverride: true });
+      if (!activePodcastCues.length) triggerStreamingTranscribeIfEmpty(podAudioEl.currentTime || 0);
       ensureUpcomingPodcastTranslations();
     });
     podAudioEl?.addEventListener('pause', () => {
@@ -1537,6 +1622,11 @@
     podAudioEl?.addEventListener('seeked', () => {
       onPodcastTimeUpdate();
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+      const curT = podAudioEl.currentTime || 0;
+      const lastCueEnd = activePodcastCues.length ? (activePodcastCues[activePodcastCues.length - 1].endSec || 0) : 0;
+      if (!activePodcastCues.length || curT > lastCueEnd + 10) {
+        triggerStreamingTranscribeIfEmpty(curT);
+      }
       ensureUpcomingPodcastTranslations();
     });
     podAudioEl?.addEventListener('ratechange', () => {
@@ -1624,16 +1714,21 @@
       if (!activePodcast) return;
       const btn = $('#btn-podcast-transcribe');
       const old = btn.textContent;
-      btn.disabled = true; btn.textContent = '转写中…';
+      btn.disabled = true; btn.textContent = '启动中…';
       try {
         const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(activePodcast.id)}/transcribe`, { method: 'POST', body: {} });
-        activePodcast = res.podcast;
-        activePodcastCues = res.cues || [];
-        activePodcastVocab = res.vocabMatch;
-        activeCueIndex = activePodcastCues.length ? 0 : -1;
-        renderPodcastList();
-        renderPodcastDeck();
-        openVocabModal(activePodcast.title, activePodcastVocab);
+        if (res.streaming || res.transcribing) {
+          startTranscribePoller(activePodcast.id);
+          toast('已启动本机 Whisper 流式字幕提取，约 8 秒自动出首批字幕 ✓');
+        } else {
+          activePodcast = res.podcast;
+          activePodcastCues = res.cues || [];
+          activePodcastVocab = res.vocabMatch;
+          activeCueIndex = activePodcastCues.length ? 0 : -1;
+          renderPodcastList();
+          renderPodcastDeck();
+          openVocabModal(activePodcast.title, activePodcastVocab);
+        }
       } catch (err) {
         toast(err.message || '本地转写不可用');
       } finally {
@@ -1730,6 +1825,9 @@
       openVocabModal(res.podcast.title, res.vocabMatch);
     } else if (res.cues && res.cues.length) {
       toast(`已自动抓取《${res.podcast.title}》的 ${res.cues.length} 句官方字幕 ✓`);
+    } else if (res.autoTranscribing) {
+      startTranscribePoller(res.podcast.id);
+      toast(`已导入《${res.podcast.title}》，本机 Whisper 正在自动流式提取字幕（约 8 秒出首批字幕）`);
     } else {
       toast(`已导入《${res.podcast.title}》（已检查 Apple TTML 与 RSS，该单集无官方字幕；可一键 Whisper 自动提取）`);
     }

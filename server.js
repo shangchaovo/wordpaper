@@ -294,6 +294,8 @@ const COMPANION_METHODS = new Map([
   ['/desktop-live-podcast.json', new Set(['GET'])],
   ['/desktop-live-podcast-action.php', new Set(['POST'])],
   ['/desktop-live-podcast-action.json', new Set(['GET'])],
+  ['/desktop-live-canvas.php', new Set(['POST'])],
+  ['/desktop-live-canvas.png', new Set(['GET', 'HEAD'])],
   ['/pet-novel-page.php', new Set(['POST'])],
   ['/pet-novel-page.json', new Set(['GET'])],
   ['/pet-studio.json', new Set(['GET'])],

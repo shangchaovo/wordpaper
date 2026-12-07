@@ -2035,9 +2035,35 @@
    * 下载 / 设为桌面时再用 exportCanvas() 按原尺寸画一张不带选中框的。 */
   let liveDesktopPushTimer = 0;
   let lastUnifiedLiveSig = '';
+  let liveCanvasUploading = false;
+  let liveCanvasQueued = false;
+
+  function pushLiveCanvasBinary() {
+    if (liveCanvasUploading) { liveCanvasQueued = true; return; }
+    const canvas = exportCanvas();
+    if (!canvas) return;
+    liveCanvasUploading = true;
+    liveCanvasQueued = false;
+    canvas.toBlob(async (blob) => {
+      try {
+        if (!blob) return;
+        const headers = { 'Content-Type': blob.type || 'image/jpeg' };
+        try {
+          const tok = window.Store && window.Store.csrfToken && window.Store.csrfToken();
+          if (tok) headers['X-CSRF-Token'] = tok;
+        } catch {}
+        await fetch('desktop-live-canvas.php', { method: 'POST', headers, body: blob });
+      } catch {}
+      finally {
+        liveCanvasUploading = false;
+        if (liveCanvasQueued) pushLiveCanvasBinary();
+      }
+    }, 'image/jpeg', 0.93);
+  }
+
   function scheduleUnifiedLiveDesktop(sel) {
     if (!sel || window.Store?.isGuest?.()) return;
-    if (dragHl) return; // avoid spamming during canvas drag
+    if (dragHl) return; // push cleanly on pointerup without flooding mid-drag
     const ch = (window.MediaChannels && window.MediaChannels.getActiveChannel && window.MediaChannels.getActiveChannel()) || 'words';
     if (ch === 'podcast') {
       if (window.MediaChannels && window.MediaChannels.syncLiveTheme) window.MediaChannels.syncLiveTheme();
@@ -2050,6 +2076,7 @@
       const theme = THEMES[(settings && settings.theme) || 'liquid'] || THEMES.liquid;
       const lib = LIBRARIES.find(l => l.id === (settings && settings.library));
       const vocabLibraryLabel = (lib && (lib.shortName || lib.name)) || '词书';
+      const wpos = (settings && settings.pos && settings.pos.words) || {};
       const payload = {
         active: true,
         channel: activeCh,
@@ -2058,6 +2085,9 @@
         theme,
         bgPattern: (settings && settings.bgPattern) || 'soft',
         bgImage: (settings && settings.bgImage) || '',
+        fontScale: Number(settings && settings.fontScale) || 1,
+        layoutOffsetX: Math.round(((Number(wpos.x != null ? wpos.x : 0.5) - 0.5) * 60) * 10) / 10,
+        layoutOffsetY: Math.round(((Number(wpos.y != null ? wpos.y : 0.5) - 0.5) * 50) * 10) / 10,
         vocabLibraryLabel,
       };
       if (activeCh === 'novel') {
@@ -2083,7 +2113,14 @@
           customText: (settings && settings.customText) || '',
         };
       }
-      const sig = JSON.stringify([payload.channel, payload.theme.name, payload.bgPattern, (payload.bgImage || '').length, payload.novelData, payload.wordsData]);
+      // Include layout/pos/fontScale/photo in signature so ANY drag or font size change uploads a fresh pixel-perfect frame!
+      const sig = JSON.stringify([
+        payload.channel, payload.theme.name, payload.bgPattern, (payload.bgImage || '').length,
+        settings && settings.fontScale, settings && settings.fontWeight, settings && settings.fontStyle,
+        settings && settings.inkOverride, settings && settings.pos, settings && settings.bgImagePos,
+        settings && settings.bgImageZoom, settings && settings.showExample, settings && settings.showPhonetic,
+        payload.novelData, payload.wordsData,
+      ]);
       if (sig === lastUnifiedLiveSig) return;
       lastUnifiedLiveSig = sig;
       const headers = { 'Content-Type': 'application/json' };
@@ -2092,7 +2129,8 @@
         if (tok) headers['X-CSRF-Token'] = tok;
       } catch {}
       fetch('desktop-live-podcast.php', { method: 'POST', headers, body: JSON.stringify(payload) }).catch(() => {});
-    }, 110);
+      pushLiveCanvasBinary();
+    }, 90);
   }
 
   let lastPaint = null;
@@ -4067,10 +4105,14 @@
         getLibrary: () => settings && settings.library,
         getWallpaperStyle: () => {
           const lib = LIBRARIES.find(l => l.id === (settings && settings.library));
+          const wpos = (settings && settings.pos && settings.pos.words) || {};
           return {
             theme: THEMES[(settings && settings.theme) || 'liquid'] || THEMES.liquid,
             bgPattern: (settings && settings.bgPattern) || 'soft',
             bgImage: (settings && settings.bgImage) || '',
+            fontScale: Number(settings && settings.fontScale) || 1,
+            layoutOffsetX: Math.round(((Number(wpos.x != null ? wpos.x : 0.5) - 0.5) * 60) * 10) / 10,
+            layoutOffsetY: Math.round(((Number(wpos.y != null ? wpos.y : 0.5) - 0.5) * 50) * 10) / 10,
             vocabLibraryLabel: (lib && (lib.shortName || lib.name)) || '词书',
           };
         },

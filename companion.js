@@ -1499,14 +1499,17 @@ function run(argv){
 
   function makeHighlightedAttrStr(text, highlights, size, bold, baseColor, accentColor){
     var str = String(text || '');
-    var attr = $.NSMutableAttributedString.alloc.initWithString(str);
+    var attr = $.NSMutableAttributedString.alloc.init;
+    attr.mutableString.appendString(str);
     var fullRange = $.NSMakeRange(0, attr.length);
     var ps = $.NSMutableParagraphStyle.alloc.init;
     ps.setLineSpacing(3.2);
     ps.setLineBreakMode($.NSLineBreakByWordWrapping);
-    attr.addAttributeValueRange($.NSFontAttributeName, fontAt(size, bold), fullRange);
-    attr.addAttributeValueRange($.NSForegroundColorAttributeName, baseColor, fullRange);
-    attr.addAttributeValueRange($.NSParagraphStyleAttributeName, ps, fullRange);
+    if (fullRange.length > 0) {
+      attr.addAttributeValueRange($.NSFontAttributeName, fontAt(size, bold), fullRange);
+      attr.addAttributeValueRange($.NSForegroundColorAttributeName, baseColor, fullRange);
+      attr.addAttributeValueRange($.NSParagraphStyleAttributeName, ps, fullRange);
+    }
     if (highlights && highlights.length && str.length) {
       var lower = str.toLowerCase();
       for (var i = 0; i < highlights.length; i++) {
@@ -1665,13 +1668,13 @@ function run(argv){
             var pAttr = makeHighlightedAttrStr(podMode.primary, podMode.highlights, 14.5, true, INK, accentCol);
             var pH = measureAttrHeight(pAttr, textW);
             curY -= pH;
-            pAttr.drawWithRectOptions($.NSMakeRect(16, Math.max(24, curY), textW, pH + 2), $.NSStringDrawingUsesLineFragmentOrigin | $.NSStringDrawingUsesFontLeading);
+            pAttr.drawInRect($.NSMakeRect(16, Math.max(24, curY), textW, pH + 4));
           }
           if (podMode.secondary) {
             var sAttr = makeHighlightedAttrStr(podMode.secondary, [], 13, false, SUB, accentCol);
             var sH = measureAttrHeight(sAttr, textW);
             curY -= (8 + sH);
-            sAttr.drawWithRectOptions($.NSMakeRect(16, Math.max(18, curY), textW, sH + 2), $.NSStringDrawingUsesLineFragmentOrigin | $.NSStringDrawingUsesFontLeading);
+            sAttr.drawInRect($.NSMakeRect(16, Math.max(18, curY), textW, sH + 4));
           }
           if (podMode.highlights && podMode.highlights.length) {
             var hlStr = '★ 词书命中：' + podMode.highlights.slice(0, 5).join(' · ');
@@ -1747,13 +1750,154 @@ function run(argv){
       if (bubbleWin && bubbleWin.isVisible) bubbleWin.orderOut($());
     }
     if (changed) {
-      layoutPodSubWinSize();
+      try { layoutPodSubWinSize(); } catch (e) {}
       if (podSubWin && !podSubWin.isVisible) {
         syncPodSubWinPosition();
         podSubWin.orderFrontRegardless;
       }
       if (podSubView) podSubView.setNeedsDisplay(true);
       grip.setNeedsDisplay(true);
+    }
+  }
+
+  /* ── 派大星「小说桌面翻页条」：用户在桌面即可直接点左右翻页或按快捷键翻页 ── */
+  var novelMode = { active: false, title: '', pageIndex: 0, totalPages: 1 };
+  var novelDockWin = null, novelDockView = null, novelDockGlass = null;
+  var novelDockW = 296, novelDockH = 42;
+  var novelPrevRect = null, novelNextRect = null, novelTransRect = null;
+  var novelDrag = null;
+
+  function syncNovelDockPosition(){
+    if (!novelDockWin || !novelMode.active) return;
+    var sf = win.screen ? win.screen.visibleFrame : screen;
+    var minX = sf.origin.x + 8, maxX = sf.origin.x + sf.size.width - novelDockW - 8;
+    var minY = sf.origin.y + 8, maxY = sf.origin.y + sf.size.height - novelDockH - 8;
+    var nx = Math.round(x + (W - novelDockW) / 2);
+    var ny = Math.round(y - novelDockH - 8);
+    if (ny < minY) ny = Math.round(y + H + 8);
+    nx = Math.max(minX, Math.min(maxX, nx));
+    ny = Math.max(minY, Math.min(maxY, ny));
+    novelDockWin.setFrameOrigin($.NSMakePoint(nx, ny));
+  }
+
+  (function buildNovelDockWin(){
+    var NName = 'DWNovelDockView' + Date.now();
+    ObjC.registerSubclass({ name: NName, superclass: 'NSView', methods: {
+      'acceptsFirstMouse:': function(){ return true; },
+      'mouseDownCanMoveWindow': function(){ return false; },
+      'mouseDown:': function(e){
+        var pt = novelDockView.convertPointFromView(e.locationInWindow, $());
+        if (novelPrevRect && $.NSPointInRect(pt, novelPrevRect)) {
+          postUrl('http://127.0.0.1:' + M.port + '/pet-novel-page.php?dir=-1', '');
+          return;
+        }
+        if (novelNextRect && $.NSPointInRect(pt, novelNextRect)) {
+          postUrl('http://127.0.0.1:' + M.port + '/pet-novel-page.php?dir=1', '');
+          return;
+        }
+        if (novelTransRect && $.NSPointInRect(pt, novelTransRect)) {
+          postUrl('http://127.0.0.1:' + M.port + '/pet-novel-page.php?action=translate', '');
+          return;
+        }
+        var m = $.NSEvent.mouseLocation;
+        novelDrag = { sx: m.x, sy: m.y, gx: x, gy: y, moved: false };
+      },
+      'mouseDragged:': function(e){
+        if (!novelDrag) return;
+        var m = $.NSEvent.mouseLocation;
+        var dx = m.x - novelDrag.sx, dy = m.y - novelDrag.sy;
+        if (!novelDrag.moved && Math.abs(dx) + Math.abs(dy) > 3) novelDrag.moved = true;
+        if (novelDrag.moved) {
+          x = Math.max(screen.origin.x, Math.min(novelDrag.gx + dx, screen.origin.x + screen.size.width - W));
+          y = Math.max(screen.origin.y, Math.min(novelDrag.gy + dy, screen.origin.y + screen.size.height - H));
+          win.setFrameOrigin($.NSMakePoint(x, y));
+          syncNovelDockPosition();
+        }
+      },
+      'mouseUp:': function(e){
+        if (novelDrag && novelDrag.moved) savePos();
+        novelDrag = null;
+      },
+      'drawRect:': function(rect){
+        try {
+          var Wc = novelDockW, Hc = novelDockH;
+          var bg = darkSkin ? rgba(0.08, 0.11, 0.19, 0.88) : rgba(0.99, 0.995, 1.0, 0.90);
+          var border = darkSkin ? rgba(1, 1, 1, 0.16) : rgba(0.18, 0.30, 0.46, 0.18);
+          var accentCol = darkSkin ? rgba(0.48, 0.72, 1.0, 1) : rgba(0.16, 0.45, 0.90, 1);
+          var pillBg = darkSkin ? rgba(1, 1, 1, 0.12) : rgba(0.14, 0.28, 0.48, 0.08);
+          var card = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(0.5, 0.5, Wc - 1, Hc - 1), 20, 20);
+          bg.setFill; card.fill; border.setStroke; card.lineWidth = 1; card.stroke;
+
+          novelPrevRect = $.NSMakeRect(7, 7, 68, 28);
+          novelNextRect = $.NSMakeRect(Wc - 120, 7, 68, 28);
+          novelTransRect = $.NSMakeRect(Wc - 48, 7, 41, 28);
+          pillBg.setFill;
+          $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(novelPrevRect, 14, 14).fill;
+          $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(novelNextRect, 14, 14).fill;
+          accentCol.setFill;
+          $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(novelTransRect, 14, 14).fill;
+
+          var cp = $.NSMutableParagraphStyle.alloc.init;
+          cp.setAlignment($.NSTextAlignmentCenter);
+          var bAttr = $.NSMutableDictionary.alloc.init;
+          bAttr.setObjectForKey(fontAt(11.5, true), $.NSFontAttributeName);
+          bAttr.setObjectForKey(INK, $.NSForegroundColorAttributeName);
+          bAttr.setObjectForKey(cp, $.NSParagraphStyleAttributeName);
+          $.NSString.stringWithString('◀ 上一页').drawInRectWithAttributes($.NSMakeRect(7, 13, 68, 17), bAttr);
+          $.NSString.stringWithString('下一页 ▶').drawInRectWithAttributes($.NSMakeRect(Wc - 120, 13, 68, 17), bAttr);
+
+          var tAttr = $.NSMutableDictionary.alloc.init;
+          tAttr.setObjectForKey(fontAt(11.5, true), $.NSFontAttributeName);
+          tAttr.setObjectForKey(rgba(1, 1, 1, 0.98), $.NSForegroundColorAttributeName);
+          tAttr.setObjectForKey(cp, $.NSParagraphStyleAttributeName);
+          $.NSString.stringWithString('✨译').drawInRectWithAttributes($.NSMakeRect(Wc - 48, 13, 41, 17), tAttr);
+
+          var pageStr = ((Number(novelMode.pageIndex) || 0) + 1) + ' / ' + Math.max(1, Number(novelMode.totalPages) || 1);
+          var pAttr = $.NSMutableDictionary.alloc.init;
+          pAttr.setObjectForKey($.NSFont.monospacedDigitSystemFontOfSizeWeight(11.5, 0.3), $.NSFontAttributeName);
+          pAttr.setObjectForKey(accentCol, $.NSForegroundColorAttributeName);
+          pAttr.setObjectForKey(cp, $.NSParagraphStyleAttributeName);
+          $.NSString.stringWithString(pageStr).drawInRectWithAttributes($.NSMakeRect(78, 13, Wc - 202, 17), pAttr);
+        } catch (e) {}
+      },
+    }});
+    novelDockWin = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(
+      $.NSMakeRect(0, 0, novelDockW, novelDockH),
+      $.NSWindowStyleMaskBorderless, $.NSBackingStoreBuffered, false);
+    novelDockWin.opaque = false; novelDockWin.backgroundColor = $.NSColor.clearColor;
+    novelDockWin.level = $.NSFloatingWindowLevel + 1;
+    novelDockWin.hasShadow = true;
+    novelDockWin.collectionBehavior = $.NSWindowCollectionBehaviorCanJoinAllSpaces | $.NSWindowCollectionBehaviorIgnoresCycle;
+    novelDockView = $[NName].alloc.initWithFrame($.NSMakeRect(0, 0, novelDockW, novelDockH));
+    var GlassCls2 = $.NSClassFromString('NSGlassEffectView');
+    if (GlassCls2) {
+      novelDockGlass = GlassCls2.alloc.initWithFrame($.NSMakeRect(0, 0, novelDockW, novelDockH));
+      novelDockGlass.cornerRadius = 20;
+      novelDockGlass.style = darkSkin ? 3 : 0;
+      novelDockGlass.contentView = novelDockView;
+      novelDockWin.contentView.addSubview(novelDockGlass);
+    } else {
+      novelDockWin.contentView.addSubview(novelDockView);
+    }
+  })();
+
+  function applyNovelLiveState(n){
+    if (!n || !n.active) {
+      if (novelMode.active) {
+        novelMode.active = false;
+        if (novelDockWin && novelDockWin.isVisible) novelDockWin.orderOut($());
+      }
+      return;
+    }
+    var changed = !novelMode.active || novelMode.pageIndex !== n.pageIndex || novelMode.totalPages !== n.totalPages;
+    novelMode.active = true;
+    novelMode.title = n.title || '';
+    novelMode.pageIndex = Number(n.pageIndex) || 0;
+    novelMode.totalPages = Math.max(1, Number(n.totalPages) || 1);
+    if (changed) {
+      syncNovelDockPosition();
+      if (novelDockWin && !novelDockWin.isVisible) novelDockWin.orderFrontRegardless;
+      if (novelDockView) novelDockView.setNeedsDisplay(true);
     }
   }
 
@@ -1883,6 +2027,7 @@ function run(argv){
         syncQuizWinPosition();   // 抽查卡跟着一起走
         syncSpeakWinPosition();
         syncPodSubWinPosition(); // 播客双语字幕卡跟着一起走
+        syncNovelDockPosition(); // 小说翻页条跟着一起走
         if (bubbleWin) layoutBubbleWin();   // 气泡跟随
       }
     },
@@ -2647,6 +2792,7 @@ function run(argv){
       win.setFrameOrigin($.NSMakePoint(x, y));
       if (quizWin) syncQuizWinPosition();   // 出题时走路,卡片跟随
       if (bubbleWin) layoutBubbleWin();     // 气泡跟随
+      if (novelDockWin && novelMode.active) syncNovelDockPosition();
       // 行走帧跟着"实际走过的距离"推进(每 22pt 一帧),并按朝向选右/左组
       var travelled = st.walkDist * we;
       var walkBase = st.facing === 1 ? FR.walkR0 : FR.walkL0;
@@ -2718,6 +2864,7 @@ function run(argv){
         var d = JSON.parse($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js);
         if (!d || !d.ok) return;
         if (typeof applyPodcastLiveState === 'function') applyPodcastLiveState(d.podcastLive || null);
+        if (typeof applyNovelLiveState === 'function') applyNovelLiveState(d.novelLive || null);
         if (d.idle) updateIdleContext(d.idle, Date.now());
         if (d.shortcuts) keyboardBindings = d.shortcuts;
         lastCmdSeq = Math.max(Number(d.seq) || 0, lastCmdSeq);
@@ -4616,9 +4763,27 @@ const podcastLiveState = {
   vocabDict: {},
   vocabOrder: [],
   contentVer: 0,
+  canvasVer: 0,
+  fontScale: 1,
+  layoutOffsetX: 0,
+  layoutOffsetY: 0,
   novelData: null,
   wordsData: null,
 };
+const liveCanvasFrame = { buf: null, mime: 'image/png', ver: 0 };
+
+function novelSummaryForPatrick() {
+  if (!podcastLiveState.active || podcastLiveState.channel !== 'novel' || !podcastLiveState.novelData) {
+    return { active: false };
+  }
+  const n = podcastLiveState.novelData;
+  return {
+    active: true,
+    title: n.title || '',
+    pageIndex: Number(n.pageIndex) || 0,
+    totalPages: Math.max(1, Number(n.totalPages) || 1),
+  };
+}
 
 function fmtPodTime(sec) {
   const s = Math.max(0, Math.floor(Number(sec) || 0));
@@ -8193,16 +8358,42 @@ const server = http.createServer((req, res) => {
   if (url === '/pet-novel-page.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
-    let dir = 1;
-    try { dir = Number(new URL(req.url, 'http://localhost').searchParams.get('dir')) < 0 ? -1 : 1; } catch {}
+    let dir = 1, action = 'turn';
+    try {
+      const sp = new URL(req.url, 'http://localhost').searchParams;
+      if (sp.get('action')) action = String(sp.get('action'));
+      dir = Number(sp.get('dir')) < 0 ? -1 : 1;
+    } catch {}
     state.novelPageSeq = Math.max(0, Number(state.novelPageSeq) || 0) + 1;
     state.novelPageDir = dir;
+    state.novelPageAction = action;
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ ok: true, seq: state.novelPageSeq, dir }));
+    return res.end(JSON.stringify({ ok: true, seq: state.novelPageSeq, dir, action }));
   }
   if (url === '/pet-novel-page.json') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify({ ok: true, seq: Number(state.novelPageSeq) || 0, dir: Number(state.novelPageDir) || 1 }));
+    return res.end(JSON.stringify({ ok: true, seq: Number(state.novelPageSeq) || 0, dir: Number(state.novelPageDir) || 1, action: state.novelPageAction || 'turn' }));
+  }
+  // 内存级实时壁纸帧上传/读取（单词与小说频道 1:1 保留用户调整的字号、拖拽位置、照片缩放，零磁盘写入）
+  if (url === '/desktop-live-canvas.php') {
+    if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+    if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
+    return readBody(req, body => {
+      if (!body || !body.length) { res.writeHead(400); return res.end(JSON.stringify({ ok: false })); }
+      const rawCt = String(req.headers['content-type'] || 'image/png');
+      liveCanvasFrame.buf = body;
+      liveCanvasFrame.mime = /^image\/(png|jpeg|webp)/i.test(rawCt) ? rawCt.split(';')[0] : 'image/png';
+      liveCanvasFrame.ver += 1;
+      podcastLiveState.canvasVer = liveCanvasFrame.ver;
+      if (podcastLiveState.active && podcastLiveState.desktopWallpaper) startLiveWallpaperWindow();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true, canvasVer: liveCanvasFrame.ver }));
+    });
+  }
+  if (url === '/desktop-live-canvas.png') {
+    if (!liveCanvasFrame.buf) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': liveCanvasFrame.mime || 'image/png', 'Cache-Control': 'no-store', 'Content-Length': liveCanvasFrame.buf.length });
+    return res.end(liveCanvasFrame.buf);
   }
   // 实时播客桌面壁纸 + 派大星听播客专属态同步通道
   if (url === '/desktop-live-podcast.php') {
@@ -8236,6 +8427,9 @@ const server = http.createServer((req, res) => {
       if (payload.theme && typeof payload.theme === 'object') podcastLiveState.theme = payload.theme;
       if (payload.bgPattern !== undefined) podcastLiveState.bgPattern = String(payload.bgPattern || 'soft');
       if (payload.bgImage !== undefined) podcastLiveState.bgImage = String(payload.bgImage || '');
+      if (payload.fontScale !== undefined) podcastLiveState.fontScale = Math.max(0.6, Math.min(2.0, Number(payload.fontScale) || 1));
+      if (payload.layoutOffsetX !== undefined) podcastLiveState.layoutOffsetX = Math.max(-40, Math.min(40, Number(payload.layoutOffsetX) || 0));
+      if (payload.layoutOffsetY !== undefined) podcastLiveState.layoutOffsetY = Math.max(-35, Math.min(35, Number(payload.layoutOffsetY) || 0));
       if (Array.isArray(payload.cues)) {
         podcastLiveState.cues = payload.cues;
         podcastLiveState.cuesVer += 1;
@@ -8304,8 +8498,12 @@ const server = http.createServer((req, res) => {
       theme: podcastLiveState.theme,
       bgPattern: podcastLiveState.bgPattern,
       bgImage: podcastLiveState.bgImage,
+      fontScale: podcastLiveState.fontScale || 1,
+      layoutOffsetX: podcastLiveState.layoutOffsetX || 0,
+      layoutOffsetY: podcastLiveState.layoutOffsetY || 0,
       cuesVer: podcastLiveState.cuesVer,
       contentVer: podcastLiveState.contentVer,
+      canvasVer: podcastLiveState.canvasVer || 0,
     };
     if (clientVer !== podcastLiveState.cuesVer) {
       out.cues = podcastLiveState.cues;
@@ -8395,7 +8593,7 @@ const server = http.createServer((req, res) => {
     const commands = patrickCmds.filter(c => c.seq > after);
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     // quizGeom:当前抽查卡的点击命中区(按内容算的),子窗拿它调窗口高 + 做行命中。
-    return res.end(JSON.stringify({ ok: true, seq: patrickCmdSeq, commands, quizGeom: (displayedQuiz && displayedQuiz.geom) || null, idle: patrickIdleContext(), shortcuts: patrickShortcuts.normalize(CFG.patrickShortcuts), podcastLive: podcastSummaryForPatrick() }));
+    return res.end(JSON.stringify({ ok: true, seq: patrickCmdSeq, commands, quizGeom: (displayedQuiz && displayedQuiz.geom) || null, idle: patrickIdleContext(), shortcuts: patrickShortcuts.normalize(CFG.patrickShortcuts), podcastLive: podcastSummaryForPatrick(), novelLive: novelSummaryForPatrick() }));
   }
   // 抽查:网页把到期词推来 → 派大星弹 4 选 1 抽查卡;作答落回 petMemoryEvents。
   if (url === '/pet-quiz.php') {
@@ -8493,11 +8691,19 @@ const server = http.createServer((req, res) => {
   const handleAdvance = (req, res, dir) => {
     if (req.method === 'HEAD') { res.writeHead(isMac ? 200 : 404); return res.end(); }
     const now = Date.now();
-    if (now - lastAdvanceAt < 500) {   // 服务端安全阀：500ms 内重复请求直接吞掉，防幽灵连发
+    if (now - lastAdvanceAt < 350) {   // 服务端安全阀：防幽灵连发
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, bump: state.bump }));
     }
     lastAdvanceAt = now;
+    // 小说频道下，桌面全局快捷键直接翻小说页！
+    if (podcastLiveState.active && podcastLiveState.channel === 'novel') {
+      state.novelPageSeq = Math.max(0, Number(state.novelPageSeq) || 0) + 1;
+      state.novelPageDir = dir < 0 ? -1 : 1;
+      state.novelPageAction = 'turn';
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true, novelPageSeq: state.novelPageSeq, dir: state.novelPageDir }));
+    }
     bumpDelta(dir);
     if (advancing) pendingDir = dir; else runAdvance(dir);
     res.writeHead(200, { 'Content-Type': 'application/json' });

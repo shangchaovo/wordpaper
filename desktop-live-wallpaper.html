@@ -80,6 +80,26 @@
   }
   .channel-view[hidden] { display: none !important; }
 
+  /* ---------- PIXEL-PERFECT CANVAS VIEW (Words & Novel 1:1 font size + drag positions) ---------- */
+  #view-canvas {
+    position: fixed;
+    inset: 0;
+    z-index: 3;
+    overflow: hidden;
+  }
+  #view-canvas[hidden] { display: none !important; }
+  .canvas-layer {
+    position: absolute;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+  }
+  .canvas-layer.on { opacity: 1; }
+
   .top-strip {
     display: flex;
     align-items: center;
@@ -191,7 +211,7 @@
     100% { opacity: 1; transform: translateY(0); }
   }
   .active-primary {
-    font-size: clamp(26px, 2.6vw, 42px);
+    font-size: calc(clamp(26px, 2.6vw, 42px) * var(--pod-scale, 1));
     font-weight: 750;
     line-height: 1.38;
     letter-spacing: -0.015em;
@@ -200,11 +220,15 @@
   }
   .active-secondary {
     margin-top: 16px;
-    font-size: clamp(18px, 1.65vw, 26px);
+    font-size: calc(clamp(18px, 1.65vw, 26px) * var(--pod-scale, 1));
     font-weight: 500;
     line-height: 1.5;
     color: var(--sub);
     word-break: break-word;
+  }
+  #pod-main-grid {
+    transform: translate(var(--pod-ox, 0vw), var(--pod-oy, 0vh));
+    transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .active-secondary:empty { display: none; }
 
@@ -383,6 +407,12 @@
   <div id="bg-scrim"></div>
   <div id="bg-pattern"></div>
 
+  <!-- ========== PIXEL-PERFECT CANVAS LAYER (Words & Novel) ========== -->
+  <section id="view-canvas" hidden>
+    <img id="canvas-img-a" class="canvas-layer" alt="">
+    <img id="canvas-img-b" class="canvas-layer" alt="">
+  </section>
+
   <!-- ========== CHANNEL 1: PODCAST ========== -->
   <section id="view-podcast" class="channel-view">
     <header class="top-strip">
@@ -511,6 +541,10 @@
     novelData: null,
     wordsData: null,
     contentVer: 0,
+    canvasVer: 0,
+    fontScale: 1,
+    layoutOffsetX: 0,
+    layoutOffsetY: 0,
   };
 
   let lastChannel = '';
@@ -519,6 +553,8 @@
   let lastPctStr = '';
   let lastNovelVer = -1;
   let lastWordsVer = -1;
+  let lastCanvasVer = 0;
+  let activeCanvasSlot = 'a';
   let lastThemeKey = '';
   let lastPhotoKey = '';
   let podTickTimer = null;
@@ -597,11 +633,31 @@
   }
 
   function switchView(ch) {
-    if (ch === lastChannel) return;
-    lastChannel = ch;
-    $('#view-podcast').hidden = ch !== 'podcast';
-    $('#view-novel').hidden = ch !== 'novel';
-    $('#view-words').hidden = ch !== 'words';
+    const useCanvas = (ch === 'words' || ch === 'novel') && Number(state.canvasVer) > 0;
+    const key = useCanvas ? 'canvas' : ch;
+    if (key === lastChannel) return;
+    lastChannel = key;
+    $('#view-canvas').hidden = !useCanvas;
+    $('#view-podcast').hidden = useCanvas || ch !== 'podcast';
+    $('#view-novel').hidden = useCanvas || ch !== 'novel';
+    $('#view-words').hidden = useCanvas || ch !== 'words';
+  }
+
+  function renderCanvasLayer() {
+    const ver = Number(state.canvasVer) || 0;
+    if (ver <= 0 || ver === lastCanvasVer) return;
+    lastCanvasVer = ver;
+    const nextSlot = activeCanvasSlot === 'a' ? 'b' : 'a';
+    const nextImg = $(nextSlot === 'a' ? '#canvas-img-a' : '#canvas-img-b');
+    const prevImg = $(activeCanvasSlot === 'a' ? '#canvas-img-a' : '#canvas-img-b');
+    const loader = new Image();
+    loader.onload = () => {
+      nextImg.src = loader.src;
+      nextImg.classList.add('on');
+      prevImg.classList.remove('on');
+      activeCanvasSlot = nextSlot;
+    };
+    loader.src = `/desktop-live-canvas.png?v=${ver}`;
   }
 
   /* ---- PODCAST RENDER (event/250ms driven, ZERO 60fps rAF!) ---- */
@@ -860,6 +916,13 @@
       if (d.novelData !== undefined) state.novelData = d.novelData;
       if (d.wordsData !== undefined) state.wordsData = d.wordsData;
       if (d.contentVer !== undefined) state.contentVer = Number(d.contentVer) || state.contentVer;
+      if (d.canvasVer !== undefined) state.canvasVer = Number(d.canvasVer) || 0;
+      state.fontScale = Number(d.fontScale) || 1;
+      state.layoutOffsetX = Number(d.layoutOffsetX) || 0;
+      state.layoutOffsetY = Number(d.layoutOffsetY) || 0;
+      document.documentElement.style.setProperty('--pod-scale', String(state.fontScale));
+      document.documentElement.style.setProperty('--pod-ox', `${state.layoutOffsetX}vw`);
+      document.documentElement.style.setProperty('--pod-oy', `${state.layoutOffsetY}vh`);
 
       applyTheme(d.theme, d.bgPattern, d.bgImage);
       switchView(state.channel);
@@ -868,6 +931,8 @@
       const nextKey = `${state.channel}|${state.displayMode}|${state.targetLang}|${state.cuesVer}|${state.playing}`;
       if (state.channel === 'podcast') {
         renderPodcastFrame(prevKey !== nextKey);
+      } else if (Number(state.canvasVer) > 0) {
+        renderCanvasLayer();
       } else if (state.channel === 'novel') {
         renderNovelView();
       } else if (state.channel === 'words') {
