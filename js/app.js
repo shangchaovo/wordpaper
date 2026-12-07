@@ -1545,7 +1545,7 @@
         const chip = document.createElement('button');
         chip.type = 'button'; chip.className = 'chip';
         chip.textContent = '+ ' + p.text + (p.time ? ' · ' + p.time : '');
-        chip.addEventListener('click', () => { window.Reminders.addPreset(p); renderReminderUI(); commit(true); syncCompanionLearningContext(); });
+        chip.addEventListener('click', () => { window.Reminders.addPreset(p); renderReminderUI(); refresh(false); syncCompanionLearningContext(); });
         presetBox.appendChild(chip);
       });
       return;
@@ -1585,9 +1585,9 @@
     $('#btn-add-reminder').addEventListener('click', () => {
       window.Reminders.add($('#inp-reminder').value, $('#inp-reminder-time').value);
       $('#inp-reminder').value = ''; $('#inp-reminder-time').value = '';
-      renderReminderUI(); commit(true); syncCompanionLearningContext();
+      renderReminderUI(); refresh(false); syncCompanionLearningContext();
     });
-    $('#btn-clear-done').addEventListener('click', () => { window.Reminders.clearDone(); renderReminderUI(); commit(true); syncCompanionLearningContext(); });
+    $('#btn-clear-done').addEventListener('click', () => { window.Reminders.clearDone(); renderReminderUI(); refresh(false); syncCompanionLearningContext(); });
     const editBtn = $('#btn-preset-edit');
     if (editBtn) editBtn.addEventListener('click', () => {
       editingPresets = !editingPresets;
@@ -1646,14 +1646,14 @@
         + (r.id === toggled && r.done ? ' rem-just-done' : '');
       const cb = document.createElement('input');
       cb.type = 'checkbox'; cb.checked = !!r.done;
-      cb.addEventListener('change', () => { reminderJustToggled = r.id; window.Reminders.toggle(r.id); renderReminderUI(); commit(true); syncCompanionLearningContext(); });
+      cb.addEventListener('change', () => { reminderJustToggled = r.id; window.Reminders.toggle(r.id); renderReminderUI(); refresh(false); syncCompanionLearningContext(); });
       const label = document.createElement('span');
       label.className = 'rem-text';
       label.textContent = r.text + (r.time ? ' · ' + r.time : '');
       const del = document.createElement('button');
       del.type = 'button'; del.className = 'rem-del'; del.textContent = '×';
       del.addEventListener('click', () => {
-        const remove = () => { window.Reminders.remove(r.id); renderReminderUI(); commit(true); syncCompanionLearningContext(); };
+        const remove = () => { window.Reminders.remove(r.id); renderReminderUI(); refresh(false); syncCompanionLearningContext(); };
         if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { remove(); return; }
         del.disabled = true;
         row.style.height = row.offsetHeight + 'px';
@@ -3676,6 +3676,7 @@
     guestSwitch.addEventListener('click', async () => {
       guestSwitch.disabled = true;
       try {
+        clearTimeout(commitTimer);
         if (!await Store.flush()) throw new Error('账号还有未保存的更改，请保存后再切换。');
         await GuestWorkspace.enter();
         location.replace(GuestWorkspace.url());
