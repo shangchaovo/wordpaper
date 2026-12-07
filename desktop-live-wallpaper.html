@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>WordPaper Live Podcast Wallpaper</title>
+<title>WordPaper Live Desktop Wallpaper</title>
 <style>
   :root {
     --bg: #f4f7fb;
@@ -12,12 +12,12 @@
     --sub: #64788c;
     --accent: #3d7cf0;
     --accent-soft: rgba(61, 124, 240, 0.14);
-    --line: rgba(30, 45, 61, 0.12);
-    --glass: rgba(255, 255, 255, 0.58);
-    --glass-strong: rgba(255, 255, 255, 0.76);
-    --glass-border: rgba(255, 255, 255, 0.72);
-    --shadow: 0 24px 64px rgba(15, 23, 42, 0.12);
-    --pat-ink: rgba(120, 145, 170, 0.20);
+    --line: rgba(30, 45, 61, 0.11);
+    --glass: rgba(255, 255, 255, 0.72);
+    --glass-strong: rgba(255, 255, 255, 0.88);
+    --glass-border: rgba(255, 255, 255, 0.82);
+    --shadow: 0 22px 54px rgba(15, 23, 42, 0.10);
+    --pat-ink: rgba(120, 145, 170, 0.18);
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
@@ -29,29 +29,28 @@
     background: linear-gradient(135deg, var(--bg) 0%, var(--bg2) 100%);
     -webkit-font-smoothing: antialiased;
     user-select: none;
+    transition: background 0.45s ease, color 0.35s ease;
   }
 
-  /* Background layers: photo + ambient blobs + subtle pattern */
+  /* Static background layers: photo + ambient glow + pattern (no costly continuous blur re-compositing) */
   #bg-photo {
     position: fixed; inset: 0;
     background-size: cover;
     background-position: center;
     opacity: 0;
-    transition: opacity 0.6s ease;
-    transform: scale(1.03);
-    filter: blur(18px) saturate(1.15);
+    transition: opacity 0.5s ease;
   }
-  #bg-photo.on { opacity: 0.42; }
+  #bg-photo.on { opacity: 0.36; }
   #bg-scrim {
     position: fixed; inset: 0;
-    background: radial-gradient(circle at 18% 22%, var(--accent-soft), transparent 52%),
-                radial-gradient(circle at 82% 78%, var(--accent-soft), transparent 50%);
+    background: radial-gradient(circle at 16% 20%, var(--accent-soft), transparent 48%),
+                radial-gradient(circle at 84% 80%, var(--accent-soft), transparent 48%);
     pointer-events: none;
   }
   #bg-pattern {
     position: fixed; inset: 0;
     pointer-events: none;
-    opacity: 0.55;
+    opacity: 0.52;
   }
   body[data-pattern="dots"] #bg-pattern {
     background-image: radial-gradient(var(--pat-ink) 1.5px, transparent 1.5px);
@@ -69,102 +68,72 @@
                 radial-gradient(36vw 36vw at 86% 18%, var(--accent-soft), transparent 70%);
   }
 
-  /* Safe desktop layout: clear macOS menu bar top & Dock bottom */
-  .stage {
-    position: relative;
+  .channel-view {
+    position: fixed;
+    inset: 0;
     z-index: 2;
-    width: 100vw;
-    height: 100vh;
-    padding: 58px 72px 86px;
+    padding: 58px 76px 86px;
     display: grid;
     grid-template-rows: auto 1fr auto;
     gap: 24px;
+    transition: opacity 0.28s ease;
   }
+  .channel-view[hidden] { display: none !important; }
 
-  /* Header strip */
   .top-strip {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 20px;
   }
-  .show-pill {
+  .show-pill, .status-right {
     display: inline-flex;
     align-items: center;
-    gap: 12px;
+    gap: 11px;
     padding: 10px 18px;
     border-radius: 999px;
     background: var(--glass);
     border: 1px solid var(--glass-border);
-    backdrop-filter: blur(24px) saturate(1.4);
-    -webkit-backdrop-filter: blur(24px) saturate(1.4);
-    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
-    max-width: 72vw;
+    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.06);
   }
+  .show-pill { max-width: 72vw; }
   .live-dot {
-    width: 10px; height: 10px;
+    width: 9px; height: 9px;
     border-radius: 50%;
     background: var(--accent);
-    box-shadow: 0 0 0 0 var(--accent-soft);
     flex-shrink: 0;
   }
-  body.is-playing .live-dot {
-    animation: pulse 1.8s ease-in-out infinite;
-  }
-  body:not(.is-playing) .live-dot {
-    opacity: 0.45;
-  }
-  @keyframes pulse {
-    0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 var(--accent-soft); }
-    50% { transform: scale(1.18); box-shadow: 0 0 0 10px rgba(61, 124, 240, 0); }
-  }
-  .show-meta {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    min-width: 0;
-  }
+  body:not(.is-playing) .live-dot.pod-dot { opacity: 0.42; }
+  .show-meta { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
   .show-name {
-    font-size: 13px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    color: var(--accent);
-    text-transform: uppercase;
-    white-space: nowrap;
+    font-size: 13px; font-weight: 700; letter-spacing: 0.04em;
+    color: var(--accent); white-space: nowrap;
   }
   .ep-title {
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--ink);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    font-size: 15px; font-weight: 600; color: var(--ink);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .status-right {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 18px;
-    border-radius: 999px;
-    background: var(--glass);
-    border: 1px solid var(--glass-border);
-    backdrop-filter: blur(24px) saturate(1.4);
-    -webkit-backdrop-filter: blur(24px) saturate(1.4);
     font-variant-numeric: tabular-nums;
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--sub);
+    font-size: 13.5px; font-weight: 600; color: var(--sub);
   }
-  .status-right .state-tag {
+  .status-right .state-tag { color: var(--accent); font-weight: 700; }
+
+  /* Shared Vocab highlight + side focus panel */
+  .vocab-hl {
+    display: inline;
     color: var(--accent);
-    font-weight: 700;
+    background: var(--accent-soft);
+    border-radius: 8px;
+    padding: 0 6px 2px;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
   }
 
-  /* Main content: Lyrics stage + live vocabulary side panel */
   .main-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1.55fr) minmax(280px, 0.65fr);
-    gap: 36px;
+    grid-template-columns: minmax(0, 1.55fr) minmax(270px, 0.62fr);
+    gap: 34px;
     align-items: center;
     min-height: 0;
   }
@@ -175,21 +144,20 @@
     width: 100%;
   }
 
-  /* Lyrics column */
+  /* ---------- PODCAST VIEW ---------- */
   .lyrics-column {
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: 20px;
+    gap: 18px;
     min-width: 0;
   }
   .cue-context {
-    font-size: clamp(17px, 1.45vw, 22px);
+    font-size: clamp(17px, 1.4vw, 22px);
     line-height: 1.5;
     color: var(--sub);
     opacity: 0.48;
-    transition: opacity 0.35s ease, transform 0.35s ease;
-    padding: 0 26px;
+    padding: 0 24px;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -201,41 +169,38 @@
   .active-card {
     background: var(--glass-strong);
     border: 1.5px solid var(--glass-border);
-    border-radius: 28px;
-    padding: 34px 38px;
-    backdrop-filter: blur(32px) saturate(1.55);
-    -webkit-backdrop-filter: blur(32px) saturate(1.55);
+    border-radius: 26px;
+    padding: 32px 36px;
     box-shadow: var(--shadow);
     position: relative;
     overflow: hidden;
-    transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease;
   }
   .active-card::before {
     content: "";
     position: absolute;
-    left: 0; top: 24px; bottom: 24px;
+    left: 0; top: 22px; bottom: 22px;
     width: 5px;
     border-radius: 0 6px 6px 0;
     background: var(--accent);
   }
-  .active-card.cue-enter {
-    animation: cueSlide 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+  .slide-enter {
+    animation: gentleSlide 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  @keyframes cueSlide {
-    0% { opacity: 0.55; transform: translateY(10px) scale(0.992); }
-    100% { opacity: 1; transform: translateY(0) scale(1); }
+  @keyframes gentleSlide {
+    0% { opacity: 0.55; transform: translateY(8px); }
+    100% { opacity: 1; transform: translateY(0); }
   }
   .active-primary {
-    font-size: clamp(28px, 2.75vw, 44px);
+    font-size: clamp(26px, 2.6vw, 42px);
     font-weight: 750;
-    line-height: 1.36;
+    line-height: 1.38;
     letter-spacing: -0.015em;
     color: var(--ink);
     word-break: break-word;
   }
   .active-secondary {
-    margin-top: 18px;
-    font-size: clamp(19px, 1.75vw, 27px);
+    margin-top: 16px;
+    font-size: clamp(18px, 1.65vw, 26px);
     font-weight: 500;
     line-height: 1.5;
     color: var(--sub);
@@ -243,28 +208,15 @@
   }
   .active-secondary:empty { display: none; }
 
-  .vocab-hl {
-    display: inline;
-    color: var(--accent);
-    background: var(--accent-soft);
-    border-radius: 8px;
-    padding: 0 6px 2px;
-    box-decoration-break: clone;
-    -webkit-box-decoration-break: clone;
-  }
-
-  /* Live Vocabulary Focus Column (connects Podcast to WordPaper's core vocab book!) */
   .vocab-panel {
     background: var(--glass);
     border: 1px solid var(--glass-border);
-    border-radius: 26px;
-    padding: 24px 24px 20px;
-    backdrop-filter: blur(28px) saturate(1.45);
-    -webkit-backdrop-filter: blur(28px) saturate(1.45);
+    border-radius: 24px;
+    padding: 22px 22px 18px;
     box-shadow: var(--shadow);
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
     max-height: 62vh;
     overflow: hidden;
   }
@@ -272,91 +224,157 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-size: 13px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
+    font-size: 13px; font-weight: 700; letter-spacing: 0.04em;
     color: var(--accent);
   }
   .vocab-panel-head span.badge {
-    font-size: 11px;
-    padding: 3px 9px;
-    border-radius: 999px;
-    background: var(--accent-soft);
-    color: var(--accent);
+    font-size: 11px; padding: 3px 9px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent);
   }
-  .vocab-list {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    overflow: hidden;
-  }
+  .vocab-list { display: flex; flex-direction: column; gap: 9px; overflow: hidden; }
   .vocab-card {
-    padding: 12px 14px;
-    border-radius: 16px;
+    padding: 11px 14px;
+    border-radius: 15px;
     background: var(--glass-strong);
     border: 1px solid var(--line);
-    transition: transform 0.25s ease, border-color 0.25s ease;
   }
   .vocab-card.is-now {
     border-color: var(--accent);
     box-shadow: 0 0 0 2px var(--accent-soft);
   }
-  .vocab-word-row {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .vocab-word {
-    font-size: 18px;
-    font-weight: 750;
-    color: var(--ink);
-  }
+  .vocab-word-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .vocab-word { font-size: 17px; font-weight: 750; color: var(--ink); }
   .vocab-card.is-now .vocab-word { color: var(--accent); }
-  .vocab-phonetic {
-    font-size: 12px;
-    color: var(--sub);
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  }
+  .vocab-phonetic { font-size: 12px; color: var(--sub); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .vocab-meaning {
-    margin-top: 4px;
-    font-size: 13px;
-    line-height: 1.4;
-    color: var(--sub);
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    margin-top: 4px; font-size: 13px; line-height: 1.4; color: var(--sub);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   }
 
-  /* Bottom progress bar */
-  .bottom-dock {
+  /* ---------- NOVEL VIEW ---------- */
+  .novel-card {
+    background: var(--glass-strong);
+    border: 1.5px solid var(--glass-border);
+    border-radius: 26px;
+    padding: 36px 44px;
+    box-shadow: var(--shadow);
+    max-height: 68vh;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 18px;
   }
-  .progress-track {
+  .novel-para-group { display: flex; flex-direction: column; gap: 6px; }
+  .novel-p-main {
+    font-size: clamp(20px, 1.75vw, 28px);
+    font-weight: 600;
+    line-height: 1.58;
+    color: var(--ink);
+  }
+  .novel-p-sub {
+    font-size: clamp(16px, 1.35vw, 21px);
+    font-weight: 450;
+    line-height: 1.55;
+    color: var(--sub);
+  }
+
+  /* ---------- WORDS VIEW ---------- */
+  .words-stage {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    min-height: 0;
+    gap: 24px;
+  }
+  .words-grid {
     width: 100%;
-    height: 6px;
+    max-width: 1260px;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 16px 36px;
+  }
+  .words-grid.two-col {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .word-row {
+    background: var(--glass-strong);
+    border: 1px solid var(--glass-border);
+    border-radius: 20px;
+    padding: 18px 24px;
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.06);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .word-top {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .word-head {
+    font-size: clamp(24px, 2.2vw, 34px);
+    font-weight: 780;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+  }
+  .word-phon {
+    font-size: 14px;
+    color: var(--accent);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .word-pos {
+    font-size: 12.5px;
+    font-weight: 700;
+    padding: 2px 8px;
     border-radius: 999px;
-    background: var(--line);
-    overflow: hidden;
-    backdrop-filter: blur(12px);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .word-mean {
+    font-size: clamp(15px, 1.3vw, 19px);
+    color: var(--sub);
+    line-height: 1.45;
+  }
+  .word-ex {
+    font-size: 13.5px;
+    color: var(--sub);
+    opacity: 0.8;
+    line-height: 1.4;
+    margin-top: 2px;
+  }
+  .reminders-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    max-width: 1160px;
+  }
+  .rem-pill {
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: var(--glass);
+    border: 1px solid var(--glass-border);
+    font-size: 13.5px;
+    color: var(--ink);
+  }
+  .rem-pill b { color: var(--accent); margin-right: 6px; }
+
+  /* Bottom dock */
+  .bottom-dock { display: flex; flex-direction: column; gap: 10px; }
+  .progress-track {
+    width: 100%; height: 6px; border-radius: 999px;
+    background: var(--line); overflow: hidden;
   }
   .progress-fill {
-    height: 100%;
-    width: 0%;
-    border-radius: 999px;
+    height: 100%; width: 0%; border-radius: 999px;
     background: var(--accent);
-    transition: width 0.18s linear;
+    transition: width 0.25s linear;
   }
   .dock-foot {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 12.5px;
-    color: var(--sub);
-    opacity: 0.82;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 12.5px; color: var(--sub); opacity: 0.82;
   }
 </style>
 </head>
@@ -365,22 +383,22 @@
   <div id="bg-scrim"></div>
   <div id="bg-pattern"></div>
 
-  <main class="stage">
+  <!-- ========== CHANNEL 1: PODCAST ========== -->
+  <section id="view-podcast" class="channel-view">
     <header class="top-strip">
       <div class="show-pill">
-        <span class="live-dot"></span>
+        <span class="live-dot pod-dot"></span>
         <div class="show-meta">
-          <span id="show-name" class="show-name">WordPaper · 实时播客壁纸</span>
-          <span id="ep-title" class="ep-title">等待播客播放…</span>
+          <span id="pod-show-name" class="show-name">WordPaper · 实时播客壁纸</span>
+          <span id="pod-ep-title" class="ep-title">等待播客播放…</span>
         </div>
       </div>
       <div class="status-right">
-        <span id="state-tag" class="state-tag">LIVE</span>
-        <span id="timecode">00:00 / 00:00</span>
+        <span id="pod-state-tag" class="state-tag">LIVE</span>
+        <span id="pod-timecode">00:00 / 00:00</span>
       </div>
     </header>
-
-    <section id="main-grid" class="main-grid">
+    <div id="pod-main-grid" class="main-grid">
       <div class="lyrics-column">
         <div id="prev-line" class="cue-context"></div>
         <div id="active-card" class="active-card">
@@ -390,31 +408,91 @@
         <div id="next-line-1" class="cue-context"></div>
         <div id="next-line-2" class="cue-context next-2"></div>
       </div>
-
-      <aside id="vocab-panel" class="vocab-panel" hidden>
+      <aside id="pod-vocab-panel" class="vocab-panel" hidden>
         <div class="vocab-panel-head">
           <span>词书实时捕捉</span>
-          <span id="vocab-lib-badge" class="badge">IELTS</span>
+          <span id="pod-vocab-badge" class="badge">IELTS</span>
         </div>
-        <div id="vocab-list" class="vocab-list"></div>
+        <div id="pod-vocab-list" class="vocab-list"></div>
       </aside>
-    </section>
-
+    </div>
     <footer class="bottom-dock">
-      <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+      <div class="progress-track"><div id="pod-progress-fill" class="progress-fill"></div></div>
       <div class="dock-foot">
-        <span id="cue-counter">字幕同步中</span>
+        <span id="pod-cue-counter">字幕同步中</span>
         <span>WordPaper · 实时双语词书壁纸</span>
       </div>
     </footer>
-  </main>
+  </section>
+
+  <!-- ========== CHANNEL 2: NOVEL ========== -->
+  <section id="view-novel" class="channel-view" hidden>
+    <header class="top-strip">
+      <div class="show-pill">
+        <span class="live-dot"></span>
+        <div class="show-meta">
+          <span id="nov-book-title" class="show-name">WordPaper · 小说阅读</span>
+          <span id="nov-chapter" class="ep-title"></span>
+        </div>
+      </div>
+      <div class="status-right">
+        <span class="state-tag">小说双语壁纸</span>
+        <span id="nov-page-meta">第 1 / 1 页</span>
+      </div>
+    </header>
+    <div id="nov-main-grid" class="main-grid">
+      <div id="nov-card" class="novel-card"></div>
+      <aside id="nov-vocab-panel" class="vocab-panel" hidden>
+        <div class="vocab-panel-head">
+          <span>本页词书命中</span>
+          <span id="nov-vocab-badge" class="badge">IELTS</span>
+        </div>
+        <div id="nov-vocab-list" class="vocab-list"></div>
+      </aside>
+    </div>
+    <footer class="bottom-dock">
+      <div class="progress-track"><div id="nov-progress-fill" class="progress-fill"></div></div>
+      <div class="dock-foot">
+        <span id="nov-foot-left">键盘 ← / → / 空格 翻页 · T 翻译本页</span>
+        <span>WordPaper · 实时双语阅读壁纸</span>
+      </div>
+    </footer>
+  </section>
+
+  <!-- ========== CHANNEL 3: WORDS ========== -->
+  <section id="view-words" class="channel-view" hidden>
+    <header class="top-strip">
+      <div class="show-pill">
+        <span class="live-dot"></span>
+        <div class="show-meta">
+          <span id="words-lib-name" class="show-name">WordPaper</span>
+          <span id="words-subtitle" class="ep-title">今日词汇</span>
+        </div>
+      </div>
+      <div class="status-right">
+        <span class="state-tag">实时词书壁纸</span>
+        <span id="words-date"></span>
+      </div>
+    </header>
+    <div class="words-stage">
+      <div id="words-grid" class="words-grid"></div>
+      <div id="words-reminders" class="reminders-bar"></div>
+    </div>
+    <footer class="bottom-dock">
+      <div class="dock-foot">
+        <span id="words-custom-text"></span>
+        <span>WordPaper · 丝滑实时桌面壁纸</span>
+      </div>
+    </footer>
+  </section>
 
 <script>
 (function () {
   'use strict';
-
   const $ = s => document.querySelector(s);
+
   let state = {
+    channel: 'podcast', // 'podcast' | 'novel' | 'words'
     active: false,
     playing: false,
     title: '',
@@ -428,13 +506,22 @@
     vocabLibraryLabel: '词书',
     cuesVer: 0,
     cues: [],
-    vocabDict: {}, // lowercase word -> { word, phonetic, meaning }
-    vocabOrder: [], // fallback episode words
+    vocabDict: {},
+    vocabOrder: [],
+    novelData: null,
+    wordsData: null,
+    contentVer: 0,
   };
 
+  let lastChannel = '';
   let lastRenderedCueIdx = -2;
+  let lastTimeText = '';
+  let lastPctStr = '';
+  let lastNovelVer = -1;
+  let lastWordsVer = -1;
   let lastThemeKey = '';
   let lastPhotoKey = '';
+  let podTickTimer = null;
 
   function escapeHtml(s) {
     return String(s || '')
@@ -466,13 +553,13 @@
       if (t.accentSoft) root.style.setProperty('--accent-soft', t.accentSoft);
       if (t.line) root.style.setProperty('--line', t.line);
       if (t.patternInk) root.style.setProperty('--pat-ink', t.patternInk);
-      root.style.setProperty('--glass', isDark ? 'rgba(18, 26, 44, 0.56)' : 'rgba(255, 255, 255, 0.56)');
-      root.style.setProperty('--glass-strong', isDark ? 'rgba(20, 29, 49, 0.78)' : 'rgba(255, 255, 255, 0.78)');
-      root.style.setProperty('--glass-border', isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.75)');
-      root.style.setProperty('--shadow', isDark ? '0 28px 72px rgba(0, 0, 0, 0.45)' : '0 24px 64px rgba(15, 23, 42, 0.12)');
+      root.style.setProperty('--glass', isDark ? 'rgba(20, 29, 48, 0.78)' : 'rgba(255, 255, 255, 0.74)');
+      root.style.setProperty('--glass-strong', isDark ? 'rgba(22, 32, 54, 0.90)' : 'rgba(255, 255, 255, 0.90)');
+      root.style.setProperty('--glass-border', isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.84)');
+      root.style.setProperty('--shadow', isDark ? '0 24px 60px rgba(0, 0, 0, 0.44)' : '0 22px 54px rgba(15, 23, 42, 0.10)');
       document.body.dataset.pattern = bgPattern || 'soft';
     }
-    const imgKey = bgImage ? String(bgImage).slice(0, 80) + ':' + bgImage.length : '';
+    const imgKey = bgImage ? String(bgImage).slice(0, 64) + ':' + bgImage.length : '';
     if (imgKey !== lastPhotoKey) {
       lastPhotoKey = imgKey;
       const el = $('#bg-photo');
@@ -486,7 +573,39 @@
     }
   }
 
-  function resolveLines(cue) {
+  function highlightTextHtml(text, dict) {
+    const map = dict || {};
+    return String(text || '').replace(/[A-Za-z][A-Za-z'-]{1,}|[^A-Za-z]+/g, (tok) => {
+      if (/^[A-Za-z]/.test(tok) && map[tok.toLowerCase()]) {
+        return `<span class="vocab-hl">${escapeHtml(tok)}</span>`;
+      }
+      return escapeHtml(tok);
+    });
+  }
+
+  function extractMatchedWords(text, dict) {
+    const map = dict || {};
+    const found = [];
+    const seen = new Set();
+    const re = /[A-Za-z][A-Za-z'-]{1,}/g;
+    let m;
+    while ((m = re.exec(String(text || ''))) !== null) {
+      const k = m[0].toLowerCase();
+      if (map[k] && !seen.has(k)) { seen.add(k); found.push(map[k]); }
+    }
+    return found;
+  }
+
+  function switchView(ch) {
+    if (ch === lastChannel) return;
+    lastChannel = ch;
+    $('#view-podcast').hidden = ch !== 'podcast';
+    $('#view-novel').hidden = ch !== 'novel';
+    $('#view-words').hidden = ch !== 'words';
+  }
+
+  /* ---- PODCAST RENDER (event/250ms driven, ZERO 60fps rAF!) ---- */
+  function resolvePodLines(cue) {
     if (!cue) return { primary: '', secondary: '' };
     const tr = (cue.translations && cue.translations[state.targetLang]) || '';
     const mode = state.displayMode || 'bilingual';
@@ -495,78 +614,40 @@
     return { primary: cue.text || '', secondary: tr || '' };
   }
 
-  function extractMatchedWords(text) {
-    const dict = state.vocabDict || {};
-    const found = [];
-    const seen = new Set();
-    const re = /[A-Za-z][A-Za-z'-]{1,}/g;
-    let m;
-    while ((m = re.exec(String(text || ''))) !== null) {
-      const k = m[0].toLowerCase();
-      if (dict[k] && !seen.has(k)) {
-        seen.add(k);
-        found.push(dict[k]);
-      }
-    }
-    return found;
-  }
-
-  function highlightTextHtml(text) {
-    const dict = state.vocabDict || {};
-    return String(text || '').replace(/[A-Za-z][A-Za-z'-]{1,}|[^A-Za-z]+/g, (tok) => {
-      if (/^[A-Za-z]/.test(tok) && dict[tok.toLowerCase()]) {
-        return `<span class="vocab-hl">${escapeHtml(tok)}</span>`;
-      }
-      return escapeHtml(tok);
-    });
-  }
-
   function findCueIndexAt(t) {
     const cues = state.cues || [];
     if (!cues.length) return -1;
     let lo = 0, hi = cues.length - 1, ans = 0;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
-      if ((cues[mid].startSec || 0) <= t + 0.15) {
-        ans = mid;
-        lo = mid + 1;
-      } else {
-        hi = mid - 1;
-      }
+      if ((cues[mid].startSec || 0) <= t + 0.15) { ans = mid; lo = mid + 1; }
+      else hi = mid - 1;
     }
     return ans;
   }
 
-  function renderVocabFocus(cueIdx) {
-    const panel = $('#vocab-panel');
-    const grid = $('#main-grid');
-    const list = $('#vocab-list');
+  function renderPodVocabFocus(cueIdx) {
+    const panel = $('#pod-vocab-panel');
+    const grid = $('#pod-main-grid');
+    const list = $('#pod-vocab-list');
     const cues = state.cues || [];
     const dict = state.vocabDict || {};
-    const hasDict = Object.keys(dict).length > 0;
-    if (!hasDict) {
-      panel.hidden = true;
-      grid.classList.add('no-vocab');
-      return;
+    if (!Object.keys(dict).length) {
+      panel.hidden = true; grid.classList.add('no-vocab'); return;
     }
-    panel.hidden = false;
-    grid.classList.remove('no-vocab');
-    $('#vocab-lib-badge').textContent = state.vocabLibraryLabel || '词书';
+    panel.hidden = false; grid.classList.remove('no-vocab');
+    $('#pod-vocab-badge').textContent = state.vocabLibraryLabel || '词书';
 
-    const picked = [];
-    const seen = new Set();
+    const picked = [], seen = new Set();
     const pushFrom = (idx, isNow) => {
-      const c = cues[idx];
-      if (!c) return;
-      for (const item of extractMatchedWords(c.text)) {
+      const c = cues[idx]; if (!c) return;
+      for (const item of extractMatchedWords(c.text, dict)) {
         const k = item.word.toLowerCase();
         if (seen.has(k)) continue;
-        seen.add(k);
-        picked.push({ ...item, isNow });
+        seen.add(k); picked.push({ ...item, isNow });
         if (picked.length >= 6) return;
       }
     };
-    // Current sentence words first, then nearby upcoming/previous sentences, then episode fallback
     pushFrom(cueIdx, true);
     for (let d = 1; d <= 12 && picked.length < 6; d++) {
       pushFrom(cueIdx + d, false);
@@ -576,12 +657,10 @@
       for (const item of state.vocabOrder) {
         const k = String(item.word || '').toLowerCase();
         if (!k || seen.has(k)) continue;
-        seen.add(k);
-        picked.push({ ...item, isNow: false });
+        seen.add(k); picked.push({ ...item, isNow: false });
         if (picked.length >= 6) break;
       }
     }
-
     list.innerHTML = picked.map(it => `
       <div class="vocab-card${it.isNow ? ' is-now' : ''}">
         <div class="vocab-word-row">
@@ -593,11 +672,12 @@
     `).join('');
   }
 
-  function renderFrame() {
+  function renderPodcastFrame(force = false) {
+    if (state.channel !== 'podcast') return;
     document.body.classList.toggle('is-playing', Boolean(state.playing));
-    $('#show-name').textContent = state.showTitle || 'WordPaper · 实时播客壁纸';
-    $('#ep-title').textContent = state.title || '等待播客播放…';
-    $('#state-tag').textContent = state.playing ? 'LIVE · 实时同步' : '已暂停';
+    $('#pod-show-name').textContent = state.showTitle || 'WordPaper · 实时播客壁纸';
+    $('#pod-ep-title').textContent = state.title || '等待播客播放…';
+    $('#pod-state-tag').textContent = state.playing ? 'LIVE · 实时同步' : '已暂停';
 
     const elapsed = state.playing && state.updatedAt
       ? Math.max(0, (Date.now() - state.updatedAt) / 1000) * (Number(state.playbackRate) || 1)
@@ -606,44 +686,147 @@
     const cues = state.cues || [];
     const lastEnd = cues.length ? (cues[cues.length - 1].endSec || 0) : 0;
     const dur = Math.max(Number(state.durationSec) || 0, lastEnd, liveTime);
-    $('#timecode').textContent = `${fmtTime(liveTime)} / ${fmtTime(dur)}`;
-    const pct = dur > 0 ? Math.max(0, Math.min(100, (liveTime / dur) * 100)) : 0;
-    $('#progress-fill').style.width = `${pct.toFixed(2)}%`;
+
+    const timeText = `${fmtTime(liveTime)} / ${fmtTime(dur)}`;
+    if (force || timeText !== lastTimeText) {
+      lastTimeText = timeText;
+      $('#pod-timecode').textContent = timeText;
+    }
+    const pctStr = (dur > 0 ? Math.max(0, Math.min(100, (liveTime / dur) * 100)) : 0).toFixed(1) + '%';
+    if (force || pctStr !== lastPctStr) {
+      lastPctStr = pctStr;
+      $('#pod-progress-fill').style.width = pctStr;
+    }
 
     if (!cues.length) {
-      if (lastRenderedCueIdx !== -1) {
+      if (force || lastRenderedCueIdx !== -1) {
         lastRenderedCueIdx = -1;
         $('#prev-line').textContent = '';
         $('#active-primary').textContent = state.title || '播客已就绪';
         $('#active-secondary').textContent = '当前单集暂无字幕，可在 WordPaper 中一键提取或抓取字幕';
         $('#next-line-1').textContent = '';
         $('#next-line-2').textContent = '';
-        $('#cue-counter').textContent = '暂无时间轴字幕';
-        renderVocabFocus(-1);
+        $('#pod-cue-counter').textContent = '暂无时间轴字幕';
+        renderPodVocabFocus(-1);
       }
       return;
     }
 
     const idx = findCueIndexAt(liveTime);
-    if (idx !== lastRenderedCueIdx) {
+    if (force || idx !== lastRenderedCueIdx) {
       lastRenderedCueIdx = idx;
-      const prev = cues[idx - 1];
-      const cur = cues[idx];
-      const next1 = cues[idx + 1];
-      const next2 = cues[idx + 2];
-      const lines = resolveLines(cur);
-      $('#prev-line').textContent = prev ? resolveLines(prev).primary : '';
+      const prev = cues[idx - 1], cur = cues[idx], next1 = cues[idx + 1], next2 = cues[idx + 2];
+      const lines = resolvePodLines(cur);
+      $('#prev-line').textContent = prev ? resolvePodLines(prev).primary : '';
       const card = $('#active-card');
-      card.classList.remove('cue-enter');
-      void card.offsetWidth;
-      card.classList.add('cue-enter');
-      $('#active-primary').innerHTML = highlightTextHtml(lines.primary);
+      card.classList.remove('slide-enter'); void card.offsetWidth; card.classList.add('slide-enter');
+      $('#active-primary').innerHTML = highlightTextHtml(lines.primary, state.vocabDict);
       $('#active-secondary').textContent = lines.secondary || '';
-      $('#next-line-1').textContent = next1 ? resolveLines(next1).primary : '';
-      $('#next-line-2').textContent = next2 ? resolveLines(next2).primary : '';
-      $('#cue-counter').textContent = `第 ${idx + 1} / ${cues.length} 句 · 词书已匹配 ${Object.keys(state.vocabDict || {}).length} 词`;
-      renderVocabFocus(idx);
+      $('#next-line-1').textContent = next1 ? resolvePodLines(next1).primary : '';
+      $('#next-line-2').textContent = next2 ? resolvePodLines(next2).primary : '';
+      const translatedCount = cues.filter(c => c.translations && c.translations[state.targetLang]).length;
+      $('#pod-cue-counter').textContent = `第 ${idx + 1} / ${cues.length} 句 · 已译 ${translatedCount} 句 · 词书匹配 ${Object.keys(state.vocabDict || {}).length} 词`;
+      renderPodVocabFocus(idx);
     }
+  }
+
+  function syncPodTimer() {
+    const needTick = state.channel === 'podcast' && state.playing;
+    if (needTick && !podTickTimer) {
+      podTickTimer = setInterval(() => renderPodcastFrame(false), 260);
+    } else if (!needTick && podTickTimer) {
+      clearInterval(podTickTimer);
+      podTickTimer = null;
+    }
+  }
+
+  /* ---- NOVEL RENDER (only on page/translation change -> 0% idle CPU!) ---- */
+  function renderNovelView() {
+    if (state.channel !== 'novel' || !state.novelData) return;
+    if (lastNovelVer === state.contentVer) return;
+    lastNovelVer = state.contentVer;
+    const n = state.novelData;
+    $('#nov-book-title').textContent = `📖 ${n.title || '小说阅读'}`;
+    $('#nov-chapter').textContent = n.chapterTitle || '';
+    const pageNum = (Number(n.pageIndex) || 0) + 1;
+    const total = Math.max(1, Number(n.totalPages) || 1);
+    $('#nov-page-meta').textContent = `第 ${pageNum} / ${total} 页`;
+    $('#nov-progress-fill').style.width = `${((pageNum / total) * 100).toFixed(1)}%`;
+
+    const dict = Object.create(null);
+    (n.vocabMatches || []).forEach(it => {
+      if (!it || !it.word) return;
+      const entry = { word: it.word, phonetic: it.phonetic || '', meaning: (it.pos ? it.pos + ' ' : '') + (it.meaning || '') };
+      dict[it.word.toLowerCase()] = entry;
+      (it.forms || []).forEach(f => { if (f) dict[f.toLowerCase()] = entry; });
+    });
+
+    const paras = Array.isArray(n.paragraphs) ? n.paragraphs : [];
+    const trans = Array.isArray(n.translatedParagraphs) ? n.translatedParagraphs : [];
+    const mode = n.displayMode || 'original';
+    const card = $('#nov-card');
+    card.classList.remove('slide-enter'); void card.offsetWidth; card.classList.add('slide-enter');
+
+    const pageTextAll = [];
+    card.innerHTML = paras.slice(0, 6).map((p, i) => {
+      const tr = trans[i] || '';
+      const main = mode === 'target' ? (tr || p) : p;
+      const sub = mode === 'bilingual' ? tr : '';
+      pageTextAll.push(main, sub);
+      return `<div class="novel-para-group">
+        <div class="novel-p-main">${highlightTextHtml(main, dict)}</div>
+        ${sub ? `<div class="novel-p-sub">${highlightTextHtml(sub, dict)}</div>` : ''}
+      </div>`;
+    }).join('');
+
+    const panel = $('#nov-vocab-panel'), grid = $('#nov-main-grid'), list = $('#nov-vocab-list');
+    const hits = extractMatchedWords(pageTextAll.join(' '), dict).slice(0, 6);
+    if (!hits.length) {
+      panel.hidden = true; grid.classList.add('no-vocab');
+    } else {
+      panel.hidden = false; grid.classList.remove('no-vocab');
+      $('#nov-vocab-badge').textContent = state.vocabLibraryLabel || '词书';
+      list.innerHTML = hits.map(it => `
+        <div class="vocab-card is-now">
+          <div class="vocab-word-row">
+            <span class="vocab-word">${escapeHtml(it.word)}</span>
+            <span class="vocab-phonetic">${escapeHtml(it.phonetic || '')}</span>
+          </div>
+          <div class="vocab-meaning">${escapeHtml(it.meaning || '')}</div>
+        </div>
+      `).join('');
+    }
+  }
+
+  /* ---- WORDS RENDER (only on refresh/theme change -> 0% idle CPU!) ---- */
+  function renderWordsView() {
+    if (state.channel !== 'words' || !state.wordsData) return;
+    if (lastWordsVer === state.contentVer) return;
+    lastWordsVer = state.contentVer;
+    const w = state.wordsData;
+    $('#words-lib-name').textContent = w.libraryName || state.vocabLibraryLabel || 'WordPaper';
+    $('#words-subtitle').textContent = w.subtitle || `本组 ${(w.words || []).length} 词`;
+    $('#words-date').textContent = w.dateLabel || new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' });
+    const list = Array.isArray(w.words) ? w.words : [];
+    const grid = $('#words-grid');
+    grid.classList.toggle('two-col', list.length >= 7);
+    grid.classList.remove('slide-enter'); void grid.offsetWidth; grid.classList.add('slide-enter');
+    grid.innerHTML = list.map(it => `
+      <div class="word-row">
+        <div class="word-top">
+          <span class="word-head">${escapeHtml(it.word || '')}</span>
+          ${it.phonetic ? `<span class="word-phon">${escapeHtml(it.phonetic)}</span>` : ''}
+          ${it.pos ? `<span class="word-pos">${escapeHtml(it.pos)}</span>` : ''}
+        </div>
+        ${it.meaning ? `<div class="word-mean">${escapeHtml(it.meaning)}</div>` : ''}
+        ${it.example ? `<div class="word-ex">${escapeHtml(it.example)}</div>` : ''}
+      </div>
+    `).join('');
+    const rems = Array.isArray(w.reminders) ? w.reminders.filter(r => r && r.text) : [];
+    $('#words-reminders').innerHTML = rems.slice(0, 6).map(r =>
+      `<div class="rem-pill">${r.time ? `<b>${escapeHtml(r.time)}</b>` : ''}${escapeHtml(r.text)}</div>`
+    ).join('');
+    $('#words-custom-text').textContent = w.customText || '点击 WordPaper 顶部「换一组」即可丝滑切换';
   }
 
   let pollBusy = false;
@@ -651,11 +834,12 @@
     if (pollBusy) return;
     pollBusy = true;
     try {
-      const r = await fetch(`/desktop-live-podcast.json?ver=${encodeURIComponent(state.cuesVer || 0)}`, { cache: 'no-store' });
+      const r = await fetch(`/desktop-live-podcast.json?ver=${encodeURIComponent(state.cuesVer || 0)}&cver=${encodeURIComponent(state.contentVer || 0)}`, { cache: 'no-store' });
       if (!r.ok) return;
       const d = await r.json();
       if (!d || !d.ok) return;
-      const prevMode = `${state.displayMode}|${state.targetLang}|${state.cuesVer}`;
+      const prevKey = `${state.channel}|${state.displayMode}|${state.targetLang}|${state.cuesVer}|${state.playing}`;
+      state.channel = d.channel || 'podcast';
       state.active = Boolean(d.active);
       state.playing = Boolean(d.playing);
       state.title = d.title || '';
@@ -671,26 +855,31 @@
         state.cues = d.cues;
         state.cuesVer = Number(d.cuesVer) || state.cuesVer;
       }
-      if (d.vocabDict && typeof d.vocabDict === 'object') {
-        state.vocabDict = d.vocabDict;
-      }
-      if (Array.isArray(d.vocabOrder)) {
-        state.vocabOrder = d.vocabOrder;
-      }
+      if (d.vocabDict && typeof d.vocabDict === 'object') state.vocabDict = d.vocabDict;
+      if (Array.isArray(d.vocabOrder)) state.vocabOrder = d.vocabOrder;
+      if (d.novelData !== undefined) state.novelData = d.novelData;
+      if (d.wordsData !== undefined) state.wordsData = d.wordsData;
+      if (d.contentVer !== undefined) state.contentVer = Number(d.contentVer) || state.contentVer;
+
       applyTheme(d.theme, d.bgPattern, d.bgImage);
-      const nextMode = `${state.displayMode}|${state.targetLang}|${state.cuesVer}`;
-      if (prevMode !== nextMode) lastRenderedCueIdx = -2;
+      switchView(state.channel);
+      syncPodTimer();
+
+      const nextKey = `${state.channel}|${state.displayMode}|${state.targetLang}|${state.cuesVer}|${state.playing}`;
+      if (state.channel === 'podcast') {
+        renderPodcastFrame(prevKey !== nextKey);
+      } else if (state.channel === 'novel') {
+        renderNovelView();
+      } else if (state.channel === 'words') {
+        renderWordsView();
+      }
     } catch {}
     finally { pollBusy = false; }
   }
 
   pollState();
-  setInterval(pollState, 400);
-  function rafLoop() {
-    renderFrame();
-    requestAnimationFrame(rafLoop);
-  }
-  requestAnimationFrame(rafLoop);
+  // Quiet 850ms poll (podcast playing uses local 260ms time interpolation between heartbeats -> near-zero CPU!)
+  setInterval(pollState, 850);
 })();
 </script>
 </body>

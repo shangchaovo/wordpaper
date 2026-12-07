@@ -29,6 +29,7 @@
   let activeCueIndex = -1;
   let lastPatrickCueKey = '';
   let podcastLiveActive = false;
+  let podcastAutoTransBusy = false;
   let lastLiveHeartbeatAt = 0;
   let lastLiveThemeSig = '';
   let lastPodcastActionSeq = 0;
@@ -132,7 +133,9 @@
     if (ch !== 'podcast' && podcastLiveActive) {
       const audio = $('#podcast-audio');
       if (audio && !audio.paused) audio.pause();
-      stopPodcastLiveDesktop();
+      // Keep live desktop wallpaper smoothly crossfading into Words/Novel instead of closing it; Patrick auto-exits headphones!
+      podcastLiveActive = false;
+      updateLiveDesktopButtonUI();
     }
     syncNovelFloatBar();
     if (appBridge && appBridge.onChannelChange) appBridge.onChannelChange(ch);
@@ -1012,6 +1015,7 @@
     const style = (appBridge && appBridge.getWallpaperStyle && appBridge.getWallpaperStyle()) || {};
     const body = {
       active: true,
+      channel: 'podcast',
       desktopWallpaper,
       patrickMode,
       podcastId: activePodcast.id,
@@ -1039,7 +1043,7 @@
     try {
       await fetch('desktop-live-podcast.php', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: csrfHeaders(true),
         body: JSON.stringify(body),
       });
     } catch {}
@@ -1051,10 +1055,56 @@
     try {
       await fetch('desktop-live-podcast.php', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: csrfHeaders(true),
         body: JSON.stringify({ active: false }),
       });
     } catch {}
+  }
+
+  /* Rolling just-in-time auto-translation: while playing or seeking anywhere in the episode,
+   * silently translate the upcoming 25 cues ahead so desktop wallpaper & Patrick NEVER run dry! */
+  async function ensureUpcomingPodcastTranslations() {
+    if (!activePodcast || !activePodcastCues.length) return;
+    if (podcastPretranslateRunning || podcastAutoTransBusy) return;
+    const mode = activePodcast.displayMode || 'bilingual';
+    if (mode === 'original') return;
+    const targetLang = activePodcast.targetLang || $('#sel-podcast-lang')?.value || 'zh';
+    const cur = Math.max(0, activeCueIndex);
+    const lookEnd = Math.min(activePodcastCues.length, cur + 32);
+    let firstMissing = -1;
+    for (let i = cur; i < lookEnd; i++) {
+      const c = activePodcastCues[i];
+      if (!c.translations || !c.translations[targetLang]) { firstMissing = i; break; }
+    }
+    if (firstMissing < 0) return;
+    podcastAutoTransBusy = true;
+    const podId = activePodcast.id;
+    const prog = $('#podcast-translate-progress');
+    if (prog && !podcastPretranslateRunning) {
+      prog.hidden = false;
+      prog.textContent = `✨ 正在自动滚动翻译第 ${firstMissing + 1} 句附近字幕…`;
+    }
+    try {
+      const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/translate`, {
+        method: 'POST',
+        body: { targetLang, startIndex: firstMissing, batchSize: 25 },
+      });
+      if (!activePodcast || activePodcast.id !== podId) return;
+      activePodcast = res.podcast;
+      activePodcastCues = res.cues || [];
+      activePodcastVocab = res.vocabMatch;
+      renderPodcastList();
+      renderPodcastDeck();
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+      const doneCount = activePodcastCues.length - (Number(res.remaining) || 0);
+      if (prog && !podcastPretranslateRunning) {
+        prog.textContent = `✓ 已自动翻译至第 ${Math.min(activePodcastCues.length, firstMissing + 25)} 句（共 ${doneCount} / ${activePodcastCues.length} 句）`;
+        setTimeout(() => { if (!podcastPretranslateRunning && !podcastAutoTransBusy && prog) prog.hidden = true; }, 3200);
+      }
+    } catch {}
+    finally {
+      podcastAutoTransBusy = false;
+    }
   }
 
   function syncLiveTheme() {
@@ -1090,6 +1140,7 @@
         highlightActiveCue(true);
         notifyWallpaperUpdate(false);
         syncCurrentCueToPatrick(false);
+        ensureUpcomingPodcastTranslations();
       }
     }
     if (podcastLiveActive && !audio.paused && Date.now() - lastLiveHeartbeatAt > 2500) {
@@ -1478,6 +1529,7 @@
     podAudioEl?.addEventListener('timeupdate', onPodcastTimeUpdate);
     podAudioEl?.addEventListener('play', () => {
       syncPodcastLiveDesktop({ forceFull: true, activeOverride: true });
+      ensureUpcomingPodcastTranslations();
     });
     podAudioEl?.addEventListener('pause', () => {
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
@@ -1485,6 +1537,7 @@
     podAudioEl?.addEventListener('seeked', () => {
       onPodcastTimeUpdate();
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+      ensureUpcomingPodcastTranslations();
     });
     podAudioEl?.addEventListener('ratechange', () => {
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
@@ -1511,25 +1564,45 @@
         return toast('请先导入或抓取字幕后再一键预翻译');
       }
       btn.textContent = '⏸ 暂停翻译';
-      if (prog) { prog.hidden = false; prog.textContent = `AI 正在一键预翻译全集字幕（共 ${totalCues} 句）…`; }
+      if (prog) { prog.hidden = false; prog.textContent = `AI 正在并发预翻译全集字幕（共 ${totalCues} 句）…`; }
       try {
-        for (let startIdx = 0; startIdx < totalCues; startIdx += 25) {
-          if (podcastPretranslateStop || !activePodcast || activePodcast.id !== podId) break;
-          const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/translate`, {
-            method: 'POST',
-            body: { targetLang, startIndex: startIdx, batchSize: 25 },
-          });
-          activePodcast = res.podcast;
-          activePodcastCues = res.cues || [];
-          activePodcastVocab = res.vocabMatch;
-          const doneCues = totalCues - (Number(res.remaining) || 0);
-          if (prog) prog.textContent = `AI 字幕预翻译进度：${doneCues} / ${totalCues} 句`;
-          renderPodcastList();
-          renderPodcastDeck();
-          syncCurrentCueToPatrick(true);
-          if (!res.remaining) break;
-        }
-        toast(podcastPretranslateStop ? '已暂停字幕预翻译（已翻部分已自动缓存）' : '全集播客字幕已全部 AI 预翻译完成 ✓');
+        // Order chunks starting from current playback position first, then wrap around so 100% of episode is covered!
+        const CHUNK = 30;
+        const curStart = Math.floor(Math.max(0, activeCueIndex) / CHUNK) * CHUNK;
+        const queue = [];
+        for (let s = curStart; s < totalCues; s += CHUNK) queue.push(s);
+        for (let s = 0; s < curStart; s += CHUNK) queue.push(s);
+        const pendingStarts = queue.filter(s => {
+          for (let i = s; i < Math.min(totalCues, s + CHUNK); i++) {
+            const c = activePodcastCues[i];
+            if (!c || !c.translations || !c.translations[targetLang]) return true;
+          }
+          return false;
+        });
+
+        let cursor = 0;
+        const worker = async () => {
+          while (cursor < pendingStarts.length) {
+            if (podcastPretranslateStop || !activePodcast || activePodcast.id !== podId) break;
+            const startIdx = pendingStarts[cursor++];
+            const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/translate`, {
+              method: 'POST',
+              body: { targetLang, startIndex: startIdx, batchSize: CHUNK },
+            });
+            if (!activePodcast || activePodcast.id !== podId) break;
+            activePodcast = res.podcast;
+            activePodcastCues = res.cues || [];
+            activePodcastVocab = res.vocabMatch;
+            const doneCues = totalCues - (Number(res.remaining) || 0);
+            const pct = Math.round((doneCues / Math.max(1, totalCues)) * 100);
+            if (prog) prog.textContent = `AI 全集并发翻译进度：${doneCues} / ${totalCues} 句（${pct}%）`;
+            renderPodcastList();
+            renderPodcastDeck();
+            if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+          }
+        };
+        await Promise.all([worker(), worker()]);
+        toast(podcastPretranslateStop ? '已暂停字幕预翻译（已翻部分已自动缓存并同步壁纸）' : `全集 ${totalCues} 句播客字幕已 100% AI 翻译完成 ✓`);
       } catch (err) {
         toast(err.message || '预翻译失败');
       } finally {

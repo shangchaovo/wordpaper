@@ -4594,6 +4594,7 @@ let podcastActionSeq = 0;
 let podcastActionCmd = '';
 const podcastLiveState = {
   active: false,
+  channel: 'words', // 'words' | 'novel' | 'podcast'
   desktopWallpaper: true,
   patrickMode: true,
   podcastId: '',
@@ -4614,6 +4615,9 @@ const podcastLiveState = {
   cues: [],
   vocabDict: {},
   vocabOrder: [],
+  contentVer: 0,
+  novelData: null,
+  wordsData: null,
 };
 
 function fmtPodTime(sec) {
@@ -4626,7 +4630,7 @@ function fmtPodTime(sec) {
 }
 
 function podcastSummaryForPatrick() {
-  if (!podcastLiveState.active || !podcastLiveState.patrickMode) {
+  if (!podcastLiveState.active || podcastLiveState.channel !== 'podcast' || !podcastLiveState.patrickMode) {
     return { active: false };
   }
   const elapsed = podcastLiveState.playing && podcastLiveState.updatedAt
@@ -4700,37 +4704,68 @@ ObjC.bindFunction('getppid', ['int', []]);
 function run(){
   var M = ${JSON.stringify(meta)};
   var OWNER_PPID = String($.getppid());
-  var screen = $.NSScreen.mainScreen ? $.NSScreen.mainScreen.frame : $.NSMakeRect(0, 0, 1440, 900);
   // kCGDesktopWindowLevelKey + 1: 紧贴桌面壁纸表层，位于所有桌面图标和全部应用窗口之下！
   var desktopLevel = $.CGWindowLevelForKey($.kCGDesktopWindowLevelKey) + 1;
-  var win = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(
-    screen, $.NSWindowStyleMaskBorderless, $.NSBackingStoreBuffered, false);
-  win.level = desktopLevel;
-  win.opaque = true;
-  win.hasShadow = false;
-  win.ignoresMouseEvents = true;
-  win.collectionBehavior = $.NSWindowCollectionBehaviorCanJoinAllSpaces | $.NSWindowCollectionBehaviorStationary | $.NSWindowCollectionBehaviorIgnoresCycle;
-  var conf = $.WKWebViewConfiguration.alloc.init;
-  var web = $.WKWebView.alloc.initWithFrameConfiguration($.NSMakeRect(0, 0, screen.size.width, screen.size.height), conf);
-  web.setAutoresizingMask($.NSViewWidthSizable | $.NSViewHeightSizable);
-  win.contentView.addSubview(web);
-  web.loadRequest($.NSURLRequest.requestWithURL($.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/desktop-live-wallpaper.html')));
-  win.orderBack($());
-  win.orderFrontRegardless;
+  var windows = [];
+  var lastScreenSig = '';
+
+  function screenSig(){
+    var arr = $.NSScreen.screens;
+    var n = arr ? arr.count : 0;
+    var parts = [];
+    for (var i = 0; i < n; i++) {
+      var f = arr.objectAtIndex(i).frame;
+      parts.push(Math.round(f.origin.x) + ',' + Math.round(f.origin.y) + ',' + Math.round(f.size.width) + 'x' + Math.round(f.size.height));
+    }
+    return parts.join('|');
+  }
+
+  function clearWindows(){
+    for (var i = 0; i < windows.length; i++) {
+      try { windows[i].orderOut($()); } catch (e) {}
+    }
+    windows = [];
+  }
+
+  function mountAllScreens(){
+    clearWindows();
+    var arr = $.NSScreen.screens;
+    var n = arr ? arr.count : 0;
+    if (n <= 0) return;
+    var urlObj = $.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/desktop-live-wallpaper.html');
+    for (var i = 0; i < n; i++) {
+      var scr = arr.objectAtIndex(i).frame;
+      var win = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(
+        scr, $.NSWindowStyleMaskBorderless, $.NSBackingStoreBuffered, false);
+      win.level = desktopLevel;
+      win.opaque = true;
+      win.hasShadow = false;
+      win.ignoresMouseEvents = true;
+      win.collectionBehavior = $.NSWindowCollectionBehaviorCanJoinAllSpaces | $.NSWindowCollectionBehaviorStationary | $.NSWindowCollectionBehaviorIgnoresCycle;
+      var conf = $.WKWebViewConfiguration.alloc.init;
+      var web = $.WKWebView.alloc.initWithFrameConfiguration($.NSMakeRect(0, 0, scr.size.width, scr.size.height), conf);
+      web.setAutoresizingMask($.NSViewWidthSizable | $.NSViewHeightSizable);
+      win.contentView.addSubview(web);
+      web.loadRequest($.NSURLRequest.requestWithURL(urlObj));
+      win.orderBack($());
+      win.orderFrontRegardless;
+      windows.push(win);
+    }
+    lastScreenSig = screenSig();
+  }
+
+  mountAllScreens();
 
   var missTicks = 0;
   var req = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/desktop-live-podcast.json?ping=1'));
   req.setTimeoutInterval(3);
-  function selfExit(){ try { win.orderOut($()); } catch (e) {} $.exit(0); }
-  $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(2, true, function(){
+  function selfExit(){ clearWindows(); $.exit(0); }
+  $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(3, true, function(){
     missTicks++;
-    if (String($.getppid()) !== OWNER_PPID || missTicks >= 6) selfExit();
+    if (String($.getppid()) !== OWNER_PPID || missTicks >= 5) selfExit();
     try {
-      var curScr = $.NSScreen.mainScreen && $.NSScreen.mainScreen.frame;
-      if (curScr && (Math.abs(curScr.size.width - screen.size.width) > 1 || Math.abs(curScr.size.height - screen.size.height) > 1)) {
-        screen = curScr;
-        win.setFrameDisplay(screen, true);
-      }
+      var curSig = screenSig();
+      if (curSig && curSig !== lastScreenSig) mountAllScreens();
     } catch (e) {}
     $.NSURLConnection.sendAsynchronousRequestQueueCompletionHandler(req, $.NSOperationQueue.mainQueue, function(resp, data, err){
       if (!data) return;
@@ -8178,6 +8213,7 @@ const server = http.createServer((req, res) => {
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
       const active = payload.active !== undefined ? Boolean(payload.active) : podcastLiveState.active;
       podcastLiveState.active = active;
+      if (['words', 'novel', 'podcast'].includes(payload.channel)) podcastLiveState.channel = payload.channel;
       if (payload.desktopWallpaper !== undefined) podcastLiveState.desktopWallpaper = Boolean(payload.desktopWallpaper);
       if (payload.patrickMode !== undefined) podcastLiveState.patrickMode = Boolean(payload.patrickMode);
       if (!active) {
@@ -8210,9 +8246,17 @@ const server = http.createServer((req, res) => {
       if (Array.isArray(payload.vocabOrder)) {
         podcastLiveState.vocabOrder = payload.vocabOrder.slice(0, 30);
       }
+      if (payload.novelData !== undefined) {
+        podcastLiveState.novelData = payload.novelData;
+        podcastLiveState.contentVer += 1;
+      }
+      if (payload.wordsData !== undefined) {
+        podcastLiveState.wordsData = payload.wordsData;
+        podcastLiveState.contentVer += 1;
+      }
       if (podcastLiveState.desktopWallpaper) startLiveWallpaperWindow();
       else stopLiveWallpaperWindow();
-      if (podcastLiveState.patrickMode && !patrickVisible && CFG.petMode === 'patrick') {
+      if (podcastLiveState.channel === 'podcast' && podcastLiveState.patrickMode && !patrickVisible && CFG.petMode === 'patrick') {
         try { fs.unlinkSync(PET_CLOSED_PATH); } catch {}
         startPet();
       }
@@ -8220,6 +8264,7 @@ const server = http.createServer((req, res) => {
       return res.end(JSON.stringify({
         ok: true,
         active: true,
+        channel: podcastLiveState.channel,
         liveWallpaperAlive: Boolean(liveWallpaperChild),
         patrickVisible: Boolean(patrickVisible),
       }));
@@ -8237,10 +8282,12 @@ const server = http.createServer((req, res) => {
       }));
     }
     const clientVer = Number(qp.get('ver') || 0);
+    const clientCver = Number(qp.get('cver') || 0);
     const out = {
       ok: true,
       ownerPid: String(process.pid),
       active: podcastLiveState.active,
+      channel: podcastLiveState.channel,
       desktopWallpaper: podcastLiveState.desktopWallpaper,
       patrickMode: podcastLiveState.patrickMode,
       podcastId: podcastLiveState.podcastId,
@@ -8258,11 +8305,16 @@ const server = http.createServer((req, res) => {
       bgPattern: podcastLiveState.bgPattern,
       bgImage: podcastLiveState.bgImage,
       cuesVer: podcastLiveState.cuesVer,
+      contentVer: podcastLiveState.contentVer,
     };
     if (clientVer !== podcastLiveState.cuesVer) {
       out.cues = podcastLiveState.cues;
       out.vocabDict = podcastLiveState.vocabDict;
       out.vocabOrder = podcastLiveState.vocabOrder;
+    }
+    if (clientCver !== podcastLiveState.contentVer) {
+      out.novelData = podcastLiveState.novelData;
+      out.wordsData = podcastLiveState.wordsData;
     }
     return res.end(JSON.stringify(out));
   }

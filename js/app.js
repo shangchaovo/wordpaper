@@ -2033,6 +2033,68 @@
 
   /* 预览只按屏幕上实际显示的像素去画（壁纸原尺寸是它的 3–10 倍）；
    * 下载 / 设为桌面时再用 exportCanvas() 按原尺寸画一张不带选中框的。 */
+  let liveDesktopPushTimer = 0;
+  let lastUnifiedLiveSig = '';
+  function scheduleUnifiedLiveDesktop(sel) {
+    if (!sel || window.Store?.isGuest?.()) return;
+    if (dragHl) return; // avoid spamming during canvas drag
+    const ch = (window.MediaChannels && window.MediaChannels.getActiveChannel && window.MediaChannels.getActiveChannel()) || 'words';
+    if (ch === 'podcast') {
+      if (window.MediaChannels && window.MediaChannels.syncLiveTheme) window.MediaChannels.syncLiveTheme();
+      return;
+    }
+    clearTimeout(liveDesktopPushTimer);
+    liveDesktopPushTimer = setTimeout(() => {
+      const activeCh = (window.MediaChannels && window.MediaChannels.getActiveChannel && window.MediaChannels.getActiveChannel()) || 'words';
+      if (activeCh === 'podcast') return;
+      const theme = THEMES[(settings && settings.theme) || 'liquid'] || THEMES.liquid;
+      const lib = LIBRARIES.find(l => l.id === (settings && settings.library));
+      const vocabLibraryLabel = (lib && (lib.shortName || lib.name)) || '词书';
+      const payload = {
+        active: true,
+        channel: activeCh,
+        desktopWallpaper: true,
+        patrickMode: false,
+        theme,
+        bgPattern: (settings && settings.bgPattern) || 'soft',
+        bgImage: (settings && settings.bgImage) || '',
+        vocabLibraryLabel,
+      };
+      if (activeCh === 'novel') {
+        const ms = window.MediaChannels && window.MediaChannels.getWallpaperState && window.MediaChannels.getWallpaperState();
+        if (!ms || ms.page !== 'novel' || !ms.novel) return;
+        payload.novelData = ms.novel;
+      } else {
+        const rems = (window.Reminders && window.Reminders.list ? window.Reminders.list() : [])
+          .filter(r => r && !r.done && r.text)
+          .map(r => ({ text: r.text, time: r.time || '' }));
+        payload.wordsData = {
+          libraryName: (lib && lib.name) || vocabLibraryLabel,
+          subtitle: `${sel.dateStr || ''} · 本组 ${(sel.words || []).length} 个词`,
+          dateLabel: sel.dateStr || '',
+          words: (sel.words || []).map(w => ({
+            word: w.word || '',
+            phonetic: w.phonetic || '',
+            pos: w.pos || '',
+            meaning: w.meaning || '',
+            example: (settings && settings.showExample === false) ? '' : (w.example || ''),
+          })),
+          reminders: rems,
+          customText: (settings && settings.customText) || '',
+        };
+      }
+      const sig = JSON.stringify([payload.channel, payload.theme.name, payload.bgPattern, (payload.bgImage || '').length, payload.novelData, payload.wordsData]);
+      if (sig === lastUnifiedLiveSig) return;
+      lastUnifiedLiveSig = sig;
+      const headers = { 'Content-Type': 'application/json' };
+      try {
+        const tok = window.Store && window.Store.csrfToken && window.Store.csrfToken();
+        if (tok) headers['X-CSRF-Token'] = tok;
+      } catch {}
+      fetch('desktop-live-podcast.php', { method: 'POST', headers, body: JSON.stringify(payload) }).catch(() => {});
+    }, 110);
+  }
+
   let lastPaint = null;
   function paintSelection(sel, page, canvasSel) {
     const opts = renderOptions(sel, page, { hl: dragHl, selectedWordIndex });
@@ -2047,9 +2109,7 @@
     disp.dataset.wallpaperH = opts.height;
     const ctx = disp.getContext('2d');
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (canvasSel === '#preview-canvas' && window.MediaChannels && window.MediaChannels.syncLiveTheme) {
-      window.MediaChannels.syncLiveTheme();
-    }
+    if (canvasSel === '#preview-canvas') scheduleUnifiedLiveDesktop(sel);
     ctx.clearRect(0, 0, bw, bh);
     window.Render.draw(ctx, Object.assign(opts, { scale: bw / opts.width }));
     wordCells = opts.settings.wordCells || [];
