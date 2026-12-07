@@ -28,6 +28,11 @@
   let activePodcastVocab = null;
   let activeCueIndex = -1;
   let lastPatrickCueKey = '';
+  let podcastLiveActive = false;
+  let lastLiveHeartbeatAt = 0;
+  let lastLiveThemeSig = '';
+  let lastPodcastActionSeq = 0;
+  let podcastActionPollTimer = null;
 
   // Lookup / Vocab modal state
   let currentLookupEntry = null;
@@ -124,6 +129,11 @@
 
     if (ch === 'novel') loadNovels();
     if (ch === 'podcast') loadPodcasts();
+    if (ch !== 'podcast' && podcastLiveActive) {
+      const audio = $('#podcast-audio');
+      if (audio && !audio.paused) audio.pause();
+      stopPodcastLiveDesktop();
+    }
     syncNovelFloatBar();
     if (appBridge && appBridge.onChannelChange) appBridge.onChannelChange(ch);
   }
@@ -821,6 +831,7 @@
         if (activePodcast && activePodcast.id === item.id) {
           activePodcast = null; activePodcastCues = []; activePodcastVocab = null;
           const audio = $('#podcast-audio'); if (audio) { audio.pause(); audio.removeAttribute('src'); audio.load(); }
+          if (podcastLiveActive) stopPodcastLiveDesktop();
         }
         await loadPodcasts();
         toast(`已移除《${item.title}》`);
@@ -856,6 +867,7 @@
         }
       }
       notifyWallpaperUpdate(false);
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
     } catch (err) {
       toast(err.message || '打开播客失败');
     }
@@ -925,51 +937,163 @@
     }
   }
 
+  function buildLiveVocabPayload(vocabMatch) {
+    const dict = Object.create(null);
+    const order = [];
+    const list = (vocabMatch && vocabMatch.matches) || [];
+    for (const item of list) {
+      if (!item || !item.word) continue;
+      const entry = {
+        word: item.word,
+        phonetic: item.phonetic || '',
+        meaning: (item.pos ? item.pos + ' ' : '') + (item.meaning || ''),
+      };
+      order.push(entry);
+      dict[String(item.word).toLowerCase()] = entry;
+      (item.forms || []).forEach(f => { if (f) dict[String(f).toLowerCase()] = entry; });
+    }
+    return { vocabDict: dict, vocabOrder: order.slice(0, 30) };
+  }
+
+  function updateLiveDesktopButtonUI() {
+    const btn = $('#btn-podcast-wallpaper');
+    if (!btn) return;
+    if (podcastLiveActive) {
+      btn.textContent = '⏹ 退出实时桌面态';
+      btn.classList.remove('primary');
+      btn.classList.add('soft');
+    } else {
+      btn.textContent = '🖥️ 开启实时桌面壁纸';
+      btn.classList.remove('soft');
+      btn.classList.add('primary');
+    }
+  }
+
+  function startPodcastActionPoller() {
+    if (podcastActionPollTimer) return;
+    podcastActionPollTimer = setInterval(async () => {
+      if (!podcastLiveActive) return;
+      try {
+        const r = await fetch('desktop-live-podcast-action.json', { cache: 'no-store' });
+        if (!r.ok) return;
+        const d = await r.json();
+        const seq = Number(d && d.seq) || 0;
+        if (seq > lastPodcastActionSeq) {
+          const first = lastPodcastActionSeq === 0;
+          lastPodcastActionSeq = seq;
+          if (first) return;
+          const audio = $('#podcast-audio');
+          if (d.action === 'toggle-play' && audio) {
+            if (audio.paused) audio.play().catch(() => {});
+            else audio.pause();
+          } else if (d.action === 'exit') {
+            if (audio && !audio.paused) audio.pause();
+            podcastLiveActive = false;
+            updateLiveDesktopButtonUI();
+          }
+        }
+      } catch {}
+    }, 550);
+  }
+
+  async function syncPodcastLiveDesktop(opts = {}) {
+    if (!activePodcast) return;
+    const desktopWallpaper = $('#chk-podcast-live-wallpaper') ? $('#chk-podcast-live-wallpaper').checked : true;
+    const patrickMode = $('#chk-podcast-patrick') ? $('#chk-podcast-patrick').checked : true;
+    const wantActive = opts.activeOverride !== undefined ? Boolean(opts.activeOverride) : podcastLiveActive;
+    if (!wantActive || (!desktopWallpaper && !patrickMode)) {
+      await stopPodcastLiveDesktop();
+      return;
+    }
+    podcastLiveActive = true;
+    updateLiveDesktopButtonUI();
+    startPodcastActionPoller();
+    const audio = $('#podcast-audio');
+    const style = (appBridge && appBridge.getWallpaperStyle && appBridge.getWallpaperStyle()) || {};
+    const body = {
+      active: true,
+      desktopWallpaper,
+      patrickMode,
+      podcastId: activePodcast.id,
+      title: activePodcast.title,
+      showTitle: activePodcast.showTitle,
+      playing: Boolean(audio && !audio.paused && !audio.ended),
+      currentTime: audio ? (Number(audio.currentTime) || 0) : 0,
+      durationSec: Math.max(Number(audio && audio.duration) || 0, Number(activePodcast.durationSec) || 0),
+      playbackRate: audio ? (Number(audio.playbackRate) || 1) : 1,
+      displayMode: activePodcast.displayMode || 'bilingual',
+      targetLang: activePodcast.targetLang || 'zh',
+      vocabLibraryLabel: style.vocabLibraryLabel || '词书',
+      theme: style.theme || null,
+      bgPattern: style.bgPattern || 'soft',
+      bgImage: style.bgImage || '',
+    };
+    if (opts.forceFull) {
+      const { vocabDict, vocabOrder } = buildLiveVocabPayload(activePodcastVocab);
+      body.cues = activePodcastCues;
+      body.vocabDict = vocabDict;
+      body.vocabOrder = vocabOrder;
+    }
+    lastLiveHeartbeatAt = Date.now();
+    lastLiveThemeSig = JSON.stringify([body.theme && body.theme.name, body.bgPattern, (body.bgImage || '').length]);
+    try {
+      await fetch('desktop-live-podcast.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    } catch {}
+  }
+
+  async function stopPodcastLiveDesktop() {
+    podcastLiveActive = false;
+    updateLiveDesktopButtonUI();
+    try {
+      await fetch('desktop-live-podcast.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: false }),
+      });
+    } catch {}
+  }
+
+  function syncLiveTheme() {
+    if (!podcastLiveActive || !activePodcast) return;
+    const style = (appBridge && appBridge.getWallpaperStyle && appBridge.getWallpaperStyle()) || {};
+    const sig = JSON.stringify([style.theme && style.theme.name, style.bgPattern, (style.bgImage || '').length]);
+    if (sig === lastLiveThemeSig) return;
+    syncPodcastLiveDesktop({ forceFull: false });
+  }
+
   function syncCurrentCueToPatrick(force = false) {
-    if (!activePodcast || activeCueIndex < 0 || !activePodcastCues[activeCueIndex]) return;
-    const syncToggle = $('#chk-podcast-patrick');
-    if (syncToggle && !syncToggle.checked && !force) return;
-    const cue = activePodcastCues[activeCueIndex];
-    const mode = activePodcast.displayMode || 'bilingual';
-    const lang = activePodcast.targetLang || 'zh';
-    const key = `${activePodcast.id}:${activeCueIndex}:${mode}:${lang}`;
+    if (!activePodcast) return;
+    const key = `${activePodcast.id}:${activeCueIndex}:${activePodcast.displayMode || 'bilingual'}:${activePodcast.targetLang || 'zh'}`;
     if (!force && key === lastPatrickCueKey) return;
     lastPatrickCueKey = key;
-
-    const lines = resolveCueDisplay(cue, activePodcast);
-    const hitSet = buildHitSet(activePodcastVocab);
-    const hits = [];
-    const tokens = (lines.primary + ' ' + lines.secondary).match(/[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]*/g) || [];
-    for (const tok of tokens) {
-      const h = hitSet[tok.toLowerCase()];
-      if (h && !hits.includes(h.word)) hits.push(h.word);
-      if (hits.length >= 4) break;
+    if (podcastLiveActive) {
+      syncPodcastLiveDesktop({ forceFull: Boolean(force) });
     }
-    const durMs = Math.max(2500, Math.min(18000, Math.round(((cue.endSec - cue.startSec) || 5) * 1000) + 1200));
-    pushPatrickSubtitle({
-      mode: 'podcast',
-      header: `🎙️ ${activePodcast.showTitle} · ${fmtTime(cue.startSec)}`,
-      primary: lines.primary,
-      secondary: lines.secondary,
-      highlights: hits,
-      ms: durMs,
-    });
   }
 
   function onPodcastTimeUpdate() {
     const audio = $('#podcast-audio');
-    if (!audio || !activePodcastCues.length) return;
+    if (!audio) return;
     const t = audio.currentTime;
-    // Fast check current/next cue before linear scan
-    let found = -1;
-    for (let i = 0; i < activePodcastCues.length; i++) {
-      const c = activePodcastCues[i];
-      if (t >= c.startSec && t <= c.endSec + 0.35) { found = i; break; }
+    if (activePodcastCues.length) {
+      let found = -1;
+      for (let i = 0; i < activePodcastCues.length; i++) {
+        const c = activePodcastCues[i];
+        if (t >= c.startSec && t <= c.endSec + 0.35) { found = i; break; }
+      }
+      if (found >= 0 && found !== activeCueIndex) {
+        activeCueIndex = found;
+        highlightActiveCue(true);
+        notifyWallpaperUpdate(false);
+        syncCurrentCueToPatrick(false);
+      }
     }
-    if (found >= 0 && found !== activeCueIndex) {
-      activeCueIndex = found;
-      highlightActiveCue(true);
-      syncCurrentCueToPatrick(false);
+    if (podcastLiveActive && !audio.paused && Date.now() - lastLiveHeartbeatAt > 2500) {
+      syncPodcastLiveDesktop({ forceFull: false });
     }
   }
 
@@ -1342,8 +1466,32 @@
     $('#sel-podcast-rate')?.addEventListener('change', (e) => {
       const audio = $('#podcast-audio');
       if (audio) audio.playbackRate = Number(e.target.value) || 1;
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
     });
-    $('#podcast-audio')?.addEventListener('timeupdate', onPodcastTimeUpdate);
+    $('#chk-podcast-live-wallpaper')?.addEventListener('change', () => {
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+    });
+    $('#chk-podcast-patrick')?.addEventListener('change', () => {
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+    });
+    const podAudioEl = $('#podcast-audio');
+    podAudioEl?.addEventListener('timeupdate', onPodcastTimeUpdate);
+    podAudioEl?.addEventListener('play', () => {
+      syncPodcastLiveDesktop({ forceFull: true, activeOverride: true });
+    });
+    podAudioEl?.addEventListener('pause', () => {
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+    });
+    podAudioEl?.addEventListener('seeked', () => {
+      onPodcastTimeUpdate();
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+    });
+    podAudioEl?.addEventListener('ratechange', () => {
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+    });
+    podAudioEl?.addEventListener('loadedmetadata', () => {
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+    });
     $('#btn-podcast-translate')?.addEventListener('click', async () => {
       if (!activePodcast) return;
       const btn = $('#btn-podcast-translate');
@@ -1411,9 +1559,19 @@
         btn.disabled = false; btn.textContent = old;
       }
     });
-    $('#btn-podcast-wallpaper')?.addEventListener('click', () => {
-      notifyWallpaperUpdate(true);
-      toast('已将当前播客双语字幕推到桌面壁纸 ✓');
+    $('#btn-podcast-wallpaper')?.addEventListener('click', async () => {
+      if (!activePodcast) return;
+      if (podcastLiveActive) {
+        await stopPodcastLiveDesktop();
+        toast('已退出播客实时桌面态，桌面壁纸与派大星已恢复正常模式');
+      } else {
+        await syncPodcastLiveDesktop({ forceFull: true, activeOverride: true });
+        const audio = $('#podcast-audio');
+        if (audio && audio.paused && activePodcast.hasAudio) {
+          audio.play().catch(() => {});
+        }
+        toast('已开启实时动态桌面壁纸 + 派大星静态耳机字幕态 ✓（可拖动派大星或字幕卡）');
+      }
     });
   }
 
@@ -1568,5 +1726,6 @@
     getWallpaperState,
     openVocabModal,
     turnNovelPage,
+    syncLiveTheme,
   };
 })();

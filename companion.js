@@ -1372,6 +1372,391 @@ function run(argv){
     } catch (e) {}
   });
 
+  /* ── 派大星「听播客专属形态」+ 跟随式可拖动双语字幕浮窗 ────────
+   * 播客播放时派大星切换到定制的「头戴降噪耳机 + 静坐播客软垫」专属形态：
+   *   1. 完全静止（不散步、不乱跳、不弹背词抽查/委屈气泡打扰）
+   *   2. 拖动派大星或拖动字幕卡，两者作为一个整体在桌面任意位置流畅跟随
+   *   3. 字幕卡原生 AppKit 实时绘制（<5ms，零磁盘写入），高亮词书目标词并带播控 */
+  var podMode = {
+    active: false, playing: false, seq: 0,
+    title: '', showTitle: '', primary: '', secondary: '',
+    highlights: [], timeLabel: '', progress: 0,
+  };
+  var podSubWin = null, podSubView = null, podSubGlass = null;
+  var podSubW = 436, podSubH = 128;
+  var podDrag = null;
+  var podBtnPlayRect = null, podBtnCloseRect = null;
+
+  function drawPodcastPatrickPose(R){
+    var rx = R.origin.x, ry = R.origin.y, rw = R.size.width, rh = R.size.height;
+    var cx = rx + rw * 0.50;
+    // 1. 底部静坐播客圆垫（让派大星视觉上安稳「落座」在桌面听播客，与平时站立巡逻明显区分）
+    var padW = rw * 0.78, padH = rh * 0.14;
+    var padRect = $.NSMakeRect(cx - padW / 2, ry + rh * 0.015, padW, padH);
+    rgba(0.10, 0.16, 0.28, darkSkin ? 0.65 : 0.22).setFill;
+    $.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(padRect.origin.x + 2, padRect.origin.y - 2, padW, padH)).fill;
+    (darkSkin ? rgba(0.17, 0.24, 0.38, 0.94) : rgba(0.95, 0.97, 1.0, 0.94)).setFill;
+    var cushion = $.NSBezierPath.bezierPathWithOvalInRect(padRect);
+    cushion.fill;
+    (podMode.playing ? rgba(0.24, 0.52, 0.96, 0.85) : rgba(0.55, 0.62, 0.74, 0.65)).setStroke;
+    cushion.lineWidth = 2.0;
+    cushion.stroke;
+
+    // 2. 头戴式录音棚大耳机（贴合派大星尖顶海星头部轮廓，静态稳重）
+    var earY = ry + rh * 0.50;
+    var earW = rw * 0.145, earH = rh * 0.235;
+    var leftEarX = cx - rw * 0.305 - earW * 0.45;
+    var rightEarX = cx + rw * 0.305 - earW * 0.55;
+    var topArcY = ry + rh * 0.885;
+
+    // 头梁（深灰金属外弧 + 高光内弧 + 顶部柔软头垫）
+    var band = $.NSBezierPath.bezierPath;
+    band.moveToPoint($.NSMakePoint(leftEarX + earW * 0.52, earY + earH * 0.72));
+    band.curveToPointControlPoint1ControlPoint2(
+      $.NSMakePoint(rightEarX + earW * 0.48, earY + earH * 0.72),
+      $.NSMakePoint(leftEarX - rw * 0.02, topArcY + rh * 0.10),
+      $.NSMakePoint(rightEarX + earW + rw * 0.02, topArcY + rh * 0.10)
+    );
+    band.lineCapStyle = $.NSLineCapStyleRound;
+    rgba(0.11, 0.14, 0.20, 0.96).setStroke;
+    band.lineWidth = Math.max(6, rw * 0.056);
+    band.stroke;
+    rgba(0.36, 0.44, 0.58, 0.75).setStroke;
+    band.lineWidth = Math.max(2, rw * 0.018);
+    band.stroke;
+
+    // 顶部缓冲软垫
+    var crownPad = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(
+      $.NSMakeRect(cx - rw * 0.15, topArcY - rh * 0.015, rw * 0.30, rh * 0.055), 7, 7);
+    rgba(0.19, 0.24, 0.34, 0.98).setFill;
+    crownPad.fill;
+
+    // 左右大耳罩 + 发光环（播放中发柔亮海蓝光，暂停时柔和暖灰）
+    var accentGlow = podMode.playing ? rgba(0.26, 0.62, 1.0, 0.95) : rgba(0.92, 0.66, 0.32, 0.88);
+    [leftEarX, rightEarX].forEach(function(ex, sideIdx){
+      // 软耳垫（靠内侧）
+      var cushX = sideIdx === 0 ? ex + earW * 0.36 : ex - earW * 0.18;
+      rgba(0.12, 0.14, 0.19, 0.96).setFill;
+      $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(cushX, earY + 2, earW * 0.82, earH - 4), 8, 8).fill;
+      // 哑光金属外壳
+      rgba(0.19, 0.23, 0.31, 0.98).setFill;
+      var cup = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(ex, earY, earW, earH), 9, 9);
+      cup.fill;
+      rgba(0.85, 0.91, 1.0, 0.25).setStroke;
+      cup.lineWidth = 1.2;
+      cup.stroke;
+      // 外侧氛围灯环
+      accentGlow.setStroke;
+      var ring = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(ex + earW * 0.24, earY + earH * 0.22, earW * 0.52, earH * 0.56), 5, 5);
+      ring.lineWidth = 2.0;
+      ring.stroke;
+    });
+
+    // 迷你播客麦克风支杆（从右侧耳罩自然伸向嘴角一侧）
+    var mic = $.NSBezierPath.bezierPath;
+    mic.moveToPoint($.NSMakePoint(rightEarX + earW * 0.4, earY + earH * 0.2));
+    mic.curveToPointControlPoint1ControlPoint2(
+      $.NSMakePoint(cx + rw * 0.08, ry + rh * 0.45),
+      $.NSMakePoint(rightEarX + earW * 0.1, ry + rh * 0.44),
+      $.NSMakePoint(cx + rw * 0.17, ry + rh * 0.44)
+    );
+    rgba(0.16, 0.20, 0.27, 0.95).setStroke;
+    mic.lineWidth = 2.4;
+    mic.stroke;
+    rgba(0.13, 0.16, 0.22, 0.98).setFill;
+    $.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(cx + rw * 0.04, ry + rh * 0.43, rw * 0.065, rh * 0.042)).fill;
+
+    // 播放中在耳罩外侧绘制干净的静态声波弧线（不晃动、不闪烁，保持静态克制感）
+    if (podMode.playing) {
+      for (var w = 0; w < 2; w++) {
+        var gap = 5 + w * 6;
+        var a = 0.62 - w * 0.26;
+        rgba(0.28, 0.64, 1.0, a).setStroke;
+        var lArc = $.NSBezierPath.bezierPath;
+        lArc.appendBezierPathWithArcWithCenterRadiusStartAngleEndAngleClockwise(
+          $.NSMakePoint(leftEarX + 2, earY + earH * 0.5), earH * 0.34 + gap, 142, 218, false);
+        lArc.lineWidth = 1.8; lArc.lineCapStyle = $.NSLineCapStyleRound; lArc.stroke;
+        var rArc = $.NSBezierPath.bezierPath;
+        rArc.appendBezierPathWithArcWithCenterRadiusStartAngleEndAngleClockwise(
+          $.NSMakePoint(rightEarX + earW - 2, earY + earH * 0.5), earH * 0.34 + gap, -38, 38, false);
+        rArc.lineWidth = 1.8; rArc.lineCapStyle = $.NSLineCapStyleRound; rArc.stroke;
+      }
+    }
+
+    // 底部精致「🎧 PODCAST / LIVE」胶囊标签
+    var badgeW = Math.min(rw * 0.62, 108), badgeH = 19;
+    var bx = cx - badgeW / 2, by = ry + rh * 0.025;
+    (podMode.playing ? rgba(0.13, 0.44, 0.92, 0.92) : rgba(0.24, 0.28, 0.36, 0.88)).setFill;
+    $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(bx, by, badgeW, badgeH), 9.5, 9.5).fill;
+    var bAttrs = $.NSMutableDictionary.alloc.init;
+    bAttrs.setObjectForKey(fontAt(9.5, true), $.NSFontAttributeName);
+    bAttrs.setObjectForKey(rgba(1, 1, 1, 0.96), $.NSForegroundColorAttributeName);
+    var pStyle = $.NSMutableParagraphStyle.alloc.init;
+    pStyle.setAlignment($.NSTextAlignmentCenter);
+    bAttrs.setObjectForKey(pStyle, $.NSParagraphStyleAttributeName);
+    $.NSString.stringWithString(podMode.playing ? '🎧 播客同步中' : '🎧 播客已暂停').drawInRectWithAttributes($.NSMakeRect(bx, by + 2.5, badgeW, badgeH - 2), bAttrs);
+  }
+
+  function makeHighlightedAttrStr(text, highlights, size, bold, baseColor, accentColor){
+    var str = String(text || '');
+    var attr = $.NSMutableAttributedString.alloc.initWithString(str);
+    var fullRange = $.NSMakeRange(0, attr.length);
+    var ps = $.NSMutableParagraphStyle.alloc.init;
+    ps.setLineSpacing(3.2);
+    ps.setLineBreakMode($.NSLineBreakByWordWrapping);
+    attr.addAttributeValueRange($.NSFontAttributeName, fontAt(size, bold), fullRange);
+    attr.addAttributeValueRange($.NSForegroundColorAttributeName, baseColor, fullRange);
+    attr.addAttributeValueRange($.NSParagraphStyleAttributeName, ps, fullRange);
+    if (highlights && highlights.length && str.length) {
+      var lower = str.toLowerCase();
+      for (var i = 0; i < highlights.length; i++) {
+        var hw = String(highlights[i] || '').trim().toLowerCase();
+        if (hw.length < 2) continue;
+        var pos = 0;
+        while (pos < lower.length) {
+          var hit = lower.indexOf(hw, pos);
+          if (hit < 0) break;
+          var prevCh = hit > 0 ? lower.charAt(hit - 1) : ' ';
+          var nextCh = hit + hw.length < lower.length ? lower.charAt(hit + hw.length) : ' ';
+          if (!/[a-z]/.test(prevCh) && !/[a-z]/.test(nextCh)) {
+            var r = $.NSMakeRange(hit, hw.length);
+            attr.addAttributeValueRange($.NSForegroundColorAttributeName, accentColor, r);
+            attr.addAttributeValueRange($.NSFontAttributeName, fontAt(size, true), r);
+          }
+          pos = hit + hw.length;
+        }
+      }
+    }
+    return attr;
+  }
+
+  function measureAttrHeight(attr, maxW){
+    if (!attr || !attr.length) return 0;
+    var rect = attr.boundingRectWithSizeOptions($.NSMakeSize(maxW, 400), $.NSStringDrawingUsesLineFragmentOrigin | $.NSStringDrawingUsesFontLeading);
+    return Math.ceil(rect.size.height);
+  }
+
+  function syncPodSubWinPosition(){
+    if (!podSubWin || !podMode.active) return;
+    var sf = win.screen ? win.screen.visibleFrame : screen;
+    var minX = sf.origin.x + 10, maxX = sf.origin.x + sf.size.width - podSubW - 10;
+    var minY = sf.origin.y + 10, maxY = sf.origin.y + sf.size.height - podSubH - 10;
+    // 默认优先停靠在派大星右侧，右侧放不下放左侧，两侧都不够放头顶，始终不越界
+    var px = x + W + 12;
+    var py = Math.round(y + (H - podSubH) / 2);
+    if (px > maxX) px = x - podSubW - 12;
+    if (px < minX) {
+      px = Math.round(x + (W - podSubW) / 2);
+      py = y + H + 10;
+      if (py > maxY) py = y - podSubH - 10;
+    }
+    px = Math.max(minX, Math.min(maxX, Math.round(px)));
+    py = Math.max(minY, Math.min(maxY, Math.round(py)));
+    podSubWin.setFrameOrigin($.NSMakePoint(px, py));
+  }
+
+  function layoutPodSubWinSize(){
+    if (!podSubWin || !podSubView) return;
+    var textW = podSubW - 32;
+    var accentCol = darkSkin ? rgba(0.48, 0.72, 1.0, 1) : rgba(0.16, 0.45, 0.90, 1);
+    var priH = podMode.primary ? measureAttrHeight(makeHighlightedAttrStr(podMode.primary, podMode.highlights, 14.5, true, INK, accentCol), textW) : 20;
+    var secH = podMode.secondary ? measureAttrHeight(makeHighlightedAttrStr(podMode.secondary, [], 13, false, SUB, accentCol), textW) : 0;
+    var hitH = (podMode.highlights && podMode.highlights.length) ? 20 : 0;
+    var nextH = Math.max(108, Math.min(256, 36 + priH + (secH ? 8 + secH : 0) + (hitH ? 8 + hitH : 0) + 18));
+    if (Math.abs(nextH - podSubH) > 2) {
+      podSubH = nextH;
+      var curOrigin = podSubWin.frame.origin;
+      podSubWin.setFrameDisplay($.NSMakeRect(curOrigin.x, curOrigin.y, podSubW, podSubH), false);
+      if (podSubGlass) podSubGlass.setFrame($.NSMakeRect(0, 0, podSubW, podSubH));
+      podSubView.setFrame($.NSMakeRect(0, 0, podSubW, podSubH));
+      syncPodSubWinPosition();
+    }
+  }
+
+  (function buildPodSubWin(){
+    var PName = 'DWPodSubView' + Date.now();
+    ObjC.registerSubclass({ name: PName, superclass: 'NSView', methods: {
+      'acceptsFirstMouse:': function(){ return true; },
+      'mouseDownCanMoveWindow': function(){ return false; },
+      'mouseDown:': function(e){
+        var pt = podSubView.convertPointFromView(e.locationInWindow, $());
+        if (podBtnCloseRect && $.NSPointInRect(pt, podBtnCloseRect)) {
+          podMode.active = false;
+          if (podSubWin) podSubWin.orderOut($());
+          st.mode = 'idle'; st.idleHoldUntil = Date.now() + 1500;
+          grip.setNeedsDisplay(true);
+          postUrl('http://127.0.0.1:' + M.port + '/desktop-live-podcast-action.php', JSON.stringify({ action: 'exit' }));
+          return;
+        }
+        if (podBtnPlayRect && $.NSPointInRect(pt, podBtnPlayRect)) {
+          postUrl('http://127.0.0.1:' + M.port + '/desktop-live-podcast-action.php', JSON.stringify({ action: 'toggle-play' }));
+          return;
+        }
+        var m = $.NSEvent.mouseLocation;
+        podDrag = { sx: m.x, sy: m.y, gx: x, gy: y, moved: false };
+      },
+      'mouseDragged:': function(e){
+        if (!podDrag) return;
+        var m = $.NSEvent.mouseLocation;
+        var dx = m.x - podDrag.sx, dy = m.y - podDrag.sy;
+        if (!podDrag.moved && Math.abs(dx) + Math.abs(dy) > 3) podDrag.moved = true;
+        if (podDrag.moved) {
+          x = Math.max(screen.origin.x, Math.min(podDrag.gx + dx, screen.origin.x + screen.size.width - W));
+          y = Math.max(screen.origin.y, Math.min(podDrag.gy + dy, screen.origin.y + screen.size.height - H));
+          win.setFrameOrigin($.NSMakePoint(x, y));
+          syncPodSubWinPosition();
+        }
+      },
+      'mouseUp:': function(e){
+        if (podDrag && podDrag.moved) savePos();
+        podDrag = null;
+      },
+      'drawRect:': function(rect){
+        try {
+          var Wc = podSubW, Hc = podSubH;
+          var cardBg = darkSkin ? rgba(0.08, 0.11, 0.19, 0.86) : rgba(0.99, 0.995, 1.0, 0.88);
+          var cardBorder = darkSkin ? rgba(1, 1, 1, 0.16) : rgba(0.18, 0.30, 0.46, 0.16);
+          var accentCol = darkSkin ? rgba(0.48, 0.72, 1.0, 1) : rgba(0.16, 0.45, 0.90, 1);
+          var shape = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(0.5, 0.5, Wc - 1, Hc - 1), 18, 18);
+          cardBg.setFill; shape.fill;
+          cardBorder.setStroke; shape.lineWidth = 1; shape.stroke;
+
+          // 顶部信息栏（直播点 + 节目名 + 时间 + 播控/退出按钮）
+          var topY = Hc - 28;
+          (podMode.playing ? rgba(0.20, 0.68, 0.48, 1) : rgba(0.62, 0.66, 0.74, 0.8)).setFill;
+          $.NSBezierPath.bezierPathWithOvalInRect($.NSMakeRect(16, topY + 5, 7, 7)).fill;
+
+          var headerTxt = (podMode.showTitle ? podMode.showTitle + ' · ' : '') + (podMode.title || '播客字幕同步');
+          if (headerTxt.length > 34) headerTxt = headerTxt.slice(0, 33) + '…';
+          var hAttrs = $.NSMutableDictionary.alloc.init;
+          hAttrs.setObjectForKey(fontAt(11, true), $.NSFontAttributeName);
+          hAttrs.setObjectForKey(accentCol, $.NSForegroundColorAttributeName);
+          $.NSString.stringWithString(headerTxt).drawInRectWithAttributes($.NSMakeRect(28, topY + 1, Wc - 150, 16), hAttrs);
+
+          // 右侧时间码 + 暂停/播放按钮 + 关闭按钮
+          if (podMode.timeLabel) {
+            var tAttrs = $.NSMutableDictionary.alloc.init;
+            tAttrs.setObjectForKey($.NSFont.monospacedDigitSystemFontOfSizeWeight(10.5, 0.2), $.NSFontAttributeName);
+            tAttrs.setObjectForKey(SUB, $.NSForegroundColorAttributeName);
+            var trp = $.NSMutableParagraphStyle.alloc.init;
+            trp.setAlignment($.NSTextAlignmentRight);
+            tAttrs.setObjectForKey(trp, $.NSParagraphStyleAttributeName);
+            $.NSString.stringWithString(podMode.timeLabel).drawInRectWithAttributes($.NSMakeRect(Wc - 134, topY + 1.5, 74, 15), tAttrs);
+          }
+
+          podBtnPlayRect = $.NSMakeRect(Wc - 54, topY - 1, 20, 20);
+          podBtnCloseRect = $.NSMakeRect(Wc - 30, topY - 1, 20, 20);
+          var pillBg = darkSkin ? rgba(1, 1, 1, 0.12) : rgba(0.12, 0.20, 0.34, 0.08);
+          pillBg.setFill;
+          $.NSBezierPath.bezierPathWithOvalInRect(podBtnPlayRect).fill;
+          $.NSBezierPath.bezierPathWithOvalInRect(podBtnCloseRect).fill;
+          var btnAttrs = $.NSMutableDictionary.alloc.init;
+          btnAttrs.setObjectForKey(fontAt(10.5, true), $.NSFontAttributeName);
+          btnAttrs.setObjectForKey(INK, $.NSForegroundColorAttributeName);
+          var bp = $.NSMutableParagraphStyle.alloc.init; bp.setAlignment($.NSTextAlignmentCenter);
+          btnAttrs.setObjectForKey(bp, $.NSParagraphStyleAttributeName);
+          $.NSString.stringWithString(podMode.playing ? '❚❚' : '▶').drawInRectWithAttributes($.NSMakeRect(podBtnPlayRect.origin.x, podBtnPlayRect.origin.y + 3, 20, 15), btnAttrs);
+          $.NSString.stringWithString('✕').drawInRectWithAttributes($.NSMakeRect(podBtnCloseRect.origin.x, podBtnCloseRect.origin.y + 3, 20, 15), btnAttrs);
+
+          // 字幕正文（顶部向下排布，Cocoa 坐标系从 y 递减）
+          var curY = topY - 8;
+          var textW = Wc - 32;
+          if (podMode.primary) {
+            var pAttr = makeHighlightedAttrStr(podMode.primary, podMode.highlights, 14.5, true, INK, accentCol);
+            var pH = measureAttrHeight(pAttr, textW);
+            curY -= pH;
+            pAttr.drawWithRectOptions($.NSMakeRect(16, Math.max(24, curY), textW, pH + 2), $.NSStringDrawingUsesLineFragmentOrigin | $.NSStringDrawingUsesFontLeading);
+          }
+          if (podMode.secondary) {
+            var sAttr = makeHighlightedAttrStr(podMode.secondary, [], 13, false, SUB, accentCol);
+            var sH = measureAttrHeight(sAttr, textW);
+            curY -= (8 + sH);
+            sAttr.drawWithRectOptions($.NSMakeRect(16, Math.max(18, curY), textW, sH + 2), $.NSStringDrawingUsesLineFragmentOrigin | $.NSStringDrawingUsesFontLeading);
+          }
+          if (podMode.highlights && podMode.highlights.length) {
+            var hlStr = '★ 词书命中：' + podMode.highlights.slice(0, 5).join(' · ');
+            var hlAttrs = $.NSMutableDictionary.alloc.init;
+            hlAttrs.setObjectForKey(fontAt(10.5, true), $.NSFontAttributeName);
+            hlAttrs.setObjectForKey(accentCol, $.NSForegroundColorAttributeName);
+            $.NSString.stringWithString(hlStr).drawInRectWithAttributes($.NSMakeRect(16, 12, textW, 16), hlAttrs);
+          }
+
+          // 底部极细实时进度条
+          var barY = 5, barW = Wc - 32;
+          (darkSkin ? rgba(1, 1, 1, 0.12) : rgba(0.12, 0.20, 0.34, 0.10)).setFill;
+          $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(16, barY, barW, 3.2), 1.6, 1.6).fill;
+          var prog = Math.max(0, Math.min(1, Number(podMode.progress) || 0));
+          if (prog > 0) {
+            accentCol.setFill;
+            $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(16, barY, Math.max(6, barW * prog), 3.2), 1.6, 1.6).fill;
+          }
+        } catch (e) {}
+      },
+    }});
+    podSubWin = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(
+      $.NSMakeRect(0, 0, podSubW, podSubH),
+      $.NSWindowStyleMaskBorderless, $.NSBackingStoreBuffered, false);
+    podSubWin.opaque = false; podSubWin.backgroundColor = $.NSColor.clearColor;
+    podSubWin.level = $.NSFloatingWindowLevel + 1;
+    podSubWin.hasShadow = true;
+    podSubWin.collectionBehavior = $.NSWindowCollectionBehaviorCanJoinAllSpaces | $.NSWindowCollectionBehaviorIgnoresCycle;
+    podSubView = $[PName].alloc.initWithFrame($.NSMakeRect(0, 0, podSubW, podSubH));
+    var GlassCls = $.NSClassFromString('NSGlassEffectView');
+    if (GlassCls) {
+      podSubGlass = GlassCls.alloc.initWithFrame($.NSMakeRect(0, 0, podSubW, podSubH));
+      podSubGlass.cornerRadius = 18;
+      podSubGlass.style = darkSkin ? 3 : 0;
+      podSubGlass.contentView = podSubView;
+      podSubWin.contentView.addSubview(podSubGlass);
+    } else {
+      podSubWin.contentView.addSubview(podSubView);
+    }
+  })();
+
+  function applyPodcastLiveState(p){
+    if (!p || !p.active) {
+      if (podMode.active) {
+        podMode.active = false;
+        if (podSubWin && podSubWin.isVisible) podSubWin.orderOut($());
+        if (st.mode === 'podcast') { st.mode = 'idle'; st.idleHoldUntil = Date.now() + 1800; }
+        grip.setNeedsDisplay(true);
+      }
+      return;
+    }
+    var wasActive = podMode.active;
+    var changed = !wasActive
+      || podMode.playing !== Boolean(p.playing)
+      || podMode.primary !== (p.primary || '')
+      || podMode.secondary !== (p.secondary || '')
+      || podMode.timeLabel !== (p.timeLabel || '')
+      || Math.abs((podMode.progress || 0) - (Number(p.progress) || 0)) > 0.002;
+    podMode.active = true;
+    podMode.playing = Boolean(p.playing);
+    podMode.title = p.title || '';
+    podMode.showTitle = p.showTitle || '';
+    podMode.primary = p.primary || '';
+    podMode.secondary = p.secondary || '';
+    podMode.highlights = Array.isArray(p.highlights) ? p.highlights : [];
+    podMode.timeLabel = p.timeLabel || '';
+    podMode.progress = Number(p.progress) || 0;
+    if (!wasActive) {
+      // 刚切入播客形态：立刻静止、关闭背词抽查/气泡干扰
+      bubble = null; st.target = null; st.animSeq = null; st.frame = FR.idle0;
+      if (st.mode !== 'drag') st.mode = 'podcast';
+      hideQuizCard(); hideSpeakCard();
+      if (bubbleWin && bubbleWin.isVisible) bubbleWin.orderOut($());
+    }
+    if (changed) {
+      layoutPodSubWinSize();
+      if (podSubWin && !podSubWin.isVisible) {
+        syncPodSubWinPosition();
+        podSubWin.orderFrontRegardless;
+      }
+      if (podSubView) podSubView.setNeedsDisplay(true);
+      grip.setNeedsDisplay(true);
+    }
+  }
+
   var GripClass = ObjC.registerSubclass({ name: 'DWPatrickGrip', superclass: 'NSView', methods: {
     'acceptsFirstResponder': function(){ return true; },
     'keyDown:': function(e){ patrickKeyEvent(e, true); },
@@ -1381,6 +1766,13 @@ function run(argv){
     'drawRect:': function(rect){
       // 不 fill 背景:窗口 backgroundColor=clear、视图不画底色即保持透明。
       var f = win.frame;
+      if (podMode.active) {
+        // 播客专属静态形态：完全不晃动、不倾斜、不弹委屈/生气，绘制定制耳机+坐垫姿态
+        var podR = $.NSMakeRect(0, 0, f.size.width, f.size.height);
+        drawSprite(FR.idle0, podR);
+        drawPodcastPatrickPose(podR);
+        return;
+      }
       // 答错:整窗轻微左右抖动(用平移整个绘制内容模拟)
       var shakeX = 0;
       if (st.shakeUntil && Date.now() < st.shakeUntil) {
@@ -1490,6 +1882,7 @@ function run(argv){
         win.setFrameOrigin($.NSMakePoint(x, y));
         syncQuizWinPosition();   // 抽查卡跟着一起走
         syncSpeakWinPosition();
+        syncPodSubWinPosition(); // 播客双语字幕卡跟着一起走
         if (bubbleWin) layoutBubbleWin();   // 气泡跟随
       }
     },
@@ -1497,7 +1890,7 @@ function run(argv){
       if (!downState) return;
       var wasDrag = downState.moved, dt = Date.now() - downState.t;
       downState = null;
-      if (wasDrag) { savePos(); st.mode = 'idle'; st.idleHoldUntil = Date.now() + 2200; st.blinkAt = Date.now() + 900; return; }
+      if (wasDrag) { savePos(); st.mode = podMode.active ? 'podcast' : 'idle'; st.idleHoldUntil = Date.now() + 2200; st.blinkAt = Date.now() + 900; return; }
       if (dt < 600) handleClick();
     },
     'mouseEntered:': function(e){ st.hover = true; },
@@ -1667,6 +2060,12 @@ function run(argv){
   /* 有题卡时点击重听；空闲时选中派大星，键盘可直接控制走动。 */
   function handleClick(){
     var now = Date.now();
+    if (podMode.active) {
+      if (now - lastClickAt < 240) return;
+      lastClickAt = now;
+      postUrl('http://127.0.0.1:' + M.port + '/desktop-live-podcast-action.php', JSON.stringify({ action: 'toggle-play' }));
+      return;
+    }
     if (st.quiz && !quizWin && typeof revealIdleQuiz === 'function') { revealIdleQuiz(now); return; }
     if (st.quiz && quizWin && cardKind === 'quiz' && lastQuizGeom) {
       if (now - lastClickAt < 240) return;
@@ -2164,6 +2563,15 @@ function run(argv){
   // ---- 主循环 50ms ----
   $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.05, true, function(){
     var now = Date.now();
+    if (podMode.active) {
+      // 播客专属静态模式：完全保持静态、禁止散步/跳动/抽查/委屈气泡，但保留拖动与字幕跟随
+      if (st.mode !== 'drag') {
+        st.mode = 'podcast'; st.target = null; st.animSeq = null; st.frame = FR.idle0; bubble = null;
+      }
+      if (typeof idleTimerWin !== 'undefined' && idleTimerWin && idleTimerWin.isVisible) idleTimerWin.orderOut($());
+      if (typeof idleNudgeWin !== 'undefined' && idleNudgeWin && idleNudgeWin.isVisible) idleNudgeWin.orderOut($());
+      return;
+    }
     var walkingByKey = tickPatrickKeyboard(now);
     tickPatrickIdle(now);
     tickSpeakCard(now);
@@ -2296,10 +2704,10 @@ function run(argv){
     grip.setNeedsDisplay(true);
   });
 
-  // 空闲每 0.8s;用户朗读期间每 0.2s,避免点击/声音状态落后。请求串行防乱序。
+  // 空闲每 0.8s;用户朗读或播客实时同步期间每 0.2s,避免字幕/声音状态落后。请求串行防乱序。
   var lastCmdSeq = 0, cmdPolling = false, cmdPollAt = 0;
   $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.2, true, function(){
-    if (cmdPolling || (!speakWin && Date.now() > speakPendingUntil && Date.now()-cmdPollAt < 800)) return;
+    if (cmdPolling || (!speakWin && !podMode.active && Date.now() > speakPendingUntil && Date.now()-cmdPollAt < 800)) return;
     cmdPolling = true; cmdPollAt = Date.now();
     var req = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/pet-patrick.json?after=' + lastCmdSeq));
     req.setTimeoutInterval(3);
@@ -2309,6 +2717,7 @@ function run(argv){
       try {
         var d = JSON.parse($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js);
         if (!d || !d.ok) return;
+        if (typeof applyPodcastLiveState === 'function') applyPodcastLiveState(d.podcastLive || null);
         if (d.idle) updateIdleContext(d.idle, Date.now());
         if (d.shortcuts) keyboardBindings = d.shortcuts;
         lastCmdSeq = Math.max(Number(d.seq) || 0, lastCmdSeq);
@@ -4179,6 +4588,191 @@ function startChatWindow() {
   return { ok: true, script: scriptPath, errLog: errPath };
 }
 
+/* ---------------- 实时播客动态桌面壁纸（桌面底层 WKWebView，60fps 零闪烁） ---------------- */
+let liveWallpaperChild = null;
+let podcastActionSeq = 0;
+let podcastActionCmd = '';
+const podcastLiveState = {
+  active: false,
+  desktopWallpaper: true,
+  patrickMode: true,
+  podcastId: '',
+  title: '',
+  showTitle: '',
+  playing: false,
+  currentTime: 0,
+  durationSec: 0,
+  playbackRate: 1,
+  updatedAt: 0,
+  displayMode: 'bilingual',
+  targetLang: 'zh',
+  vocabLibraryLabel: '词书',
+  theme: null,
+  bgPattern: 'soft',
+  bgImage: '',
+  cuesVer: 0,
+  cues: [],
+  vocabDict: {},
+  vocabOrder: [],
+};
+
+function fmtPodTime(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const pad = n => String(n).padStart(2, '0');
+  return h ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+}
+
+function podcastSummaryForPatrick() {
+  if (!podcastLiveState.active || !podcastLiveState.patrickMode) {
+    return { active: false };
+  }
+  const elapsed = podcastLiveState.playing && podcastLiveState.updatedAt
+    ? Math.max(0, (Date.now() - podcastLiveState.updatedAt) / 1000) * (Number(podcastLiveState.playbackRate) || 1)
+    : 0;
+  const liveTime = Math.max(0, (Number(podcastLiveState.currentTime) || 0) + elapsed);
+  const cues = Array.isArray(podcastLiveState.cues) ? podcastLiveState.cues : [];
+  let cue = null;
+  if (cues.length) {
+    let lo = 0, hi = cues.length - 1, ans = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if ((cues[mid].startSec || 0) <= liveTime + 0.15) { ans = mid; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    cue = cues[ans] || null;
+  }
+  let primary = podcastLiveState.title || '播客播放中';
+  let secondary = '';
+  const highlights = [];
+  if (cue) {
+    const tr = (cue.translations && cue.translations[podcastLiveState.targetLang]) || '';
+    const mode = podcastLiveState.displayMode || 'bilingual';
+    if (mode === 'original' || mode === 'en') {
+      primary = cue.text || '';
+      secondary = '';
+    } else if (mode === 'target' || mode === 'zh') {
+      primary = tr || cue.text || '';
+      secondary = '';
+    } else {
+      primary = cue.text || '';
+      secondary = tr || '';
+    }
+    const dict = podcastLiveState.vocabDict || {};
+    const seen = new Set();
+    const re = /[A-Za-z][A-Za-z'-]{1,}/g;
+    let m;
+    while ((m = re.exec(String(cue.text || ''))) !== null) {
+      const k = m[0].toLowerCase();
+      if (dict[k] && !seen.has(k)) {
+        seen.add(k);
+        highlights.push(dict[k].word || m[0]);
+        if (highlights.length >= 6) break;
+      }
+    }
+  } else {
+    secondary = '当前单集暂无字幕，可在 WordPaper 中一键提取或抓取字幕';
+  }
+  const lastEnd = cues.length ? (cues[cues.length - 1].endSec || 0) : 0;
+  const dur = Math.max(Number(podcastLiveState.durationSec) || 0, lastEnd, liveTime);
+  return {
+    active: true,
+    playing: Boolean(podcastLiveState.playing),
+    title: podcastLiveState.title || '',
+    showTitle: podcastLiveState.showTitle || '',
+    primary: String(primary).slice(0, 220),
+    secondary: String(secondary).slice(0, 220),
+    highlights,
+    timeLabel: dur > 0 ? `${fmtPodTime(liveTime)} / ${fmtPodTime(dur)}` : fmtPodTime(liveTime),
+    progress: dur > 0 ? Math.max(0, Math.min(1, liveTime / dur)) : 0,
+  };
+}
+
+function buildLiveWallpaperJXA() {
+  const meta = { port: CFG.port, ownerPid: String(process.pid) };
+  return `ObjC.import('Cocoa');
+ObjC.import('WebKit');
+ObjC.import('CoreGraphics');
+ObjC.import('stdlib');
+ObjC.bindFunction('getppid', ['int', []]);
+function run(){
+  var M = ${JSON.stringify(meta)};
+  var OWNER_PPID = String($.getppid());
+  var screen = $.NSScreen.mainScreen ? $.NSScreen.mainScreen.frame : $.NSMakeRect(0, 0, 1440, 900);
+  // kCGDesktopWindowLevelKey + 1: 紧贴桌面壁纸表层，位于所有桌面图标和全部应用窗口之下！
+  var desktopLevel = $.CGWindowLevelForKey($.kCGDesktopWindowLevelKey) + 1;
+  var win = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(
+    screen, $.NSWindowStyleMaskBorderless, $.NSBackingStoreBuffered, false);
+  win.level = desktopLevel;
+  win.opaque = true;
+  win.hasShadow = false;
+  win.ignoresMouseEvents = true;
+  win.collectionBehavior = $.NSWindowCollectionBehaviorCanJoinAllSpaces | $.NSWindowCollectionBehaviorStationary | $.NSWindowCollectionBehaviorIgnoresCycle;
+  var conf = $.WKWebViewConfiguration.alloc.init;
+  var web = $.WKWebView.alloc.initWithFrameConfiguration($.NSMakeRect(0, 0, screen.size.width, screen.size.height), conf);
+  web.setAutoresizingMask($.NSViewWidthSizable | $.NSViewHeightSizable);
+  win.contentView.addSubview(web);
+  web.loadRequest($.NSURLRequest.requestWithURL($.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/desktop-live-wallpaper.html')));
+  win.orderBack($());
+  win.orderFrontRegardless;
+
+  var missTicks = 0;
+  var req = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/desktop-live-podcast.json?ping=1'));
+  req.setTimeoutInterval(3);
+  function selfExit(){ try { win.orderOut($()); } catch (e) {} $.exit(0); }
+  $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(2, true, function(){
+    missTicks++;
+    if (String($.getppid()) !== OWNER_PPID || missTicks >= 6) selfExit();
+    try {
+      var curScr = $.NSScreen.mainScreen && $.NSScreen.mainScreen.frame;
+      if (curScr && (Math.abs(curScr.size.width - screen.size.width) > 1 || Math.abs(curScr.size.height - screen.size.height) > 1)) {
+        screen = curScr;
+        win.setFrameDisplay(screen, true);
+      }
+    } catch (e) {}
+    $.NSURLConnection.sendAsynchronousRequestQueueCompletionHandler(req, $.NSOperationQueue.mainQueue, function(resp, data, err){
+      if (!data) return;
+      try {
+        var o = JSON.parse($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js);
+        if (!o || !o.ok) return;
+        if (String(o.ownerPid || '') !== M.ownerPid || !o.active || !o.desktopWallpaper) selfExit();
+        missTicks = 0;
+      } catch (e2) {}
+    });
+  });
+  $.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+  $.NSApplication.sharedApplication.run;
+}`;
+}
+
+function stopLiveWallpaperWindow() {
+  if (liveWallpaperChild) { try { liveWallpaperChild.kill(); } catch {} liveWallpaperChild = null; }
+}
+
+function startLiveWallpaperWindow() {
+  if (!isMac) return { ok: false, error: 'not mac' };
+  if (liveWallpaperChild) {
+    let alive = false;
+    try { process.kill(liveWallpaperChild.pid, 0); alive = true; } catch {}
+    if (alive) return { ok: true, already: true };
+    liveWallpaperChild = null;
+  }
+  const scriptPath = path.join(os.tmpdir(), `dw_live_wallpaper-${process.pid}.jxa.js`);
+  try { fs.writeFileSync(scriptPath, buildLiveWallpaperJXA()); }
+  catch (err) { return { ok: false, error: String(err && err.message || err) }; }
+  const { spawn } = require('child_process');
+  const errPath = path.join(os.tmpdir(), `dw_live_wallpaper-${process.pid}.err.log`);
+  let errFd = 'ignore';
+  try { errFd = fs.openSync(errPath, 'a'); } catch {}
+  const child = liveWallpaperChild = spawn('osascript', ['-l', 'JavaScript', scriptPath], { stdio: ['ignore', 'ignore', errFd] });
+  if (typeof errFd === 'number') { try { fs.closeSync(errFd); } catch {} }
+  child.on('exit', () => { if (liveWallpaperChild === child) liveWallpaperChild = null; });
+  child.unref();
+  return { ok: true, script: scriptPath };
+}
+
 /* ---------------- global hotkey (zero-dep, via a JXA event monitor) ------- */
 /* A dedicated osascript listener stays alive while the companion runs. Global
  * key monitors need the host process to be Accessibility-trusted (System
@@ -4593,6 +5187,7 @@ function followServer() {
 }
 
 function stopCompanion() {
+  stopLiveWallpaperWindow();
   stopPetAll();
   if (autoQuizTimer) { clearInterval(autoQuizTimer); autoQuizTimer = null; }
   stopMenuBar();
@@ -6406,8 +7001,8 @@ function serveStatic(req, res, pathname) {
   if (decoded.includes('\0') || decoded.includes('\\')) { res.writeHead(404); res.end('Not Found'); return; }
   if (decoded === '/') decoded = '/index.html';
   const segments = decoded.split('/').filter(Boolean);
-  // 根目录只放行白名单里的页面:站点首页 + AI 对话浮窗(WebView 加载)。
-  const ROOT_PAGES = ['index.html', 'pet-chat.html', 'pet-sentence.html', 'pet-voices.html'];
+  // 根目录只放行白名单里的页面:站点首页 + AI 对话浮窗 + 实时播客桌面壁纸(WebView 加载)。
+  const ROOT_PAGES = ['index.html', 'pet-chat.html', 'pet-sentence.html', 'pet-voices.html', 'desktop-live-wallpaper.html'];
   const direct = segments.length === 1 && ROOT_PAGES.includes(segments[0]);
   const allowed = segments.length >= 2 && ['css', 'js', 'data'].includes(segments[0])
     && !segments.some(segment => segment === '.' || segment === '..' || segment.startsWith('.'));
@@ -7574,6 +8169,126 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ ok: true, seq: Number(state.novelPageSeq) || 0, dir: Number(state.novelPageDir) || 1 }));
   }
+  // 实时播客桌面壁纸 + 派大星听播客专属态同步通道
+  if (url === '/desktop-live-podcast.php') {
+    if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+    if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
+    return readBody(req, body => {
+      let payload = {};
+      try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
+      const active = payload.active !== undefined ? Boolean(payload.active) : podcastLiveState.active;
+      podcastLiveState.active = active;
+      if (payload.desktopWallpaper !== undefined) podcastLiveState.desktopWallpaper = Boolean(payload.desktopWallpaper);
+      if (payload.patrickMode !== undefined) podcastLiveState.patrickMode = Boolean(payload.patrickMode);
+      if (!active) {
+        podcastLiveState.playing = false;
+        stopLiveWallpaperWindow();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ ok: true, active: false, liveWallpaperAlive: false }));
+      }
+      if (payload.podcastId !== undefined) podcastLiveState.podcastId = String(payload.podcastId || '');
+      if (payload.title !== undefined) podcastLiveState.title = String(payload.title || '');
+      if (payload.showTitle !== undefined) podcastLiveState.showTitle = String(payload.showTitle || '');
+      if (payload.playing !== undefined) podcastLiveState.playing = Boolean(payload.playing);
+      if (payload.currentTime !== undefined) podcastLiveState.currentTime = Math.max(0, Number(payload.currentTime) || 0);
+      if (payload.durationSec !== undefined) podcastLiveState.durationSec = Math.max(0, Number(payload.durationSec) || 0);
+      if (payload.playbackRate !== undefined) podcastLiveState.playbackRate = Math.max(0.5, Math.min(3, Number(payload.playbackRate) || 1));
+      podcastLiveState.updatedAt = Date.now();
+      if (payload.displayMode) podcastLiveState.displayMode = String(payload.displayMode);
+      if (payload.targetLang) podcastLiveState.targetLang = String(payload.targetLang);
+      if (payload.vocabLibraryLabel !== undefined) podcastLiveState.vocabLibraryLabel = String(payload.vocabLibraryLabel || '词书');
+      if (payload.theme && typeof payload.theme === 'object') podcastLiveState.theme = payload.theme;
+      if (payload.bgPattern !== undefined) podcastLiveState.bgPattern = String(payload.bgPattern || 'soft');
+      if (payload.bgImage !== undefined) podcastLiveState.bgImage = String(payload.bgImage || '');
+      if (Array.isArray(payload.cues)) {
+        podcastLiveState.cues = payload.cues;
+        podcastLiveState.cuesVer += 1;
+      }
+      if (payload.vocabDict && typeof payload.vocabDict === 'object') {
+        podcastLiveState.vocabDict = payload.vocabDict;
+      }
+      if (Array.isArray(payload.vocabOrder)) {
+        podcastLiveState.vocabOrder = payload.vocabOrder.slice(0, 30);
+      }
+      if (podcastLiveState.desktopWallpaper) startLiveWallpaperWindow();
+      else stopLiveWallpaperWindow();
+      if (podcastLiveState.patrickMode && !patrickVisible && CFG.petMode === 'patrick') {
+        try { fs.unlinkSync(PET_CLOSED_PATH); } catch {}
+        startPet();
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({
+        ok: true,
+        active: true,
+        liveWallpaperAlive: Boolean(liveWallpaperChild),
+        patrickVisible: Boolean(patrickVisible),
+      }));
+    });
+  }
+  if (url === '/desktop-live-podcast.json') {
+    const qp = new URL(req.url, 'http://localhost').searchParams;
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    if (qp.get('ping') === '1') {
+      return res.end(JSON.stringify({
+        ok: true,
+        ownerPid: String(process.pid),
+        active: podcastLiveState.active,
+        desktopWallpaper: podcastLiveState.desktopWallpaper,
+      }));
+    }
+    const clientVer = Number(qp.get('ver') || 0);
+    const out = {
+      ok: true,
+      ownerPid: String(process.pid),
+      active: podcastLiveState.active,
+      desktopWallpaper: podcastLiveState.desktopWallpaper,
+      patrickMode: podcastLiveState.patrickMode,
+      podcastId: podcastLiveState.podcastId,
+      title: podcastLiveState.title,
+      showTitle: podcastLiveState.showTitle,
+      playing: podcastLiveState.playing,
+      currentTime: podcastLiveState.currentTime,
+      durationSec: podcastLiveState.durationSec,
+      playbackRate: podcastLiveState.playbackRate,
+      updatedAt: podcastLiveState.updatedAt,
+      displayMode: podcastLiveState.displayMode,
+      targetLang: podcastLiveState.targetLang,
+      vocabLibraryLabel: podcastLiveState.vocabLibraryLabel,
+      theme: podcastLiveState.theme,
+      bgPattern: podcastLiveState.bgPattern,
+      bgImage: podcastLiveState.bgImage,
+      cuesVer: podcastLiveState.cuesVer,
+    };
+    if (clientVer !== podcastLiveState.cuesVer) {
+      out.cues = podcastLiveState.cues;
+      out.vocabDict = podcastLiveState.vocabDict;
+      out.vocabOrder = podcastLiveState.vocabOrder;
+    }
+    return res.end(JSON.stringify(out));
+  }
+  if (url === '/desktop-live-podcast-action.php') {
+    if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+    if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
+    return readBody(req, body => {
+      let payload = {};
+      try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
+      const act = String(payload.action || '').trim();
+      if (act === 'exit') {
+        podcastLiveState.active = false;
+        podcastLiveState.playing = false;
+        stopLiveWallpaperWindow();
+      }
+      podcastActionSeq += 1;
+      podcastActionCmd = act;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true, seq: podcastActionSeq, action: act }));
+    });
+  }
+  if (url === '/desktop-live-podcast-action.json') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: true, seq: podcastActionSeq, action: podcastActionCmd }));
+  }
+
   // 播客同步字幕 / 小说联动气泡 + 可选派大星朗读
   if (url === '/pet-subtitle.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
@@ -7628,7 +8343,7 @@ const server = http.createServer((req, res) => {
     const commands = patrickCmds.filter(c => c.seq > after);
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     // quizGeom:当前抽查卡的点击命中区(按内容算的),子窗拿它调窗口高 + 做行命中。
-    return res.end(JSON.stringify({ ok: true, seq: patrickCmdSeq, commands, quizGeom: (displayedQuiz && displayedQuiz.geom) || null, idle: patrickIdleContext(), shortcuts: patrickShortcuts.normalize(CFG.patrickShortcuts) }));
+    return res.end(JSON.stringify({ ok: true, seq: patrickCmdSeq, commands, quizGeom: (displayedQuiz && displayedQuiz.geom) || null, idle: patrickIdleContext(), shortcuts: patrickShortcuts.normalize(CFG.patrickShortcuts), podcastLive: podcastSummaryForPatrick() }));
   }
   // 抽查:网页把到期词推来 → 派大星弹 4 选 1 抽查卡;作答落回 petMemoryEvents。
   if (url === '/pet-quiz.php') {

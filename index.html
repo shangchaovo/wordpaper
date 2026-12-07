@@ -385,8 +385,9 @@ if (window.GuestWorkspace?.selected()) {
                 </select>
               </label>
             </div>
-            <div class="media-action-row">
-              <label class="media-inline-check"><input id="chk-podcast-patrick" type="checkbox" checked> 派大星同步字幕</label>
+            <div class="media-action-row" style="flex-wrap:wrap;gap:6px 10px">
+              <label class="media-inline-check" title="在 Mac 桌面壁纸层实时逐句更新双语字幕与词书生词卡"><input id="chk-podcast-live-wallpaper" type="checkbox" checked> 实时动态桌面壁纸</label>
+              <label class="media-inline-check" title="播客播放时派大星切换为静态头戴耳机形态，可自由拖动并跟随显示双语字幕"><input id="chk-podcast-patrick" type="checkbox" checked> 派大星听播客形态</label>
               <select id="sel-podcast-rate" class="media-rate-select" aria-label="倍速">
                 <option value="0.8">0.8×</option>
                 <option value="1" selected>1.0×</option>
@@ -395,13 +396,13 @@ if (window.GuestWorkspace?.selected()) {
               </select>
             </div>
             <div class="media-action-row">
-              <button id="btn-podcast-translate" class="btn small primary" type="button">🚀 一键 AI 预翻译全集</button>
+              <button id="btn-podcast-wallpaper" class="btn small primary" type="button">🖥️ 开启实时桌面壁纸</button>
+              <button id="btn-podcast-translate" class="btn small soft" type="button">🚀 一键 AI 预翻译全集</button>
               <label class="btn small ghost media-file-btn">
                 <input id="file-podcast-sub" type="file" accept=".srt,.vtt,.ttml,.lrc,.txt">
                 📎 导入字幕
               </label>
               <button id="btn-podcast-transcribe" class="btn small ghost" type="button">本地转写</button>
-              <button id="btn-podcast-wallpaper" class="btn small ghost" type="button">🖼️ 推到壁纸</button>
             </div>
             <div id="podcast-translate-progress" class="media-progress-pill" hidden></div>
             <div id="podcast-cue-list" class="podcast-cue-list" aria-live="polite"></div>
@@ -1072,9 +1073,9 @@ if (window.GuestWorkspace?.selected()) {
 <script src="js/model-settings.js?v=20261206g"></script>
 <script src="js/speech-settings.js?v=20261120b"></script>
 <script src="js/local-google.js?v=20261123-local-google"></script>
-<script src="js/media-channels.js?v=20261206l"></script>
+<script src="js/media-channels.js?v=20261206m"></script>
 <script src="js/pet-studio.js?v=20261206f"></script>
-<script src="js/app.js?v=20261206h"></script>
+<script src="js/app.js?v=20261206m"></script>
 <script src="js/support.js?v=20260814a"></script>
 </body>
 </html>

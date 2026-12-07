@@ -2047,6 +2047,9 @@
     disp.dataset.wallpaperH = opts.height;
     const ctx = disp.getContext('2d');
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (canvasSel === '#preview-canvas' && window.MediaChannels && window.MediaChannels.syncLiveTheme) {
+      window.MediaChannels.syncLiveTheme();
+    }
     ctx.clearRect(0, 0, bw, bh);
     window.Render.draw(ctx, Object.assign(opts, { scale: bw / opts.width }));
     wordCells = opts.settings.wordCells || [];
@@ -4002,6 +4005,15 @@
       window.MediaChannels.init({
         toast,
         getLibrary: () => settings && settings.library,
+        getWallpaperStyle: () => {
+          const lib = LIBRARIES.find(l => l.id === (settings && settings.library));
+          return {
+            theme: THEMES[(settings && settings.theme) || 'liquid'] || THEMES.liquid,
+            bgPattern: (settings && settings.bgPattern) || 'soft',
+            bgImage: (settings && settings.bgImage) || '',
+            vocabLibraryLabel: (lib && (lib.shortName || lib.name)) || '词书',
+          };
+        },
         onChannelChange: () => {
           if (lastSel) {
             paintSelection(lastSel, 'words', '#preview-canvas');
