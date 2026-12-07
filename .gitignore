@@ -36,3 +36,4 @@ scripts/build/
 scripts/dist/
 scripts/.venv-build/
 __pycache__/
+bin/
