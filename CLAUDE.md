@@ -17,7 +17,11 @@ WordPaper（原「每日壁纸」）— 把每日单词 + 当天提醒做成**�
 
 ```bash
 npm start                      # 开发服务器 http://localhost:8770（端口占用时直接失败，不漂移 origin）
+./scripts/dev_deploy_local.sh  # 本机 Mac App 无损热部署（同步至 ~/Library/Application Support/WordPaper/payload，不碰签名，保留完全磁盘访问 TCC 授权）
 npm test                       # 账号隔离/重启持久化/安全边界 + SRS + companion 测试
+node scripts/test_media_channels.js  # 小说/播客解析、逐词卡拉 OK 时间戳、词书匹配、Shazam URL 钉选与画布渲染测试
+node scripts/test_pet_studio.js      # 桌宠工坊自定义精灵包与动作组合测试
+node scripts/test_patrick_reminders.js # 桌宠提醒调度与持久化测试
 python3 scripts/e2e.py         # 端到端验证（73 项断言，自带临时数据库/账号/端口，不碰 8770）
 python3 scripts/render_v3.py   # v3 渲染验证：真渲染 PNG 到 scripts/out_v3/ 并做像素级断言
 python3 scripts/build_patrick_sheet.py  # 从源精灵图重切 assets/patrick/（换派大星皮肤时用）
@@ -160,3 +164,20 @@ python3 scripts/build_wordlibs.py  # 从 ECDICT 重新生成 data/words_*.json�
 - **我的词库（custom）同样参与轮换**：网页通过 `/pet-sync.php` 原子同步自定义词条，伴侣与记忆本都按 `custom` 独立分桶。
 - **联动桌面小词灵**：伴侣的 `/remember.php?i=n&key=...` 只记录首轮点击；已点词会立刻移出当前页并自动补位，实体「上一页 / 下一页」用于切换首轮词页。网页轮询 `/pet-memory-events.json`，用流 ID、游标和快照补偿把首次记录幂等写入同一词书的 `Review`。后续复习只在网页记忆本通过「还没记住 / 记住了」确认，直到所有周期结束才标记为已巩固；小词灵始终展示释义，记忆本在作答后持续显示中文至本次关闭。
 - 开关存 `settings.srsEnabled`（默认 true）。
+
+## 多频道内容学习、实时动态桌面壁纸与派大星听播客形态（2026-12）
+
+- **本机无损权限热部署（最高优先级纪律）**：`/Applications/WordPaper.app/Contents/MacOS/launcher.sh`（源码 `scripts/macos-launcher.sh`）在检测到 `~/Library/Application Support/WordPaper/payload/VERSION` 与包内 `VERSION` 一致时，直接从 `payload` 目录加载 `server.js` / `companion.js` / 静态资源及 `bin/{shazam-align,media-pause}`。**本机开发迭代严禁直接修改 `/Applications/WordPaper.app` 包内文件或对其重跑 `codesign`**（任何包内改动都会改变 ad-hoc `CDHash`，导致 macOS 立即吊销用户授予的「完全磁盘访问权限」）；统一执行 `./scripts/dev_deploy_local.sh`。
+- **三频道架构（单词 / 小说 / 播客，`js/media-channels.js` + `lib/media/*`）**：
+  - **小说频道**（`lib/media/novel-store.js`）：支持 Apple Books 书库扫描及本地 EPUB/TXT 拖入导入，自动统计当前选定词书命中词（`lib/media/vocab-matcher.js`）、按需/批量 AI 双语翻译（`lib/media/translator.js`），状态落盘走防抖 `saveFast`；派大星桌面悬浮翻页条（`DWNovelDockView`）经 `/pet-novel-page.php` + SSE `event: novel-page` 实现 `< 2ms` 桌面直接翻页。
+  - **Apple 播客原生同步与自动接管**（`lib/media/podcast-store.js`、`scripts/media-pause.swift`）：以 `readOnly: true` 读取 Apple Podcasts `MTLibrary.sqlite`（兼容 WAL 实时记录），同时按 `ZTRANSCRIPTIDENTIFIER` 与 `ZSTORETRACKID` 匹配本地缓存的官方 `.ttml` 字幕；未缓存字幕时用复数协议 `podcasts://`（`ZSTORECLEANURL`）深链唤起 Apple 播客，检测到播放且 TTML 落盘后自动调用 `bin/media-pause`（`MRMediaRemote`）暂停 Apple 播客、激活 WordPaper 接管续播。全集 AI 预翻译开关收纳于右上角设置菜单（`#chk-podcast-auto-pretranslate`）。
+  - **逐词卡拉 OK 跟随 & ShazamKit 动态广告（DAI）对齐**（`lib/media/shazam-aligner.js`、`scripts/shazam-align.swift`）：`parseTtml` 从 `<span podcasts:unit="word" begin="..." end="...">` 提取单词级时间戳 `cue.words = [[start, end, token], ...]`，主界面与桌面壁纸均采用「词边界事件驱动定时器」高亮当前读音词（零高频轮询）；针对 Megaphone 等动态插播广告造成的 1–5 分钟音画错位，由常驻轻量子进程 `bin/shazam-align`（约 6 MB 内存，闲置自动退出）加载 Apple 缓存的 `.shazamsignature` 做 `ShazamKit` 实时音频指纹对齐（精度 `±0.02s`）并配合 302 CDN 地址钉选。
+- **实时动态桌面壁纸与 SSE 长连接规范**（`desktop-live-wallpaper.html`、`server.js`、`companion.js`）：
+  - 桌面底层单 `WKWebView`（`kCGDesktopIconWindowLevel - 1`）统一承载单词/小说画布流（`/desktop-live-canvas.png`，`object-fit: contain`）与播客逐词双语字幕，禁用多层全屏合成与逐词 `opacity` 过渡，5K 屏总显存/内存控制在 ~210 MB、闲置 0% CPU。
+  - **`/desktop-live-events` SSE 代理铁律**：`server.js` 的 `proxyToCompanion` 绝不可对 `/desktop-live-events` 启用 `gracefulWhenStopped`（返回 `HTTP 200 application/json` 会触发浏览器 `EventSource` 规范判定永久关闭、不再重连；伴侣未就绪时必须返回 `503` 让客户端自动重连），且首包需写 `2KB` 注释填充 + `TCP_NODELAY` + `setTimeout(0)`，防止 WebKit/CFNetwork 小包缓冲及 Node 5 分钟默认 `requestTimeout` 断流。
+- **派大星坐姿像素耳机形态 & macOS 26 / Apple Silicon JXA 避坑规范**（`companion.js`）：
+  - 播客激活期间派大星切换为原装盘坐精灵帧（Slot `17`）+ 同 `4×4` 像素网格绘制的奶白银录音棚耳机与 `♪ ♫` 像素音符（`drawPodcastPatrickScene`），同时 `quizBusyReason()` 返回 `'podcast-listening'` 挂起艾宾浩斯自动抽查；右侧 `DWPodSubView` 悬浮字幕卡支持 `❚❚ / ▶` 即时暂停/续播（伴侣端同步翻转 `podcastLiveState.playing` 并设 `1.2s` 防旧心跳回弹保护）及 `✕` 收起字幕卡（单击戴耳机的派大星可随时重新展开）。
+  - **JXA 三个新坑（必读）**：
+    1. **macOS 26 `NSGlassEffectView` 吞点击**：把自定义交互视图赋给 `glass.contentView` 时，其内部 `_NSCoreHostingView` 会盖在上方拦截 `hitTest:` 并使 `acceptsFirstMouse:` 返回 `false`；交互视图（如 `DWPodSubView`、`DWNovelDockView`）必须作为兄弟视图 `addSubview` 叠在 `NSGlassEffectView` **上方**，且宿主窗口应使用 `DWPatrickWindow`（`NSPanel` + `NSWindowStyleMaskNonactivatingPanel`）而非裸 borderless `NSWindow`。
+    2. **Apple Silicon `NSTextAlignment` 枚举错位**：JXA 静态 `AppKit.bridgesupport` 仍沿用 Intel 旧值（`Center=2, Right=1`），而 ARM64 AppKit 运行时采用 iOS ABI 值（`Center=1, Right=2`），设 `$.NSTextAlignmentCenter` 会导致文字全部右对齐贴边！在 JXA 自绘视图中一律用 `ns.sizeWithAttributes(attrs)` 测宽后调 `ns.drawAtPointWithAttributes(pt, attrs)` 精确居中/右对齐（注意 JXA 无 `drawAtPoint:` 单参桥，也无 `NSMutableAttributedString.alloc.initWithString`——后者需用 `alloc.init` + `mutableString.appendString(...)`）。
+    3. **前端静态脚本缓存号**：修改 `js/*.js` 或 `css/*.css` 后必须同步递增 `index.html` 中对应资源的 `?v=` 版本串，保证内嵌 `WKWebView` 立即加载最新脚本；新增根目录 HTML 单页需同时登记到 `companion.js`、`scripts/dev_deploy_local.sh`、`scripts/package_app.py` 与 `lib/updater.js`。
