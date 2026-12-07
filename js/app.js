@@ -2983,10 +2983,10 @@
   let petContextTimer = null;
   let lastSyncedBgImage = undefined;
   function syncCompanionLearningContext() {
-    if (Store.isGuest()) return;
+    if (Store.isGuest() || !companionUp) return;
     clearTimeout(petContextTimer);
     petContextTimer = setTimeout(async () => {
-      if (!settings) return;
+      if (!settings || Store.isGuest() || !companionUp) return;
       try {
         const bgChanged = settings.bgImage !== lastSyncedBgImage;
         const payload = {
@@ -3677,6 +3677,7 @@
       guestSwitch.disabled = true;
       try {
         clearTimeout(commitTimer);
+        clearTimeout(petContextTimer);
         if (!await Store.flush()) throw new Error('账号还有未保存的更改，请保存后再切换。');
         await GuestWorkspace.enter();
         location.replace(GuestWorkspace.url());
