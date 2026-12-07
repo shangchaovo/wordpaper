@@ -1379,6 +1379,7 @@ function run(argv){
    *   3. 字幕卡原生 AppKit 实时绘制（<5ms，零磁盘写入），高亮词书目标词并带播控 */
   var podMode = {
     active: false, playing: false, seq: 0,
+    podcastId: '', cardCollapsed: false,
     title: '', showTitle: '', primary: '', secondary: '',
     highlights: [], timeLabel: '', progress: 0,
   };
@@ -1612,20 +1613,25 @@ function run(argv){
 
   (function buildPodSubWin(){
     var PName = 'DWPodSubView' + Date.now();
+    function hitPadRect(r, pad){
+      if (!r) return false;
+      return $.NSMakeRect(r.origin.x - pad, r.origin.y - pad, r.size.width + pad * 2, r.size.height + pad * 2);
+    }
     ObjC.registerSubclass({ name: PName, superclass: 'NSView', methods: {
-      'acceptsFirstMouse:': function(){ return true; },
-      'mouseDownCanMoveWindow': function(){ return false; },
+      'acceptsFirstMouse:': { types: ['bool', ['id']], implementation: function(e){ return true; } },
+      'mouseDownCanMoveWindow': { types: ['bool', []], implementation: function(){ return false; } },
       'mouseDown:': function(e){
         var pt = podSubView.convertPointFromView(e.locationInWindow, $());
-        if (podBtnCloseRect && $.NSPointInRect(pt, podBtnCloseRect)) {
-          podMode.active = false;
+        if (podBtnCloseRect && $.NSPointInRect(pt, hitPadRect(podBtnCloseRect, 4))) {
+          // 点击 ✕：立即收起悬浮字幕卡（不打断正在听的播客音频；随时单击戴耳机的派大星即可重新展开字幕卡）
+          podMode.cardCollapsed = true;
           if (podSubWin) podSubWin.orderOut($());
-          st.mode = 'idle'; st.idleHoldUntil = Date.now() + 1500;
-          grip.setNeedsDisplay(true);
-          postUrl('http://127.0.0.1:' + M.port + '/desktop-live-podcast-action.php', JSON.stringify({ action: 'exit' }));
           return;
         }
-        if (podBtnPlayRect && $.NSPointInRect(pt, podBtnPlayRect)) {
+        if (podBtnPlayRect && $.NSPointInRect(pt, hitPadRect(podBtnPlayRect, 4))) {
+          podMode.playing = !podMode.playing;
+          if (podSubView) podSubView.setNeedsDisplay(true);
+          grip.setNeedsDisplay(true);
           postUrl('http://127.0.0.1:' + M.port + '/desktop-live-podcast-action.php', JSON.stringify({ action: 'toggle-play' }));
           return;
         }
@@ -1765,11 +1771,13 @@ function run(argv){
     podSubView = $[PName].alloc.initWithFrame($.NSMakeRect(0, 0, podSubW, podSubH));
     var GlassCls = $.NSClassFromString('NSGlassEffectView');
     if (GlassCls) {
+      // 注意：macOS 26 NSGlassEffectView 内部 _NSCoreHostingView 盖在 contentView 之上会吞掉 hitTest 与 acceptsFirstMouse，
+      // 必须将交互绘制层 podSubView 作为兄弟视图叠在 podSubGlass 上方，才能让右上角 ❚❚ 与 ✕ 首次点击即响应。
       podSubGlass = GlassCls.alloc.initWithFrame($.NSMakeRect(0, 0, podSubW, podSubH));
       podSubGlass.cornerRadius = 18;
       podSubGlass.style = darkSkin ? 3 : 0;
-      podSubGlass.contentView = podSubView;
       podSubWin.contentView.addSubview(podSubGlass);
+      podSubWin.contentView.addSubview(podSubView);
     } else {
       podSubWin.contentView.addSubview(podSubView);
     }
@@ -1779,6 +1787,7 @@ function run(argv){
     if (!p || !p.active) {
       if (podMode.active) {
         podMode.active = false;
+        podMode.cardCollapsed = false;
         if (podSubWin && podSubWin.isVisible) podSubWin.orderOut($());
         if (st.mode === 'podcast') { st.mode = 'idle'; st.idleHoldUntil = Date.now() + 1800; }
         grip.setNeedsDisplay(true);
@@ -1786,6 +1795,11 @@ function run(argv){
       return;
     }
     var wasActive = podMode.active;
+    var nextPodId = String(p.podcastId || p.title || '');
+    if (!wasActive || (nextPodId && podMode.podcastId && nextPodId !== podMode.podcastId)) {
+      podMode.cardCollapsed = false;
+    }
+    podMode.podcastId = nextPodId;
     var changed = !wasActive
       || podMode.playing !== Boolean(p.playing)
       || podMode.primary !== (p.primary || '')
@@ -1810,11 +1824,15 @@ function run(argv){
     }
     if (changed) {
       try { layoutPodSubWinSize(); } catch (e) {}
-      if (podSubWin && !podSubWin.isVisible) {
-        syncPodSubWinPosition();
-        podSubWin.orderFrontRegardless;
+      if (!podMode.cardCollapsed) {
+        if (podSubWin && !podSubWin.isVisible) {
+          syncPodSubWinPosition();
+          podSubWin.orderFrontRegardless;
+        }
+        if (podSubView) podSubView.setNeedsDisplay(true);
+      } else if (podSubWin && podSubWin.isVisible) {
+        podSubWin.orderOut($());
       }
-      if (podSubView) podSubView.setNeedsDisplay(true);
       grip.setNeedsDisplay(true);
     }
   }
@@ -1852,8 +1870,8 @@ function run(argv){
   (function buildNovelDockWin(){
     var NName = 'DWNovelDockView' + Date.now();
     ObjC.registerSubclass({ name: NName, superclass: 'NSView', methods: {
-      'acceptsFirstMouse:': function(){ return true; },
-      'mouseDownCanMoveWindow': function(){ return false; },
+      'acceptsFirstMouse:': { types: ['bool', ['id']], implementation: function(e){ return true; } },
+      'mouseDownCanMoveWindow': { types: ['bool', []], implementation: function(){ return false; } },
       'mouseDown:': function(e){
         var pt = novelDockView.convertPointFromView(e.locationInWindow, $());
         if (novelPrevRect && $.NSPointInRect(pt, novelPrevRect)) {
@@ -1938,8 +1956,8 @@ function run(argv){
       novelDockGlass = GlassCls2.alloc.initWithFrame($.NSMakeRect(0, 0, novelDockW, novelDockH));
       novelDockGlass.cornerRadius = 20;
       novelDockGlass.style = darkSkin ? 3 : 0;
-      novelDockGlass.contentView = novelDockView;
       novelDockWin.contentView.addSubview(novelDockGlass);
+      novelDockWin.contentView.addSubview(novelDockView);
     } else {
       novelDockWin.contentView.addSubview(novelDockView);
     }
@@ -2271,6 +2289,20 @@ function run(argv){
     if (podMode.active) {
       if (now - lastClickAt < 240) return;
       lastClickAt = now;
+      if (podMode.cardCollapsed) {
+        // 字幕卡被 ✕ 收起后，单击戴耳机的派大星即可立刻重新展开双语字幕卡
+        podMode.cardCollapsed = false;
+        try { layoutPodSubWinSize(); } catch (e) {}
+        if (podSubWin) {
+          syncPodSubWinPosition();
+          podSubWin.orderFrontRegardless;
+        }
+        if (podSubView) podSubView.setNeedsDisplay(true);
+        return;
+      }
+      podMode.playing = !podMode.playing;
+      if (podSubView) podSubView.setNeedsDisplay(true);
+      grip.setNeedsDisplay(true);
       postUrl('http://127.0.0.1:' + M.port + '/desktop-live-podcast-action.php', JSON.stringify({ action: 'toggle-play' }));
       return;
     }
@@ -4802,7 +4834,7 @@ function startChatWindow() {
 
 /* ---------------- 实时播客动态桌面壁纸（桌面底层 WKWebView，60fps 零闪烁） ---------------- */
 let liveWallpaperChild = null;
-let podcastActionSeq = 0;
+let podcastActionSeq = Date.now();
 let podcastActionCmd = '';
 const podcastLiveState = {
   active: false,
@@ -4928,6 +4960,7 @@ function podcastSummaryForPatrick() {
   const dur = Math.max(Number(podcastLiveState.durationSec) || 0, lastEnd, audioLiveTime);
   return {
     active: true,
+    podcastId: podcastLiveState.podcastId || '',
     playing: Boolean(podcastLiveState.playing),
     title: podcastLiveState.title || '',
     showTitle: podcastLiveState.showTitle || '',

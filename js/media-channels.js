@@ -1108,7 +1108,8 @@
 
   function handlePodcastActionEvent(d) {
     const seq = Number(d && d.seq) || 0;
-    if (seq <= lastPodcastActionSeq) return;
+    if (!seq) return;
+    if (d._fromSse ? seq === lastPodcastActionSeq : seq <= lastPodcastActionSeq) return;
     const first = lastPodcastActionSeq === 0 && !d._fromSse;
     lastPodcastActionSeq = seq;
     if (first) return;
@@ -1117,9 +1118,9 @@
       if (audio.paused) audio.play().catch(() => {});
       else audio.pause();
     } else if (d.action === 'exit') {
-      if (audio && !audio.paused) audio.pause();
       podcastLiveActive = false;
       updateLiveDesktopButtonUI();
+      if (audio && !audio.paused) audio.pause();
     }
   }
 
