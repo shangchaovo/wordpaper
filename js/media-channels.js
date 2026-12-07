@@ -897,10 +897,14 @@
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
       stopAppleTtmlWatcher();
       lastPodcastSyncMeta = null;
-      // If episode currently has no cues, silently try Apple Podcasts native TTML / RSS right away!
+      // No subtitles yet: read Apple Podcasts' own transcript automatically, and keep watching
+      // for it (it appears as soon as the episode is opened in Apple Podcasts).
       if (!activePodcastCues.length) {
         syncActivePodcastAppleTtml({ silent: true }).then((ok) => {
-          if (!ok && activePodcast && activePodcast.id === id) renderPodcastDeck();
+          if (ok || !activePodcast || activePodcast.id !== id) return;
+          renderPodcastDeck();
+          const meta = lastPodcastSyncMeta;
+          if (meta && meta.id === id && !meta.permissionRequired && meta.appleEpisodeUrl) startAppleTtmlWatcher(id);
         });
       }
     } catch (err) {
@@ -926,31 +930,28 @@
       const appleUrl = (meta && meta.appleEpisodeUrl) || activePodcast.appleEpisodeUrl || '';
       const permReq = Boolean(meta && meta.permissionRequired);
       const canWhisperFallback = Boolean(meta && meta.whisperAvailable && !permReq && !appleUrl);
+      // One short line + at most one button. Fetching and syncing happen automatically.
+      const msg = permReq
+        ? '需要「完全磁盘访问权限」才能读取 Apple 播客字幕。'
+        : (appleUrl ? '在 Apple 播客里打开这一集，字幕会自动同步过来。' : '这一集没有官方字幕，可以用「📎 导入字幕」添加。');
+      const btnHtml = permReq
+        ? '<button id="btn-podcast-fix-perm" class="btn small primary" type="button">打开系统设置</button>'
+        : (appleUrl ? '<button id="btn-podcast-open-apple-sub" class="btn small primary" type="button">在 Apple 播客中打开</button>' : '');
       list.innerHTML = `<div class="muted" style="display:flex;flex-direction:column;gap:8px;align-items:flex-start">
-        <span>${permReq
-          ? '尚未拿到「完全磁盘访问权限」直读 Apple 播客官方字幕（若列表里已有 WordPaper，先点 − 移除再点 + 重新添加）：'
-          : (appleUrl
-            ? '优先直读 Apple 播客自带官方字幕（零依赖、全集秒出）：若刚点播本集，去 Apple 播客点一下「字幕」图标，WordPaper 会自动秒同步：'
-            : '当前单集暂无字幕，可直接同步 Apple 播客官方 TTML / RSS 字幕，或拖入 .ttml / .srt / .vtt 文件：')}</span>
-        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
-          <button id="btn-podcast-quick-sync" class="btn small primary" type="button">✨ 立即抓取 Apple 官方字幕</button>
-          ${appleUrl ? `<button id="btn-podcast-open-apple-sub" class="btn small soft" type="button">🎙️ 去 Apple 播客点一下字幕（自动同步）</button>` : ''}
-          ${permReq ? `<button id="btn-podcast-fix-perm" class="btn small soft" type="button">⚙️ 打开权限设置</button>` : ''}
-        </div>
-        ${canWhisperFallback ? `<button id="btn-podcast-whisper-fallback" type="button" style="border:none;background:none;color:var(--ink-soft);font-size:11.5px;cursor:pointer;padding:0;text-decoration:underline">该单集无官方字幕 · 使用本机 Whisper 兜底识别（前 3 分钟）</button>` : ''}
+        <span>${msg}</span>
+        ${btnHtml}
+        ${canWhisperFallback ? `<button id="btn-podcast-whisper-fallback" type="button" style="border:none;background:none;color:var(--ink-soft);font-size:11.5px;cursor:pointer;padding:0;text-decoration:underline">用本机 Whisper 识别前 3 分钟</button>` : ''}
       </div>`;
-      $('#btn-podcast-quick-sync', list)?.addEventListener('click', () => syncActivePodcastAppleTtml({ silent: false }));
       $('#btn-podcast-open-apple-sub', list)?.addEventListener('click', async () => {
         try {
           await apiJson('/api/media/open-apple-podcast', { method: 'POST', body: { url: appleUrl } });
           startAppleTtmlWatcher(activePodcast.id);
-          toast('已在 Apple 播客直达本集！点「··· → 查看文字稿」（或右下角引号字幕图标）后将自动秒同步 ✓');
         } catch (err) { toast(err.message || '打开 Apple 播客失败'); }
       });
       $('#btn-podcast-fix-perm', list)?.addEventListener('click', async () => {
         try {
           await apiJson('/api/media/open-privacy', { method: 'POST', body: {} });
-          toast('已打开「完全磁盘访问权限」：先点 − 移除旧 WordPaper，再点 + 重新添加即可');
+          toast('勾选 WordPaper 后重新打开 WordPaper 即可');
         } catch (err) { toast(err.message || '打开设置失败'); }
       });
       $('#btn-podcast-whisper-fallback', list)?.addEventListener('click', () => runOptionalWhisperFallback());
@@ -1217,17 +1218,11 @@
   function startAppleTtmlWatcher(podId) {
     stopAppleTtmlWatcher();
     if (!podId) return;
-    const prog = $('#podcast-translate-progress');
-    if (prog && !podcastPretranslateRunning) {
-      prog.hidden = false;
-      prog.textContent = '👀 正在自动监听 Apple 播客字幕缓存（在 Apple 播客点一下字幕图标即秒同步）…';
-    }
     let ticks = 0;
     appleTtmlWatchTimer = setInterval(async () => {
       ticks += 1;
-      if (ticks > 120 || !activePodcast || activePodcast.id !== podId || activePodcastCues.length > 0) {
+      if (ticks > 150 || !activePodcast || activePodcast.id !== podId || activePodcastCues.length > 0) {
         stopAppleTtmlWatcher();
-        if (prog && !podcastPretranslateRunning && !activePodcastCues.length) prog.hidden = true;
         return;
       }
       const ok = await syncActivePodcastAppleTtml({ silent: true });
@@ -1363,7 +1358,6 @@
       if (!activePodcast || activePodcast.id !== podId) return;
       if (!res || !res.aligned) {
         updatePodcastSyncBadge();
-        if (!silent) toast('该单集暂无 Apple Shazam 指纹，可用 -1s / +1s 微调');
         return;
       }
       if (res.matched && typeof res.offset === 'number') {
@@ -1373,16 +1367,12 @@
         podcastAdBreak = false;
         updatePodcastSyncBadge();
         onPodcastTimeUpdate();
-        if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
-        if (!silent || wasAd || Math.abs(res.offset - prevOff) > 1.5) {
-          toast(`🎯 已精准对齐官方字幕（偏移 ${res.offset >= 0 ? '+' : ''}${res.offset.toFixed(1)}s）`);
-        }
+        if (podcastLiveActive && (wasAd || Math.abs(res.offset - prevOff) > 0.3)) syncPodcastLiveDesktop({ forceFull: false });
       } else if (res.adBreak) {
         const wasAd = podcastAdBreak;
         podcastAdBreak = true;
         updatePodcastSyncBadge();
-        if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
-        if (!silent || !wasAd) toast('📢 检测到动态插播广告，广告结束后将自动重新对齐字幕');
+        if (podcastLiveActive && !wasAd) syncPodcastLiveDesktop({ forceFull: false });
       }
     } catch {
       updatePodcastSyncBadge();
@@ -1824,18 +1814,6 @@
       if (audio) audio.playbackRate = Number(e.target.value) || 1;
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
     });
-    $('#btn-podcast-align')?.addEventListener('click', () => {
-      alignActivePodcast({ force: true, silent: false });
-    });
-    const nudgeSyncOffset = (delta) => {
-      podcastSyncOffset = Math.round((podcastSyncOffset + delta) * 10) / 10;
-      podcastAdBreak = false;
-      updatePodcastSyncBadge();
-      onPodcastTimeUpdate();
-      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
-    };
-    $('#btn-podcast-offset-minus')?.addEventListener('click', () => nudgeSyncOffset(-1));
-    $('#btn-podcast-offset-plus')?.addEventListener('click', () => nudgeSyncOffset(1));
     $('#chk-podcast-live-wallpaper')?.addEventListener('change', () => {
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
     });
@@ -1939,9 +1917,6 @@
         btn.textContent = '🚀 一键 AI 预翻译全集';
         if (prog) setTimeout(() => { if (!podcastPretranslateRunning) prog.hidden = true; }, 3500);
       }
-    });
-    $('#btn-podcast-sync-apple')?.addEventListener('click', () => {
-      syncActivePodcastAppleTtml({ silent: false });
     });
     $('#btn-podcast-wallpaper')?.addEventListener('click', async () => {
       if (!activePodcast) return;

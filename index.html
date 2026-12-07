@@ -394,16 +394,9 @@ if (window.GuestWorkspace?.selected()) {
                 <option value="1.25">1.25×</option>
                 <option value="1.5">1.5×</option>
               </select>
-              <span id="podcast-sync-bar" style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--ink-soft)">
-                <button id="btn-podcast-align" class="btn small ghost" type="button" style="padding:2px 7px;font-size:11.5px" title="用 Apple ShazamKit 将当前声音精准对齐到官方字幕">🎯 自动对齐</button>
-                <button id="btn-podcast-offset-minus" class="btn small ghost" type="button" style="padding:2px 6px;font-size:11px" title="字幕提前 1 秒">-1s</button>
-                <span id="podcast-sync-status" style="font-variant-numeric:tabular-nums">0.0s</span>
-                <button id="btn-podcast-offset-plus" class="btn small ghost" type="button" style="padding:2px 6px;font-size:11px" title="字幕延后 1 秒">+1s</button>
-              </span>
             </div>
             <div class="media-action-row">
               <button id="btn-podcast-wallpaper" class="btn small primary" type="button">🖥️ 开启实时桌面壁纸</button>
-              <button id="btn-podcast-sync-apple" class="btn small soft" type="button">✨ 抓 Apple 字幕</button>
               <button id="btn-podcast-translate" class="btn small soft" type="button">🚀 一键 AI 预翻译全集</button>
               <label class="btn small ghost media-file-btn">
                 <input id="file-podcast-sub" type="file" accept=".srt,.vtt,.ttml,.lrc,.txt">
@@ -1079,7 +1072,7 @@ if (window.GuestWorkspace?.selected()) {
 <script src="js/model-settings.js?v=20261206g"></script>
 <script src="js/speech-settings.js?v=20261120b"></script>
 <script src="js/local-google.js?v=20261123-local-google"></script>
-<script src="js/media-channels.js?v=20261206t"></script>
+<script src="js/media-channels.js?v=20261207a"></script>
 <script src="js/pet-studio.js?v=20261206f"></script>
 <script src="js/app.js?v=20261206r"></script>
 <script src="js/support.js?v=20260814a"></script>
