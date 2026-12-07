@@ -57,13 +57,21 @@ function testNovelStoreAndPagination() {
 
 function testPodcastParsers() {
   const ttml = `<tt xmlns:podcasts="http://podcasts.apple.com/transcript-ttml-internal"><body><div>
-    <p begin="1.500" end="4.200"><span podcasts:unit="sentence"><span podcasts:unit="word">Welcome</span><span podcasts:unit="word">to</span><span podcasts:unit="word">the</span><span podcasts:unit="word">miracle</span><span podcasts:unit="word">show.</span></span></p>
-    <p begin="4.500" end="8.000"><span podcasts:unit="sentence"><span podcasts:unit="word">We</span><span podcasts:unit="word">will</span><span podcasts:unit="word">notify</span><span podcasts:unit="word">listeners</span><span podcasts:unit="word">soon.</span></span></p>
+    <p begin="1.500" end="4.200"><span podcasts:unit="sentence"><span podcasts:unit="word" begin="1.500" end="1.920">Welcome</span><span podcasts:unit="word" begin="1.920" end="2.100">to</span><span podcasts:unit="word" begin="2.100" end="2.320">the</span><span podcasts:unit="word" begin="2.320" end="2.950">miracle</span><span podcasts:unit="word" begin="2.950" end="3.600">show.</span></span></p>
+    <p begin="4.500" end="8.000"><span podcasts:unit="sentence"><span podcasts:unit="word" begin="4.500" end="4.720">We</span><span podcasts:unit="word" begin="4.720" end="4.980">will</span><span podcasts:unit="word" begin="4.980" end="5.500">notify</span><span podcasts:unit="word" begin="5.500" end="6.200">listeners</span><span podcasts:unit="word" begin="6.200" end="6.800">soon.</span></span></p>
   </div></body></tt>`;
   const cues = podcastStoreMod.parseTtml(ttml);
   assert.strictEqual(cues.length, 2);
   assert.strictEqual(cues[0].startSec, 1.5);
   assert.strictEqual(cues[0].text, 'Welcome to the miracle show.');
+  assert.ok(Array.isArray(cues[0].words), 'TTML parser must extract word-level karaoke timings');
+  assert.strictEqual(cues[0].words.length, 5);
+  assert.deepStrictEqual(cues[0].words[0], [1.5, 1.92, 'Welcome']);
+  assert.deepStrictEqual(cues[0].words[3], [2.32, 2.95, 'miracle']);
+
+  const shazamAligner = require('../lib/media/shazam-aligner');
+  shazamAligner.rememberPinnedUrl('pod_test_pin', 'https://megaphone.fm/ep1.mp3', 'https://cdn.example.com/pinned-ep1.mp3');
+  assert.strictEqual(shazamAligner.getPinnedUrlSync('pod_test_pin', 'https://megaphone.fm/ep1.mp3'), 'https://cdn.example.com/pinned-ep1.mp3');
 
   const srt = `1\n00:00:01,000 --> 00:00:03,500\nHello world.\n\n2\n00:00:04,000 --> 00:00:07,200\nLet's sharpen our listening skills.\n`;
   const srtCues = podcastStoreMod.parseSubtitleContent(srt, 'ep1.srt');

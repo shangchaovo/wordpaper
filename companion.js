@@ -2973,6 +2973,7 @@ function run(argv){
           if (quizGripView) quizGripView.setNeedsDisplay(true);
         }
         (d.commands || []).forEach(function(c){
+          if (podMode.active && c.cmd !== 'words' && c.cmd !== 'quiz-end') return;
           if (c.cmd === 'bubble') {
             reloadBubblePng();
             bubble = { lines: c.lines, until: Date.now() + (c.ms || 6500) };
@@ -6174,6 +6175,7 @@ let pendingQuiz = null;                   // { words, library, srsUserId, at }; 
 
 /* 现在能不能出题?返回原因字符串(空串 = 可以)。 */
 function quizBusyReason() {
+  if (podcastLiveState.active && podcastLiveState.channel === 'podcast' && podcastLiveState.patrickMode) return 'podcast-listening';
   if (patrickQuizState) return 'quiz-in-progress';
   if (Date.now() < quizResultUntil) return 'showing-result';
   if (sentenceWinChild) return 'sentencing';
