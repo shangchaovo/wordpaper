@@ -4761,6 +4761,8 @@ const podcastLiveState = {
   showTitle: '',
   playing: false,
   currentTime: 0,
+  timeOffset: 0,
+  adBreak: false,
   durationSec: 0,
   playbackRate: 1,
   updatedAt: 0,
@@ -4822,10 +4824,11 @@ function podcastSummaryForPatrick() {
   const elapsed = podcastLiveState.playing && podcastLiveState.updatedAt
     ? Math.max(0, (Date.now() - podcastLiveState.updatedAt) / 1000) * (Number(podcastLiveState.playbackRate) || 1)
     : 0;
-  const liveTime = Math.max(0, (Number(podcastLiveState.currentTime) || 0) + elapsed);
+  const audioLiveTime = Math.max(0, (Number(podcastLiveState.currentTime) || 0) + elapsed);
+  const liveTime = Math.max(0, audioLiveTime + (Number(podcastLiveState.timeOffset) || 0));
   const cues = Array.isArray(podcastLiveState.cues) ? podcastLiveState.cues : [];
   let cue = null;
-  if (cues.length) {
+  if (!podcastLiveState.adBreak && cues.length) {
     let lo = 0, hi = cues.length - 1, ans = 0;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
@@ -4837,7 +4840,10 @@ function podcastSummaryForPatrick() {
   let primary = podcastLiveState.title || '播客播放中';
   let secondary = '';
   const highlights = [];
-  if (cue) {
+  if (podcastLiveState.adBreak) {
+    primary = '📢 动态插播广告中';
+    secondary = '广告结束后将自动精准对齐下一句官方字幕';
+  } else if (cue) {
     const tr = (cue.translations && cue.translations[podcastLiveState.targetLang]) || '';
     const mode = podcastLiveState.displayMode || 'bilingual';
     if (mode === 'original' || mode === 'en') {
@@ -4866,7 +4872,7 @@ function podcastSummaryForPatrick() {
     secondary = '当前单集暂无字幕，可在 WordPaper 中一键提取或抓取字幕';
   }
   const lastEnd = cues.length ? (cues[cues.length - 1].endSec || 0) : 0;
-  const dur = Math.max(Number(podcastLiveState.durationSec) || 0, lastEnd, liveTime);
+  const dur = Math.max(Number(podcastLiveState.durationSec) || 0, lastEnd, audioLiveTime);
   return {
     active: true,
     playing: Boolean(podcastLiveState.playing),
@@ -4875,8 +4881,8 @@ function podcastSummaryForPatrick() {
     primary: String(primary).slice(0, 220),
     secondary: String(secondary).slice(0, 220),
     highlights,
-    timeLabel: dur > 0 ? `${fmtPodTime(liveTime)} / ${fmtPodTime(dur)}` : fmtPodTime(liveTime),
-    progress: dur > 0 ? Math.max(0, Math.min(1, liveTime / dur)) : 0,
+    timeLabel: dur > 0 ? `${fmtPodTime(audioLiveTime)} / ${fmtPodTime(dur)}` : fmtPodTime(audioLiveTime),
+    progress: dur > 0 ? Math.max(0, Math.min(1, audioLiveTime / dur)) : 0,
   };
 }
 
@@ -8458,6 +8464,8 @@ const server = http.createServer((req, res) => {
       if (payload.showTitle !== undefined) podcastLiveState.showTitle = String(payload.showTitle || '');
       if (payload.playing !== undefined) podcastLiveState.playing = Boolean(payload.playing);
       if (payload.currentTime !== undefined) podcastLiveState.currentTime = Math.max(0, Number(payload.currentTime) || 0);
+      if (payload.timeOffset !== undefined) podcastLiveState.timeOffset = Number(payload.timeOffset) || 0;
+      if (payload.adBreak !== undefined) podcastLiveState.adBreak = Boolean(payload.adBreak);
       if (payload.durationSec !== undefined) podcastLiveState.durationSec = Math.max(0, Number(payload.durationSec) || 0);
       if (payload.playbackRate !== undefined) podcastLiveState.playbackRate = Math.max(0.5, Math.min(3, Number(payload.playbackRate) || 1));
       podcastLiveState.updatedAt = Date.now();
@@ -8536,6 +8544,8 @@ const server = http.createServer((req, res) => {
       showTitle: podcastLiveState.showTitle,
       playing: podcastLiveState.playing,
       currentTime: podcastLiveState.currentTime,
+      timeOffset: Number(podcastLiveState.timeOffset) || 0,
+      adBreak: Boolean(podcastLiveState.adBreak),
       durationSec: podcastLiveState.durationSec,
       playbackRate: podcastLiveState.playbackRate,
       updatedAt: podcastLiveState.updatedAt,

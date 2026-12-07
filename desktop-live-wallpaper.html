@@ -529,6 +529,8 @@
     title: '',
     showTitle: '',
     currentTime: 0,
+    timeOffset: 0,
+    adBreak: false,
     durationSec: 0,
     playbackRate: 1,
     updatedAt: 0,
@@ -746,20 +748,34 @@
     const elapsed = state.playing && state.updatedAt
       ? Math.max(0, (Date.now() - state.updatedAt) / 1000) * (Number(state.playbackRate) || 1)
       : 0;
-    const liveTime = Math.max(0, (Number(state.currentTime) || 0) + elapsed);
+    const audioTime = Math.max(0, (Number(state.currentTime) || 0) + elapsed);
+    const liveTime = Math.max(0, audioTime + (Number(state.timeOffset) || 0));
     const cues = state.cues || [];
     const lastEnd = cues.length ? (cues[cues.length - 1].endSec || 0) : 0;
-    const dur = Math.max(Number(state.durationSec) || 0, lastEnd, liveTime);
+    const dur = Math.max(Number(state.durationSec) || 0, lastEnd, audioTime);
 
-    const timeText = `${fmtTime(liveTime)} / ${fmtTime(dur)}`;
+    const timeText = `${fmtTime(audioTime)} / ${fmtTime(dur)}`;
     if (force || timeText !== lastTimeText) {
       lastTimeText = timeText;
       $('#pod-timecode').textContent = timeText;
     }
-    const pctStr = (dur > 0 ? Math.max(0, Math.min(100, (liveTime / dur) * 100)) : 0).toFixed(1) + '%';
+    const pctStr = (dur > 0 ? Math.max(0, Math.min(100, (audioTime / dur) * 100)) : 0).toFixed(1) + '%';
     if (force || pctStr !== lastPctStr) {
       lastPctStr = pctStr;
       $('#pod-progress-fill').style.width = pctStr;
+    }
+
+    if (state.adBreak && cues.length) {
+      if (force || lastRenderedCueIdx !== -3) {
+        lastRenderedCueIdx = -3;
+        $('#prev-line').textContent = '';
+        $('#active-primary').textContent = '📢 动态插播广告中';
+        $('#active-secondary').textContent = 'Apple ShazamKit 检测到动态广告片段，广告结束后自动精准同步下一句官方字幕';
+        $('#next-line-1').textContent = '';
+        $('#next-line-2').textContent = '';
+        $('#pod-cue-counter').textContent = '动态广告插播中 · 正在监听正文恢复…';
+      }
+      return;
     }
 
     if (!cues.length) {
@@ -903,13 +919,15 @@
       if (!r.ok) return;
       const d = await r.json();
       if (!d || !d.ok) return;
-      const prevKey = `${state.channel}|${state.displayMode}|${state.targetLang}|${state.cuesVer}|${state.playing}`;
+      const prevKey = `${state.channel}|${state.displayMode}|${state.targetLang}|${state.cuesVer}|${state.playing}|${state.timeOffset}|${state.adBreak}`;
       state.channel = d.channel || 'podcast';
       state.active = Boolean(d.active);
       state.playing = Boolean(d.playing);
       state.title = d.title || '';
       state.showTitle = d.showTitle || '';
       state.currentTime = Number(d.currentTime) || 0;
+      state.timeOffset = Number(d.timeOffset) || 0;
+      state.adBreak = Boolean(d.adBreak);
       state.durationSec = Number(d.durationSec) || 0;
       state.playbackRate = Number(d.playbackRate) || 1;
       state.updatedAt = Number(d.updatedAt) || Date.now();
@@ -937,7 +955,7 @@
       switchView(state.channel);
       syncPodTimer();
 
-      const nextKey = `${state.channel}|${state.displayMode}|${state.targetLang}|${state.cuesVer}|${state.playing}`;
+      const nextKey = `${state.channel}|${state.displayMode}|${state.targetLang}|${state.cuesVer}|${state.playing}|${state.timeOffset}|${state.adBreak}`;
       if (state.channel === 'podcast') {
         renderPodcastFrame(prevKey !== nextKey);
       } else if (Number(state.canvasVer) > 0) {

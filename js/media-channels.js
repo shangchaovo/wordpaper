@@ -33,6 +33,11 @@
   let appleTtmlWatchTimer = null;
   let pickerTtmlWatchTimer = null;
   let lastPodcastSyncMeta = null;
+  let podcastSyncOffset = 0;     // ttmlTime = audio.currentTime + podcastSyncOffset (auto-computed via Apple ShazamKit!)
+  let podcastAdBreak = false;
+  let podcastAlignBusy = false;
+  let podcastAlignQueued = false;
+  let podcastLastAlignAt = 0;
   let desktopSse = null;
   let lastLiveHeartbeatAt = 0;
   let lastLiveThemeSig = '';
@@ -867,6 +872,10 @@
       activePodcastVocab = data.vocabMatch;
       activeCueIndex = activePodcastCues.length ? 0 : -1;
       lastPatrickCueKey = '';
+      podcastSyncOffset = 0;
+      podcastAdBreak = false;
+      podcastLastAlignAt = 0;
+      updatePodcastSyncBadge();
       renderPodcastList();
       renderPodcastDeck();
       const audio = $('#podcast-audio');
@@ -968,7 +977,7 @@
         highlightActiveCue(true);
         const audio = $('#podcast-audio');
         if (audio && activePodcast.hasAudio) {
-          audio.currentTime = cue.startSec;
+          audio.currentTime = Math.max(0, cue.startSec - podcastSyncOffset);
           audio.play().catch(() => {});
         }
         syncCurrentCueToPatrick(true);
@@ -1101,6 +1110,8 @@
       showTitle: activePodcast.showTitle,
       playing: Boolean(audio && !audio.paused && !audio.ended),
       currentTime: audio ? (Number(audio.currentTime) || 0) : 0,
+      timeOffset: Number(podcastSyncOffset) || 0,
+      adBreak: Boolean(podcastAdBreak),
       durationSec: Math.max(Number(audio && audio.duration) || 0, Number(activePodcast.durationSec) || 0),
       playbackRate: audio ? (Number(audio.playbackRate) || 1) : 1,
       displayMode: activePodcast.displayMode || 'bilingual',
@@ -1296,9 +1307,95 @@
     }
   }
 
+  function updatePodcastSyncBadge(labelOverride = '') {
+    const el = $('#podcast-sync-status');
+    if (!el) return;
+    if (labelOverride) {
+      el.textContent = labelOverride;
+      return;
+    }
+    if (podcastAdBreak) {
+      el.textContent = '📢 动态广告中';
+      return;
+    }
+    const off = Number(podcastSyncOffset) || 0;
+    el.textContent = (off >= 0 ? '+' : '') + off.toFixed(1) + 's';
+  }
+
+  function findPodcastCueIndexAt(t) {
+    const cues = activePodcastCues || [];
+    if (!cues.length) return -1;
+    let lo = 0, hi = cues.length - 1, ans = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if ((cues[mid].startSec || 0) <= t + 0.15) { ans = mid; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    return ans;
+  }
+
+  async function alignActivePodcast({ force = false, silent = true } = {}) {
+    if (!activePodcast || !activePodcast.hasAudio || !activePodcastCues.length) return;
+    if (podcastAlignBusy) {
+      if (force) podcastAlignQueued = true;
+      return;
+    }
+    const audio = $('#podcast-audio');
+    if (!audio) return;
+    const now = Date.now();
+    const minGap = podcastAdBreak ? 4500 : 18000;
+    if (!force && (now - podcastLastAlignAt) < minGap) return;
+
+    const podId = activePodcast.id;
+    const audioTime = Math.max(0, Number(audio.currentTime) || 0);
+    const durationSec = Number(audio.duration) || Number(activePodcast.durationSec) || 0;
+    podcastAlignBusy = true;
+    podcastAlignQueued = false;
+    podcastLastAlignAt = now;
+    if (!silent) updatePodcastSyncBadge('对齐中…');
+    try {
+      const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/align`, {
+        method: 'POST',
+        body: { audioTime, durationSec },
+      });
+      if (!activePodcast || activePodcast.id !== podId) return;
+      if (!res || !res.aligned) {
+        updatePodcastSyncBadge();
+        if (!silent) toast('该单集暂无 Apple Shazam 指纹，可用 -1s / +1s 微调');
+        return;
+      }
+      if (res.matched && typeof res.offset === 'number') {
+        const prevOff = podcastSyncOffset;
+        const wasAd = podcastAdBreak;
+        podcastSyncOffset = res.offset;
+        podcastAdBreak = false;
+        updatePodcastSyncBadge();
+        onPodcastTimeUpdate();
+        if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+        if (!silent || wasAd || Math.abs(res.offset - prevOff) > 1.5) {
+          toast(`🎯 已精准对齐官方字幕（偏移 ${res.offset >= 0 ? '+' : ''}${res.offset.toFixed(1)}s）`);
+        }
+      } else if (res.adBreak) {
+        const wasAd = podcastAdBreak;
+        podcastAdBreak = true;
+        updatePodcastSyncBadge();
+        if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+        if (!silent || !wasAd) toast('📢 检测到动态插播广告，广告结束后将自动重新对齐字幕');
+      }
+    } catch {
+      updatePodcastSyncBadge();
+    } finally {
+      podcastAlignBusy = false;
+      if (podcastAlignQueued) {
+        podcastAlignQueued = false;
+        alignActivePodcast({ force: true, silent: true });
+      }
+    }
+  }
+
   function syncCurrentCueToPatrick(force = false) {
     if (!activePodcast) return;
-    const key = `${activePodcast.id}:${activeCueIndex}:${activePodcast.displayMode || 'bilingual'}:${activePodcast.targetLang || 'zh'}`;
+    const key = `${activePodcast.id}:${activeCueIndex}:${podcastAdBreak}:${Math.round(podcastSyncOffset * 10)}:${activePodcast.displayMode || 'bilingual'}:${activePodcast.targetLang || 'zh'}`;
     if (!force && key === lastPatrickCueKey) return;
     lastPatrickCueKey = key;
     if (podcastLiveActive) {
@@ -1309,19 +1406,22 @@
   function onPodcastTimeUpdate() {
     const audio = $('#podcast-audio');
     if (!audio) return;
-    const t = audio.currentTime;
-    if (activePodcastCues.length) {
-      let found = -1;
-      for (let i = 0; i < activePodcastCues.length; i++) {
-        const c = activePodcastCues[i];
-        if (t >= c.startSec && t <= c.endSec + 0.35) { found = i; break; }
-      }
+    const t = Math.max(0, (Number(audio.currentTime) || 0) + (Number(podcastSyncOffset) || 0));
+    if (activePodcastCues.length && !podcastAdBreak) {
+      const found = findPodcastCueIndexAt(t);
       if (found >= 0 && found !== activeCueIndex) {
         activeCueIndex = found;
         highlightActiveCue(true);
         notifyWallpaperUpdate(false);
         syncCurrentCueToPatrick(false);
         ensureUpcomingPodcastTranslations();
+      }
+    }
+    if (!audio.paused && activePodcastCues.length) {
+      const now = Date.now();
+      const alignEvery = podcastAdBreak ? 5000 : 22000;
+      if ((now - podcastLastAlignAt) >= alignEvery) {
+        alignActivePodcast({ force: false, silent: true });
       }
     }
     if (podcastLiveActive && !audio.paused && Date.now() - lastLiveHeartbeatAt > 2500) {
@@ -1722,6 +1822,18 @@
       if (audio) audio.playbackRate = Number(e.target.value) || 1;
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
     });
+    $('#btn-podcast-align')?.addEventListener('click', () => {
+      alignActivePodcast({ force: true, silent: false });
+    });
+    const nudgeSyncOffset = (delta) => {
+      podcastSyncOffset = Math.round((podcastSyncOffset + delta) * 10) / 10;
+      podcastAdBreak = false;
+      updatePodcastSyncBadge();
+      onPodcastTimeUpdate();
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+    };
+    $('#btn-podcast-offset-minus')?.addEventListener('click', () => nudgeSyncOffset(-1));
+    $('#btn-podcast-offset-plus')?.addEventListener('click', () => nudgeSyncOffset(1));
     $('#chk-podcast-live-wallpaper')?.addEventListener('change', () => {
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
     });
@@ -1732,6 +1844,7 @@
     podAudioEl?.addEventListener('timeupdate', onPodcastTimeUpdate);
     podAudioEl?.addEventListener('play', () => {
       syncPodcastLiveDesktop({ forceFull: true, activeOverride: true });
+      alignActivePodcast({ force: true, silent: true });
       ensureUpcomingPodcastTranslations();
     });
     podAudioEl?.addEventListener('pause', () => {
@@ -1740,6 +1853,7 @@
     podAudioEl?.addEventListener('seeked', () => {
       onPodcastTimeUpdate();
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+      alignActivePodcast({ force: true, silent: true });
       ensureUpcomingPodcastTranslations();
     });
     podAudioEl?.addEventListener('ratechange', () => {
@@ -1747,6 +1861,7 @@
     });
     podAudioEl?.addEventListener('loadedmetadata', () => {
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+      if (activePodcastCues.length) alignActivePodcast({ force: true, silent: true });
     });
     $('#btn-podcast-translate')?.addEventListener('click', async () => {
       if (!activePodcast) return;
