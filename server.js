@@ -1174,7 +1174,13 @@ async function proxyToCompanion(req, res, session) {
   const endpoint = new URL(req.url, 'http://wordpaper.invalid').pathname;
   const audioRequest = endpoint === '/pet-voice-audio.php';
   const sseRequest = endpoint === '/desktop-live-events';
-  const gracefulWhenStopped = !['/ocr.php', '/set-wallpaper.php'].includes(endpoint);
+  const gracefulWhenStopped = !['/ocr.php', '/set-wallpaper.php', '/desktop-live-events'].includes(endpoint);
+  if (sseRequest) {
+    req.setTimeout(0);
+    res.setTimeout(0);
+    if (req.socket && req.socket.setNoDelay) req.socket.setNoDelay(true);
+    if (res.socket && res.socket.setNoDelay) res.socket.setNoDelay(true);
+  }
   await new Promise(resolve => {
     const headers = { 'X-WordPaper-User-Id': String(session.user.id) };
     if (req.headers['content-type']) headers['Content-Type'] = req.headers['content-type'];

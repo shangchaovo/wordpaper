@@ -1106,17 +1106,35 @@
     }
   }
 
+  async function seedPodcastActionSeq() {
+    try {
+      const r = await fetch('desktop-live-podcast-action.json', { cache: 'no-store' });
+      if (!r.ok) return;
+      const d = await r.json();
+      const seq = Number(d && d.seq) || 0;
+      if (seq > 0 && lastPodcastActionSeq === 0) lastPodcastActionSeq = seq;
+    } catch {}
+  }
+
   function handlePodcastActionEvent(d) {
     const seq = Number(d && d.seq) || 0;
     if (!seq) return;
     if (d._fromSse ? seq === lastPodcastActionSeq : seq <= lastPodcastActionSeq) return;
-    const first = lastPodcastActionSeq === 0 && !d._fromSse;
+    if (lastPodcastActionSeq === 0 && !d._fromSse && !d.action) {
+      lastPodcastActionSeq = seq;
+      return;
+    }
     lastPodcastActionSeq = seq;
-    if (first) return;
     const audio = $('#podcast-audio');
     if (d.action === 'toggle-play' && audio) {
-      if (audio.paused) audio.play().catch(() => {});
-      else audio.pause();
+      if (typeof d.playing === 'boolean') {
+        if (d.playing) { if (audio.paused) audio.play().catch(() => {}); }
+        else { if (!audio.paused) audio.pause(); }
+      } else {
+        if (audio.paused) audio.play().catch(() => {});
+        else audio.pause();
+      }
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
     } else if (d.action === 'exit') {
       podcastLiveActive = false;
       updateLiveDesktopButtonUI();
@@ -1128,19 +1146,25 @@
     if (podcastActionPollTimer) return;
     podcastActionPollTimer = setInterval(async () => {
       if (!podcastLiveActive) return;
-      if (desktopSse && desktopSse.readyState === 1) return;
       try {
         const r = await fetch('desktop-live-podcast-action.json', { cache: 'no-store' });
         if (!r.ok) return;
         handlePodcastActionEvent(await r.json());
       } catch {}
-    }, 3000);
+    }, 750);
   }
 
   function connectDesktopLiveEvents() {
     if (desktopSse) return;
     try {
       desktopSse = new EventSource('desktop-live-events');
+      desktopSse.onerror = () => {
+        if (desktopSse && desktopSse.readyState === 2) {
+          try { desktopSse.close(); } catch {}
+          desktopSse = null;
+          setTimeout(connectDesktopLiveEvents, 1500);
+        }
+      };
       desktopSse.addEventListener('novel-page', (ev) => {
         if (activeChannel !== 'novel' || !activeNovel) return;
         try {
@@ -1154,7 +1178,6 @@
         } catch {}
       });
       desktopSse.addEventListener('podcast-action', (ev) => {
-        if (!podcastLiveActive) return;
         try {
           const d = JSON.parse(ev.data || '{}');
           d._fromSse = true;
@@ -1201,6 +1224,7 @@
       fontScale: Number(style.fontScale) || 1,
       layoutOffsetX: Number(style.layoutOffsetX) || 0,
       layoutOffsetY: Number(style.layoutOffsetY) || 0,
+      ackActionSeq: lastPodcastActionSeq,
     };
     if (opts.forceFull) {
       const { vocabDict, vocabOrder } = buildLiveVocabPayload(activePodcastVocab);
@@ -1211,11 +1235,15 @@
     lastLiveHeartbeatAt = Date.now();
     lastLiveThemeSig = JSON.stringify([body.theme && body.theme.name, body.bgPattern, (body.bgImage || '').length, body.fontScale, body.layoutOffsetX, body.layoutOffsetY]);
     try {
-      await fetch('desktop-live-podcast.php', {
+      const r = await fetch('desktop-live-podcast.php', {
         method: 'POST',
         headers: csrfHeaders(true),
         body: JSON.stringify(body),
       });
+      if (r.ok) {
+        const rj = await r.json().catch(() => null);
+        if (rj && rj.pendingAction) handlePodcastActionEvent(rj.pendingAction);
+      }
     } catch {}
   }
 
@@ -2272,6 +2300,7 @@
     appBridge = bridge;
     bindEvents();
     bindGlobalDropZone();
+    seedPodcastActionSeq();
     connectDesktopLiveEvents();
     $('#btn-apple-takeover')?.addEventListener('click', takeOverFromApple);
     const autoChk = $('#chk-podcast-auto-pretranslate');

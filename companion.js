@@ -1761,9 +1761,10 @@ function run(argv){
         } catch (e) {}
       },
     }});
-    podSubWin = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(
+    podSubWin = $.DWPatrickWindow.alloc.initWithContentRectStyleMaskBackingDefer(
       $.NSMakeRect(0, 0, podSubW, podSubH),
-      $.NSWindowStyleMaskBorderless, $.NSBackingStoreBuffered, false);
+      $.NSWindowStyleMaskNonactivatingPanel, $.NSBackingStoreBuffered, false);
+    podSubWin.hidesOnDeactivate = false;
     podSubWin.opaque = false; podSubWin.backgroundColor = $.NSColor.clearColor;
     podSubWin.level = $.NSFloatingWindowLevel + 1;
     podSubWin.hasShadow = true;
@@ -1943,9 +1944,10 @@ function run(argv){
         } catch (e) {}
       },
     }});
-    novelDockWin = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(
+    novelDockWin = $.DWPatrickWindow.alloc.initWithContentRectStyleMaskBackingDefer(
       $.NSMakeRect(0, 0, novelDockW, novelDockH),
-      $.NSWindowStyleMaskBorderless, $.NSBackingStoreBuffered, false);
+      $.NSWindowStyleMaskNonactivatingPanel, $.NSBackingStoreBuffered, false);
+    novelDockWin.hidesOnDeactivate = false;
     novelDockWin.opaque = false; novelDockWin.backgroundColor = $.NSColor.clearColor;
     novelDockWin.level = $.NSFloatingWindowLevel + 1;
     novelDockWin.hasShadow = true;
@@ -4836,6 +4838,7 @@ function startChatWindow() {
 let liveWallpaperChild = null;
 let podcastActionSeq = Date.now();
 let podcastActionCmd = '';
+let podcastActionAt = 0;
 const podcastLiveState = {
   active: false,
   channel: 'words', // 'words' | 'novel' | 'podcast'
@@ -8469,13 +8472,18 @@ const server = http.createServer((req, res) => {
   }
   // 派大星或外部触发小说翻页信号队列
   if (url === '/desktop-live-events') {
+    req.setTimeout(0);
+    res.setTimeout(0);
+    if (req.socket && req.socket.setNoDelay) req.socket.setNoDelay(true);
+    if (res.socket && res.socket.setNoDelay) res.socket.setNoDelay(true);
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache, no-store',
+      'Cache-Control': 'no-cache, no-store, no-transform',
       'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
-    res.write(': connected\n\n');
+    // 2KB WebKit/CFNetwork initial padding forces immediate chunk flush for small SSE events
+    res.write(': connected ' + ' '.repeat(2048) + '\n\n');
     liveSseClients.add(res);
     const keepalive = setInterval(() => { try { res.write(': ping\n\n'); } catch {} }, 25000);
     if (keepalive.unref) keepalive.unref();
@@ -8545,11 +8553,13 @@ const server = http.createServer((req, res) => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok: true, active: false, liveWallpaperAlive: false }));
       }
+      const ackSeq = Number(payload.ackActionSeq) || 0;
+      const inToggleGrace = podcastActionAt > 0 && (Date.now() - podcastActionAt < 1200) && ackSeq < podcastActionSeq;
       if (payload.podcastId !== undefined) podcastLiveState.podcastId = String(payload.podcastId || '');
       if (payload.title !== undefined) podcastLiveState.title = String(payload.title || '');
       if (payload.showTitle !== undefined) podcastLiveState.showTitle = String(payload.showTitle || '');
-      if (payload.playing !== undefined) podcastLiveState.playing = Boolean(payload.playing);
-      if (payload.currentTime !== undefined) podcastLiveState.currentTime = Math.max(0, Number(payload.currentTime) || 0);
+      if (payload.playing !== undefined && !inToggleGrace) podcastLiveState.playing = Boolean(payload.playing);
+      if (payload.currentTime !== undefined && !inToggleGrace) podcastLiveState.currentTime = Math.max(0, Number(payload.currentTime) || 0);
       if (payload.timeOffset !== undefined) podcastLiveState.timeOffset = Number(payload.timeOffset) || 0;
       if (payload.adBreak !== undefined) podcastLiveState.adBreak = Boolean(payload.adBreak);
       if (payload.durationSec !== undefined) podcastLiveState.durationSec = Math.max(0, Number(payload.durationSec) || 0);
@@ -8602,6 +8612,7 @@ const server = http.createServer((req, res) => {
         channel: podcastLiveState.channel,
         liveWallpaperAlive: Boolean(liveWallpaperChild),
         patrickVisible: Boolean(patrickVisible),
+        pendingAction: podcastActionCmd ? { seq: podcastActionSeq, action: podcastActionCmd, playing: podcastLiveState.playing } : null,
       }));
     });
   }
@@ -8670,17 +8681,33 @@ const server = http.createServer((req, res) => {
         podcastLiveState.active = false;
         podcastLiveState.playing = false;
         stopLiveWallpaperWindow();
+      } else if (act === 'toggle-play') {
+        const nowMs = Date.now();
+        if (podcastLiveState.playing && podcastLiveState.updatedAt) {
+          const elapsed = Math.max(0, (nowMs - podcastLiveState.updatedAt) / 1000) * (Number(podcastLiveState.playbackRate) || 1);
+          podcastLiveState.currentTime = Math.max(0, (Number(podcastLiveState.currentTime) || 0) + elapsed);
+        }
+        podcastLiveState.playing = !podcastLiveState.playing;
+        podcastLiveState.updatedAt = nowMs;
+        podcastActionAt = nowMs;
       }
       podcastActionSeq += 1;
       podcastActionCmd = act;
-      broadcastLiveEvent('podcast-action', { seq: podcastActionSeq, action: act });
+      broadcastLiveEvent('podcast-action', { seq: podcastActionSeq, action: act, playing: podcastLiveState.playing });
+      broadcastLiveEvent('live', {
+        channel: podcastLiveState.channel,
+        playing: podcastLiveState.playing,
+        cuesVer: podcastLiveState.cuesVer,
+        contentVer: podcastLiveState.contentVer,
+        canvasVer: podcastLiveState.canvasVer,
+      });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, seq: podcastActionSeq, action: act }));
     });
   }
   if (url === '/desktop-live-podcast-action.json') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify({ ok: true, seq: podcastActionSeq, action: podcastActionCmd }));
+    return res.end(JSON.stringify({ ok: true, seq: podcastActionSeq, action: podcastActionCmd, playing: podcastLiveState.playing }));
   }
 
   // 播客同步字幕 / 小说联动气泡 + 可选派大星朗读
