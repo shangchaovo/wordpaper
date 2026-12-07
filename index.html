@@ -30,7 +30,7 @@ if (window.GuestWorkspace?.selected()) {
 <link rel="stylesheet" href="css/motion.css?v=20261206b">
 <link rel="stylesheet" href="css/liquid-glass.css?v=20261206b">
 <link rel="stylesheet" href="css/library.css?v=20261206b">
-<link rel="stylesheet" href="css/workspace.css?v=20261207b">
+<link rel="stylesheet" href="css/workspace.css?v=20261207c">
 <link rel="stylesheet" href="css/account-glass.css?v=20261206b">
 </head>
 <body>
@@ -230,6 +230,7 @@ if (window.GuestWorkspace?.selected()) {
         <button id="btn-model" type="button" hidden>模型接口</button>
         <button id="btn-switch-guest" type="button" hidden>切换为游客</button>
         <a data-account-only href="/api/export" download="wordpaper-backup.json">备份数据</a>
+        <label class="settings-check" title="字幕一到就在后台把整集翻译好；关闭时只翻译即将播到的句子"><input id="chk-podcast-auto-pretranslate" type="checkbox"> 播客整集预翻译</label>
       </div>
     </div>
   </header>
@@ -404,7 +405,6 @@ if (window.GuestWorkspace?.selected()) {
             </div>
             <div class="media-action-row">
               <button id="btn-podcast-wallpaper" class="btn small primary" type="button">🖥️ 开启实时桌面壁纸</button>
-              <button id="btn-podcast-translate" class="btn small soft" type="button">🚀 一键 AI 预翻译全集</button>
               <label class="btn small ghost media-file-btn">
                 <input id="file-podcast-sub" type="file" accept=".srt,.vtt,.ttml,.lrc,.txt">
                 📎 导入字幕
@@ -1079,7 +1079,7 @@ if (window.GuestWorkspace?.selected()) {
 <script src="js/model-settings.js?v=20261206g"></script>
 <script src="js/speech-settings.js?v=20261120b"></script>
 <script src="js/local-google.js?v=20261123-local-google"></script>
-<script src="js/media-channels.js?v=20261207c"></script>
+<script src="js/media-channels.js?v=20261207d"></script>
 <script src="js/pet-studio.js?v=20261206f"></script>
 <script src="js/app.js?v=20261206r"></script>
 <script src="js/support.js?v=20260814a"></script>

@@ -902,6 +902,7 @@
       lastPodcastSyncMeta = null;
       // No subtitles yet: read Apple Podcasts' own transcript automatically, and keep watching
       // for it (it appears as soon as the episode is opened in Apple Podcasts).
+      if (activePodcastCues.length) maybeAutoPretranslate();
       if (!activePodcastCues.length) {
         syncActivePodcastAppleTtml({ silent: true }).then((ok) => {
           if (ok || !activePodcast || activePodcast.id !== id) return;
@@ -949,6 +950,7 @@
         try {
           await apiJson('/api/media/open-apple-podcast', { method: 'POST', body: { url: appleUrl } });
           startAppleTtmlWatcher(activePodcast.id);
+          startHandoff(activePodcast.trackId);
         } catch (err) { toast(err.message || '打开 Apple 播客失败'); }
       });
       $('#btn-podcast-fix-perm', list)?.addEventListener('click', async () => {
@@ -1326,6 +1328,7 @@
         if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
         alignActivePodcast({ force: true, silent: true });
         ensureUpcomingPodcastTranslations();
+        maybeAutoPretranslate();
         const srcLabel = res.source === 'rss-transcript' ? 'RSS 官方字幕' : 'Apple 播客官方字幕';
         toast(`✨ 已抓到 ${srcLabel}（${res.cues.length} 句）并开始自动对齐与翻译 ✓`);
         return true;
@@ -1580,6 +1583,7 @@
           openEpBtn.addEventListener('click', async () => {
             try {
               await apiJson('/api/media/open-apple-podcast', { method: 'POST', body: { url: ep.appleEpisodeUrl } });
+              startHandoff(ep.trackId);
               toast('已在 Apple 播客打开该单集：点一下「字幕」图标，WordPaper 会自动检测并刷新 ✓');
               clearInterval(pickerTtmlWatchTimer);
               let tries = 0;
@@ -1918,81 +1922,6 @@
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
       if (activePodcastCues.length) alignActivePodcast({ force: true, silent: true });
     });
-    $('#btn-podcast-translate')?.addEventListener('click', async () => {
-      if (!activePodcast) return;
-      const btn = $('#btn-podcast-translate');
-      const prog = $('#podcast-translate-progress');
-      if (podcastPretranslateRunning) {
-        podcastPretranslateStop = true;
-        btn.textContent = '正在暂停…';
-        return;
-      }
-      podcastPretranslateRunning = true;
-      podcastPretranslateStop = false;
-      const podId = activePodcast.id;
-      const targetLang = $('#sel-podcast-lang')?.value || 'zh';
-      const totalCues = activePodcastCues.length || 0;
-      if (!totalCues) {
-        podcastPretranslateRunning = false;
-        return toast('请先导入或抓取字幕后再一键预翻译');
-      }
-      btn.textContent = '⏸ 暂停翻译';
-      if (prog) { prog.hidden = false; prog.textContent = `AI 正在并发预翻译全集字幕（共 ${totalCues} 句）…`; }
-      try {
-        // Order chunks starting from current playback position first, then wrap around so 100% of episode is covered!
-        const CHUNK = 20;
-        const curStart = Math.floor(Math.max(0, activeCueIndex) / CHUNK) * CHUNK;
-        const queue = [];
-        for (let s = curStart; s < totalCues; s += CHUNK) queue.push(s);
-        for (let s = 0; s < curStart; s += CHUNK) queue.push(s);
-        const pendingStarts = queue.filter(s => {
-          for (let i = s; i < Math.min(totalCues, s + CHUNK); i++) {
-            const c = activePodcastCues[i];
-            if (!c || !c.translations || !c.translations[targetLang]) return true;
-          }
-          return false;
-        });
-
-        let cursor = 0;
-        const worker = async () => {
-          while (cursor < pendingStarts.length) {
-            if (podcastPretranslateStop || !activePodcast || activePodcast.id !== podId) break;
-            const startIdx = pendingStarts[cursor++];
-            let res = null;
-            for (let attempt = 0; attempt < 2; attempt++) {
-              try {
-                res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/translate`, {
-                  method: 'POST',
-                  body: { targetLang, startIndex: startIdx, batchSize: CHUNK },
-                });
-                break;
-              } catch (e) {
-                if (attempt === 1) throw e;
-              }
-            }
-            if (!res || !activePodcast || activePodcast.id !== podId) break;
-            activePodcast = res.podcast;
-            activePodcastCues = res.cues || [];
-            activePodcastVocab = res.vocabMatch;
-            const doneCues = totalCues - (Number(res.remaining) || 0);
-            const pct = Math.round((doneCues / Math.max(1, totalCues)) * 100);
-            if (prog) prog.textContent = `AI 全集并发翻译进度：${doneCues} / ${totalCues} 句（${pct}%）`;
-            renderPodcastList();
-            renderPodcastDeck();
-            if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
-          }
-        };
-        await Promise.all([worker(), worker()]);
-        toast(podcastPretranslateStop ? '已暂停字幕预翻译（已翻部分已自动缓存并同步壁纸）' : `全集 ${totalCues} 句播客字幕已 100% AI 翻译完成 ✓`);
-      } catch (err) {
-        toast(err.message || '预翻译失败');
-      } finally {
-        podcastPretranslateRunning = false;
-        podcastPretranslateStop = false;
-        btn.textContent = '🚀 一键 AI 预翻译全集';
-        if (prog) setTimeout(() => { if (!podcastPretranslateRunning) prog.hidden = true; }, 3500);
-      }
-    });
     $('#btn-podcast-wallpaper')?.addEventListener('click', async () => {
       if (!activePodcast) return;
       if (podcastLiveActive) {
@@ -2147,7 +2076,121 @@
     });
   }
 
-  /* ---------------- Follow / take over Apple Podcasts playback ---------------- */
+  /* ---------------- Whole-episode pre-translation (optional, set in 设置) ---------------- */
+  const AUTO_PRETRANSLATE_KEY = 'podcastAutoPretranslate';
+  function autoPretranslateEnabled() {
+    try { return Boolean(window.Store && window.Store.read(AUTO_PRETRANSLATE_KEY, false)); } catch { return false; }
+  }
+
+  function maybeAutoPretranslate() {
+    if (!autoPretranslateEnabled() || podcastPretranslateRunning || !activePodcast || !activePodcastCues.length) return;
+    if ((activePodcast.displayMode || 'bilingual') === 'original') return;
+    const lang = activePodcast.targetLang || 'zh';
+    if (activePodcastCues.every(c => c.translations && c.translations[lang])) return;
+    runPodcastPretranslate();
+  }
+
+  // Translates the whole episode in the background, starting from where you're listening.
+  // UI refreshes are throttled so a long episode doesn't rebuild the list hundreds of times.
+  async function runPodcastPretranslate() {
+    if (!activePodcast || podcastPretranslateRunning || !activePodcastCues.length) return;
+    const prog = $('#podcast-translate-progress');
+    podcastPretranslateRunning = true;
+    podcastPretranslateStop = false;
+    const podId = activePodcast.id;
+    const targetLang = activePodcast.targetLang || $('#sel-podcast-lang')?.value || 'zh';
+    const totalCues = activePodcastCues.length;
+    let lastRefresh = 0;
+    const refresh = (force) => {
+      const now = Date.now();
+      if (!force && now - lastRefresh < 4000) return;
+      lastRefresh = now;
+      renderPodcastList();
+      renderPodcastDeck();
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+    };
+    try {
+      const CHUNK = 20;
+      const curStart = Math.floor(Math.max(0, activeCueIndex) / CHUNK) * CHUNK;
+      const queue = [];
+      for (let s = curStart; s < totalCues; s += CHUNK) queue.push(s);
+      for (let s = 0; s < curStart; s += CHUNK) queue.push(s);
+      const pendingStarts = queue.filter(s => {
+        for (let i = s; i < Math.min(totalCues, s + CHUNK); i++) {
+          const c = activePodcastCues[i];
+          if (!c || !c.translations || !c.translations[targetLang]) return true;
+        }
+        return false;
+      });
+      if (!pendingStarts.length) return;
+      if (prog) { prog.hidden = false; prog.textContent = `正在后台翻译整集（0 / ${totalCues} 句）`; }
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < pendingStarts.length) {
+          if (podcastPretranslateStop || !activePodcast || activePodcast.id !== podId) break;
+          const startIdx = pendingStarts[cursor++];
+          let res = null;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/translate`, {
+                method: 'POST',
+                body: { targetLang, startIndex: startIdx, batchSize: CHUNK },
+              });
+              break;
+            } catch (e) {
+              if (attempt === 1) throw e;
+            }
+          }
+          if (!res || !activePodcast || activePodcast.id !== podId) break;
+          activePodcast = res.podcast;
+          activePodcastCues = res.cues || [];
+          activePodcastVocab = res.vocabMatch;
+          const doneCues = totalCues - (Number(res.remaining) || 0);
+          if (prog) prog.textContent = `正在后台翻译整集（${doneCues} / ${totalCues} 句）`;
+          refresh(false);
+        }
+      };
+      await Promise.all([worker(), worker()]);
+      refresh(true);
+    } catch (err) {
+      toast(err.message || '整集预翻译中断');
+    } finally {
+      podcastPretranslateRunning = false;
+      podcastPretranslateStop = false;
+      if (prog) setTimeout(() => { if (!podcastPretranslateRunning) prog.hidden = true; }, 2500);
+    }
+  }
+
+  /* ---------------- Auto hand-off: after opening an episode in Apple Podcasts to fetch its
+   *                  transcript, take over automatically once it plays and the transcript is in. ---------------- */
+  let pendingHandoff = null;
+  let handoffTimer = null;
+
+  function stopHandoff() {
+    pendingHandoff = null;
+    clearInterval(handoffTimer);
+    handoffTimer = null;
+  }
+
+  function startHandoff(trackId) {
+    if (!trackId) return;
+    stopHandoff();
+    pendingHandoff = { trackId: String(trackId), since: Date.now() };
+    handoffTimer = setInterval(checkHandoff, 2000);
+  }
+
+  async function checkHandoff() {
+    if (!pendingHandoff) return stopHandoff();
+    if (Date.now() - pendingHandoff.since > 10 * 60 * 1000) return stopHandoff();
+    let ep = null;
+    try { ep = (await apiJson('/api/media/podcasts/apple-now')).episode; } catch { return; }
+    if (!pendingHandoff || !ep || ep.trackId !== pendingHandoff.trackId || !ep.playing || !ep.hasTranscript) return;
+    stopHandoff();
+    try { await apiJson('/api/media/activate-app', { method: 'POST', body: {} }); } catch {}
+    if (activeChannel !== 'podcast') setChannel('podcast');
+    const ok = await takeOverFromApple();
+    if (ok) toast('已从 Apple 播客自动接管 ✓');
+  }
   function fmtClock(sec) {
     const s = Math.max(0, Math.floor(Number(sec) || 0));
     const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
@@ -2189,8 +2232,9 @@
   }
 
   async function takeOverFromApple() {
-    if (appleTakeoverBusy) return;
+    if (appleTakeoverBusy) return false;
     appleTakeoverBusy = true;
+    let ok = false;
     const btn = $('#btn-apple-takeover');
     if (btn) { btn.disabled = true; btn.textContent = '接管中…'; }
     try {
@@ -2213,12 +2257,14 @@
       }
       appleNowState = null;
       renderAppleNowBar();
+      ok = true;
     } catch (err) {
       toast(err.message || '接管失败');
     } finally {
       appleTakeoverBusy = false;
       if (btn) { btn.disabled = false; btn.textContent = '在这里继续听'; }
     }
+    return ok;
   }
 
   function init(bridge) {
@@ -2227,6 +2273,15 @@
     bindGlobalDropZone();
     connectDesktopLiveEvents();
     $('#btn-apple-takeover')?.addEventListener('click', takeOverFromApple);
+    const autoChk = $('#chk-podcast-auto-pretranslate');
+    if (autoChk) {
+      autoChk.checked = autoPretranslateEnabled();
+      autoChk.addEventListener('change', () => {
+        try { window.Store && window.Store.write(AUTO_PRETRANSLATE_KEY, autoChk.checked); } catch {}
+        if (autoChk.checked) maybeAutoPretranslate();
+        else podcastPretranslateStop = true;
+      });
+    }
     const podAudio = $('#podcast-audio');
     podAudio?.addEventListener('play', () => { renderAppleNowBar(); applyKaraoke(); });
     podAudio?.addEventListener('pause', () => { renderAppleNowBar(); applyKaraoke(); });

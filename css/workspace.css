@@ -364,7 +364,13 @@ body.layout-editing .app .topbar .topbar-center:not(:has(.topbar-item:not(.modul
   color: var(--ink); text-align: left; font: 500 12.5px/1.4 var(--font); text-decoration: none; cursor: pointer;
   transition: background-color .14s ease;
 }
+.workspace-settings-panel > .settings-check {
+  display: flex; align-items: center; gap: 7px; padding: 9px 12px; border-radius: 9px;
+  color: var(--ink); font: 500 12.5px/1.4 var(--font); cursor: pointer; transition: background-color .14s ease;
+}
+.workspace-settings-panel > .settings-check input { margin: 0; accent-color: var(--accent); }
 .workspace-settings-panel > :is(button, a):hover,
+.workspace-settings-panel > .settings-check:hover,
 .wallpaper-palette > summary:hover,
 .preset-reminders-fold > summary:hover,
 .plan-config-fold > summary:hover,
