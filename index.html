@@ -356,6 +356,13 @@ if (window.GuestWorkspace?.selected()) {
               🎵 本地音频/字幕
             </label>
           </div>
+          <div id="apple-now-bar" style="display:none;align-items:center;gap:10px;margin:8px 0;padding:10px 12px;border-radius:14px;background:rgba(61,124,240,0.08);border:1px solid rgba(61,124,240,0.18)">
+            <div style="flex:1;min-width:0">
+              <div id="apple-now-label" style="font-size:11.5px;color:var(--ink-soft)">Apple 播客正在播放</div>
+              <div id="apple-now-title" style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+            </div>
+            <button id="btn-apple-takeover" class="btn small primary" type="button" style="flex-shrink:0">在这里继续听</button>
+          </div>
           <div id="podcast-list" class="media-list"></div>
           <div id="podcast-player-deck" class="media-deck" hidden>
             <div class="media-deck-head">
@@ -1072,7 +1079,7 @@ if (window.GuestWorkspace?.selected()) {
 <script src="js/model-settings.js?v=20261206g"></script>
 <script src="js/speech-settings.js?v=20261120b"></script>
 <script src="js/local-google.js?v=20261123-local-google"></script>
-<script src="js/media-channels.js?v=20261207a"></script>
+<script src="js/media-channels.js?v=20261207b"></script>
 <script src="js/pet-studio.js?v=20261206f"></script>
 <script src="js/app.js?v=20261206r"></script>
 <script src="js/support.js?v=20260814a"></script>

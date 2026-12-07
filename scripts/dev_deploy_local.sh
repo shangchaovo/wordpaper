@@ -17,6 +17,9 @@ done
 if [ ! -x "$PAYLOAD/bin/shazam-align" ] || [ scripts/shazam-align.swift -nt "$PAYLOAD/bin/shazam-align" ]; then
   swiftc -O scripts/shazam-align.swift -o "$PAYLOAD/bin/shazam-align"
 fi
+if [ ! -x "$PAYLOAD/bin/media-pause" ] || [ scripts/media-pause.swift -nt "$PAYLOAD/bin/media-pause" ]; then
+  swiftc -O scripts/media-pause.swift -o "$PAYLOAD/bin/media-pause"
+fi
 osascript -e 'tell application "WordPaper" to quit' >/dev/null 2>&1 || true
 sleep 1
 pkill -f '/Applications/WordPaper\.app/Contents/(MacOS|Resources)' >/dev/null 2>&1 || true

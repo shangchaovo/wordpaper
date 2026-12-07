@@ -39,6 +39,9 @@
   let podcastAlignQueued = false;
   let podcastLastAlignAt = 0;
   let desktopSse = null;
+  let appleNowTimer = null;
+  let appleNowState = null;
+  let appleTakeoverBusy = false;
   let lastLiveHeartbeatAt = 0;
   let lastLiveThemeSig = '';
   let lastPodcastActionSeq = 0;
@@ -138,7 +141,7 @@
     if (importBtn) importBtn.hidden = ch !== 'words';
 
     if (ch === 'novel') loadNovels();
-    if (ch === 'podcast') loadPodcasts();
+    if (ch === 'podcast') { loadPodcasts(); pollAppleNow(); }
     if (ch !== 'podcast' && podcastLiveActive) {
       const audio = $('#podcast-audio');
       if (audio && !audio.paused) audio.pause();
@@ -2072,11 +2075,91 @@
     });
   }
 
+  /* ---------------- Follow / take over Apple Podcasts playback ---------------- */
+  function fmtClock(sec) {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+    const pad = n => String(n).padStart(2, '0');
+    return h ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+  }
+
+  function renderAppleNowBar() {
+    const bar = $('#apple-now-bar');
+    if (!bar) return;
+    const ep = appleNowState;
+    const audio = $('#podcast-audio');
+    const wpPlaying = Boolean(audio && !audio.paused && !audio.ended);
+    // Show while Apple Podcasts plays; if paused, show for 15 minutes unless WordPaper already has that episode open.
+    const recent = ep && (ep.playing || (Date.now() - ep.lastPlayedAt) < 15 * 60 * 1000);
+    const sameAsActive = ep && activePodcast && ep.trackId && activePodcast.trackId === ep.trackId;
+    const show = Boolean(ep && recent && !wpPlaying && (ep.playing || !sameAsActive));
+    bar.style.display = show ? 'flex' : 'none';
+    if (!show) return;
+    $('#apple-now-label').textContent = ep.playing
+      ? `Apple 播客正在播放 · ${fmtClock(ep.position)}`
+      : `Apple 播客上次听到 ${fmtClock(ep.position)}`;
+    $('#apple-now-title').textContent = ep.title || '';
+  }
+
+  async function pollAppleNow() {
+    if (activeChannel !== 'podcast' || document.hidden) return;
+    try {
+      const res = await apiJson('/api/media/podcasts/apple-now');
+      appleNowState = res && res.episode ? res.episode : null;
+    } catch { appleNowState = null; }
+    renderAppleNowBar();
+  }
+
+  function startAppleNowPolling() {
+    if (appleNowTimer) return;
+    pollAppleNow();
+    appleNowTimer = setInterval(pollAppleNow, 3000);
+  }
+
+  async function takeOverFromApple() {
+    if (appleTakeoverBusy) return;
+    appleTakeoverBusy = true;
+    const btn = $('#btn-apple-takeover');
+    if (btn) { btn.disabled = true; btn.textContent = '接管中…'; }
+    try {
+      const res = await apiJson('/api/media/podcasts/apple-takeover', {
+        method: 'POST',
+        body: { vocabLibrary: currentVocabLibrary(), targetLang: $('#sel-podcast-lang')?.value || 'zh' },
+      });
+      if (res.permissionRequired) { toast('需要「完全磁盘访问权限」才能接管 Apple 播客'); return; }
+      await loadPodcasts();
+      await selectPodcast(res.podcastId);
+      const audio = $('#podcast-audio');
+      if (audio && activePodcast && activePodcast.hasAudio) {
+        const startAt = Math.max(0, Number(res.startAt) || 0);
+        const go = () => {
+          try { audio.currentTime = startAt; } catch {}
+          audio.play().catch(() => {});
+        };
+        if (audio.readyState >= 1) go();
+        else audio.addEventListener('loadedmetadata', go, { once: true });
+      }
+      appleNowState = null;
+      renderAppleNowBar();
+    } catch (err) {
+      toast(err.message || '接管失败');
+    } finally {
+      appleTakeoverBusy = false;
+      if (btn) { btn.disabled = false; btn.textContent = '在这里继续听'; }
+    }
+  }
+
   function init(bridge) {
     appBridge = bridge;
     bindEvents();
     bindGlobalDropZone();
     connectDesktopLiveEvents();
+    $('#btn-apple-takeover')?.addEventListener('click', takeOverFromApple);
+    const podAudio = $('#podcast-audio');
+    podAudio?.addEventListener('play', renderAppleNowBar);
+    podAudio?.addEventListener('pause', renderAppleNowBar);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) pollAppleNow(); });
+    startAppleNowPolling();
   }
 
   window.MediaChannels = {
