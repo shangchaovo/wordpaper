@@ -17,7 +17,7 @@ process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
 const appPath = path.join(tmp, 'fakeRes', 'WordPaper.app');
 const resPath = path.join(appPath, 'Contents', 'Resources');
 fs.mkdirSync(resPath, { recursive: true });
-for (const f of ['server.js', 'companion.js', 'package.json', 'index.html', 'login.html', 'connect.html', 'pet-chat.html', 'pet-sentence.html']) {
+for (const f of ['server.js', 'companion.js', 'package.json', 'index.html', 'login.html', 'connect.html', 'pet-chat.html', 'pet-sentence.html', 'desktop-live-wallpaper.html']) {
   fs.writeFileSync(path.join(resPath, f), 'stale-' + f);
 }
 fs.writeFileSync(path.join(resPath, 'VERSION'), '2.2.3');
@@ -28,7 +28,7 @@ fs.writeFileSync(path.join(resPath, 'js', 'app.js'), 'stale');
 // ── Fake mounted DMG contents: dmgMount/WordPaper.app/Contents/Resources (v2.3.0) ──
 const mountRes = path.join(tmp, 'dmgMount', 'WordPaper.app', 'Contents', 'Resources');
 fs.mkdirSync(mountRes, { recursive: true });
-for (const f of ['server.js', 'companion.js', 'package.json', 'index.html', 'login.html', 'connect.html', 'pet-chat.html', 'pet-sentence.html']) {
+for (const f of ['server.js', 'companion.js', 'package.json', 'index.html', 'login.html', 'connect.html', 'pet-chat.html', 'pet-sentence.html', 'desktop-live-wallpaper.html']) {
   fs.writeFileSync(path.join(mountRes, f), 'new-' + f);
 }
 fs.writeFileSync(path.join(mountRes, 'VERSION'), '2.3.0');
@@ -36,17 +36,23 @@ for (const d of ['lib', 'css', 'js', 'data', 'assets']) fs.mkdirSync(path.join(m
 fs.writeFileSync(path.join(mountRes, 'lib', 'updater.js'), '// new');
 fs.writeFileSync(path.join(mountRes, 'js', 'app.js'), '// new');
 
-const bundleFiles = { 'MacOS/launcher.sh': '#!/bin/bash\necho new', 'MacOS/WordPaper': 'new native application', 'Info.plist': 'new plist' };
+const bundleFiles = {
+  'MacOS/launcher.sh': '#!/bin/bash\necho new',
+  'MacOS/WordPaper': 'new native application',
+  'Info.plist': 'new plist',
+  'Resources/bin/shazam-align': 'new universal shazam-align',
+  'Resources/bin/media-pause': 'new universal media-pause',
+};
 for (const [rel, body] of Object.entries(bundleFiles)) {
   const target = path.join(mountRes, '..', rel);
   fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, body);
-  if (rel.startsWith('MacOS/')) fs.chmodSync(target, 0o755);
+  if (rel.startsWith('MacOS/') || rel.startsWith('Resources/bin/')) fs.chmodSync(target, 0o755);
 }
 fs.writeFileSync(path.join(mountRes, 'assets', 'favicon-32.png'), 'new favicon');
 // Manifest: per-file digests of the NEW payload (as package_app.py generates).
 const digest = p => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
 const manifest = { version: '2.2.3', files: {} };
-for (const rel of ['server.js', 'companion.js', 'package.json', 'index.html', 'login.html', 'connect.html', 'lib/updater.js', 'js/app.js']) {
+for (const rel of ['server.js', 'companion.js', 'package.json', 'index.html', 'login.html', 'connect.html', 'pet-chat.html', 'pet-sentence.html', 'desktop-live-wallpaper.html', 'lib/updater.js', 'js/app.js']) {
   manifest.files[rel] = digest(path.join(mountRes, rel));
 }
 manifest.bundleFiles = Object.fromEntries(Object.keys(bundleFiles).map(rel => [rel, digest(path.join(mountRes, '..', rel))]));
@@ -152,8 +158,9 @@ const destPath = path.join(tmp, 'fake.dmg');
     try { newManifest = JSON.parse(fs.readFileSync(path.join(resPath, 'RELEASE_SHA256.json'), 'utf8')); } catch {}
     check('RELEASE_SHA256.json 同步成功', newManifest && newManifest.version === '2.3.0' && JSON.stringify(newManifest.files) === JSON.stringify(manifest.files));
     check('网页图标随更新安装', fs.readFileSync(path.join(resPath, 'assets/favicon-32.png'), 'utf8') === 'new favicon');
-    check('原生程序、启动器与 Info.plist 随更新安装', Object.entries(bundleFiles).every(([rel, body]) => fs.readFileSync(path.join(resPath, '..', rel), 'utf8') === body));
-    check('原生程序保留执行权限', (fs.statSync(path.join(resPath, '..', 'MacOS/WordPaper')).mode & 0o777) === 0o755);
+    check('实时桌面壁纸页随更新安装', fs.readFileSync(path.join(resPath, 'desktop-live-wallpaper.html'), 'utf8') === 'new-desktop-live-wallpaper.html');
+    check('原生程序、启动器、辅助工具与 Info.plist 随更新安装', Object.entries(bundleFiles).every(([rel, body]) => fs.readFileSync(path.join(resPath, '..', rel), 'utf8') === body));
+    check('原生程序与辅助工具保留执行权限', ['MacOS/WordPaper', 'Resources/bin/shazam-align', 'Resources/bin/media-pause'].every(rel => (fs.statSync(path.join(resPath, '..', rel)).mode & 0o777) === 0o755));
     fs.writeFileSync(path.join(resPath, 'VERSION'), '2.2.3');
     fs.writeFileSync(path.join(resPath, 'server.js'), 'old server');
     fs.writeFileSync(path.join(resPath, 'js', 'app.js'), 'old client');

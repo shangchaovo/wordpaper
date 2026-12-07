@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'codex/wordpaper-cloud-candidate-*']
+    branches: [main, 'feat/*', 'codex/wordpaper-cloud-candidate-*']
   pull_request:
   workflow_dispatch:
 
@@ -33,8 +33,14 @@ jobs:
           node --check server.js
           node --check companion.js
           for f in js/*.js; do node --check "$f"; done
+          while IFS= read -r -d '' f; do node --check "$f"; done < <(find lib -name '*.js' -print0)
       - name: Test suite
         run: npm test
+      - name: Media channels, Pet Studio, and Patrick reminder tests
+        run: |
+          node scripts/test_media_channels.js
+          node scripts/test_pet_studio.js
+          node scripts/test_patrick_reminders.js
       - name: WeChat account and learning regression tests
         run: |
           node scripts/test_wechat_mini.js

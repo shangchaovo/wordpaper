@@ -236,7 +236,9 @@ require_native_workspace() {
 # Stop only the verified bundle processes bound to this service chain. A Slim
 # app may use cached/system Node, so inspect cwd instead of executable paths.
 bundle_process() {
-  lsof -a -p "$1" -d cwd -Fn 2>/dev/null | grep -q "WordPaper.app/Contents/Resources"
+  local cwd_out
+  cwd_out="$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null)"
+  printf '%s\n' "$cwd_out" | grep -q "WordPaper.app/Contents/Resources" || printf '%s\n' "$cwd_out" | grep -Fxq "n$RES"
 }
 # macOS can report an interface-scoped socket as *:port. Probe the address
 # Node will bind, then prefer its exact IPv4 owner over coexisting wildcards.

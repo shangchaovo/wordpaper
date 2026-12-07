@@ -5070,6 +5070,7 @@ function stopLiveWallpaperWindow() {
 
 function startLiveWallpaperWindow() {
   if (!isMac) return { ok: false, error: 'not mac' };
+  if (process.env.WORDPAPER_TEST_MODE === '1' || CFG.autoSetWallpaper === false) return { ok: false, skipped: true };
   if (liveWallpaperChild) {
     let alive = false;
     try { process.kill(liveWallpaperChild.pid, 0); alive = true; } catch {}
@@ -7326,7 +7327,11 @@ function serveStatic(req, res, pathname) {
     && !segments.some(segment => segment === '.' || segment === '..' || segment.startsWith('.'));
   if (!direct && !allowed) { res.writeHead(404); res.end('Not Found'); return; }
   // Keep new pages inside a directory copied by already-released updaters.
-  const pagePath = decoded === '/pet-voices.html' ? 'assets/pet-voices.html' : segments[0];
+  const pagePath = decoded === '/pet-voices.html'
+    ? 'assets/pet-voices.html'
+    : (decoded === '/desktop-live-wallpaper.html' && !fs.existsSync(path.join(ROOT, 'desktop-live-wallpaper.html'))
+      ? 'assets/desktop-live-wallpaper.html'
+      : segments[0]);
   const file = direct ? path.resolve(ROOT, pagePath) : path.resolve(ROOT, '.' + decoded);
   const allowedRoot = direct ? ROOT : path.resolve(ROOT, segments[0]);
   const rootPage = direct ? path.join(ROOT, pagePath) : null;

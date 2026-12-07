@@ -107,6 +107,7 @@ updater.applyUpdate=async(current,target)=>{
            'WORDPAPER_COMPANION_PORT': str(comp), 'WORDPAPER_COMPANION_AUTOSTART': '0',
            'WORDPAPER_COMPANION_SILENT': '1', 'WORDPAPER_TEST_MODE': '1', 'NODE_ENV': 'test',
            'WORDPAPER_NATIVE_UI': '1', 'WORDPAPER_NATIVE_READY_FILE': str(ready),
+           'WORDPAPER_PAYLOAD_DIR': str(temp / 'isolated-payload'),
            'WP_LAUNCH_UPDATE_CONTROL': str(control),
            'TMPDIR': str(scratch), 'NODE_OPTIONS': '--require=' + str(preload), 'WP_LAUNCH_TEST_ROOT': str(res)}
     for key in ['PORT', 'WORDPAPER_WEB_ORIGIN', 'WORDPAPER_SELFTEST', 'WORDPAPER_SKIP_COMPANION', 'WORDPAPER_FORCE_DOWNLOAD']:

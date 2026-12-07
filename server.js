@@ -1070,6 +1070,10 @@ function safeStaticPath(pathname) {
   if (decoded === '/connect.html') return path.join(ROOT, 'connect.html');
   if (decoded === '/pet-sentence.html') return path.join(ROOT, 'pet-sentence.html');
   if (decoded === '/pet-voices.html') return path.join(ROOT, 'assets', 'pet-voices.html');
+  if (decoded === '/desktop-live-wallpaper.html') {
+    const rootLive = path.join(ROOT, 'desktop-live-wallpaper.html');
+    return fs.existsSync(rootLive) ? rootLive : path.join(ROOT, 'assets', 'desktop-live-wallpaper.html');
+  }
 
   const segments = decoded.split('/').filter(Boolean);
   if (segments.length < 2 || segments.some(segment => segment === '.' || segment === '..' || segment.startsWith('.'))) return null;
@@ -1201,6 +1205,9 @@ async function proxyToCompanion(req, res, session) {
       if (sseRequest) {
         responseHeaders['Connection'] = 'keep-alive';
         responseHeaders['X-Accel-Buffering'] = 'no';
+      }
+      if (response.headers['content-length'] && !sseRequest) {
+        responseHeaders['Content-Length'] = response.headers['content-length'];
       }
       if (audioRequest) for (const name of ['content-length','content-range','accept-ranges']) {
         if (response.headers[name]) responseHeaders[name] = response.headers[name];

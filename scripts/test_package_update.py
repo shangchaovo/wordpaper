@@ -53,7 +53,12 @@ with tempfile.TemporaryDirectory(prefix='wordpaper-package-update-') as folder:
     for name, digest in manifest['bundleFiles'].items():
         assert hashlib.sha256((source / 'Contents' / name).read_bytes()).hexdigest() == digest
     assert {'arm64', 'x86_64'} <= set(run(['lipo', '-archs', source / 'Contents/MacOS/WordPaper']).split())
-    print('PASS built app contains assets, complete manifest and universal stub', flush=True)
+    for helper in ('shazam-align', 'media-pause'):
+        assert {'arm64', 'x86_64'} <= set(run(['lipo', '-archs', res / 'bin' / helper]).split())
+        assert {'arm64', 'x86_64'} <= set(run(['lipo', '-archs', res / 'lib/native-bin' / helper]).split())
+    assert (res / 'desktop-live-wallpaper.html').is_file()
+    assert (res / 'assets/desktop-live-wallpaper.html').is_file()
+    print('PASS built app contains assets, complete manifest and universal binaries', flush=True)
     dmg = args.candidate_dmg.resolve() if args.candidate_dmg else temp / 'candidate.dmg'
     if not args.candidate_dmg:
         run(['hdiutil', 'create', '-srcfolder', source.parent, '-fs', 'HFS+', '-format', 'UDZO', dmg])
@@ -126,7 +131,7 @@ u.applyUpdate(process.env.WP_PACKAGE_CURRENT,process.env.WP_PACKAGE_VERSION,()=>
         assert health['version'] == package.VERSION
         with opener.open(f'http://127.0.0.1:{port}/assets/favicon-32.png') as response:
             assert response.status == 200 and response.read() == (ROOT / 'assets/favicon-32.png').read_bytes()
-        for route, file in [('pet-voices.html', 'assets/pet-voices.html'), ('css/pet-voices.css', 'css/pet-voices.css'), ('js/pet-voices.js', 'js/pet-voices.js'),
+        for route, file in [('pet-voices.html', 'assets/pet-voices.html'), ('desktop-live-wallpaper.html', 'desktop-live-wallpaper.html'), ('css/pet-voices.css', 'css/pet-voices.css'), ('js/pet-voices.js', 'js/pet-voices.js'),
                             ('css/library.css', 'css/library.css'), ('js/learning-activity.js', 'js/learning-activity.js'), ('js/srs-policy.js', 'js/srs-policy.js')]:
             with opener.open(f'http://127.0.0.1:{port}/' + route) as response:
                 assert response.status == 200 and response.read() == (res / file).read_bytes()

@@ -122,7 +122,7 @@ def test_public(engine, base, temp):
         expect(page.locator('#import-modal')).to_be_hidden()
         canvas = page.locator('#preview-canvas')
         size = canvas.bounding_box()
-        canvas.click(position={'x': size['width'] * .5, 'y': size['height'] * .36})
+        canvas.click(position={'x': size['width'] * .5, 'y': size['height'] * .5})
         expect(page.locator('#selected-word-label')).to_have_text('guest-only')
         page.locator('#btn-guest-remember').click()
         expect(page.locator('#btn-guest-remember')).to_be_disabled()

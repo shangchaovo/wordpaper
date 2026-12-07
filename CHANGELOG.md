@@ -3,6 +3,16 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.0] - 2026-12-07
+
+### 三频道实时动态壁纸、Apple 播客 ShazamKit 对齐、像素派大星耳机伴听与桌宠工坊
+
+- **三频道液态玻璃工作台**：顶部一键切换「每日单词 · 双语小说 · Apple 播客听力」三频道，支持 Liquid Glass 液态玻璃与 Dark Liquid 暗夜墨璃主题；底层单 `WKWebView`（`desktop-live-wallpaper.html`）统一驱动多显示器动态桌面壁纸，5K 屏闲置 0% CPU、内存控制在 ~210 MB。
+- **Apple 播客原生接管与 `ShazamKit` 动态广告对齐**：只读扫描本机 Apple Podcasts `MTLibrary.sqlite` 与官方缓存 `.ttml` 词级时间轴；未缓存单集通过 `podcasts://` 深链唤起并在字幕落盘后由 `bin/media-pause` 自动静音接管续播。内置 Universal 双架构 `bin/shazam-align`（Apple `ShazamKit` 声学指纹子进程）配合 302 CDN 地址钉选，实现 `±0.02s` 动态插播广告（DAI）实时对齐与逐词卡拉 OK 高亮。
+- **Apple Books / EPUB 双语小说壁纸**：支持扫描无 DRM Apple Books 书库或拖入本地 `.epub` / `.txt`（内置可视化完全磁盘访问权限并排拖拽引导），自动统计并高亮当前词书变形词命中，支持单页与全书连续 AI 双语预翻译，桌面 `DWNovelDockView` 悬浮条 `< 2ms` 零延迟翻页。
+- **原装像素派大星坐姿耳机形态、定时提醒与桌宠工坊**：播放播客期间派大星自动切换盘坐 `4×4` 像素录音棚耳机姿态与 `DWPodSubView` 双语逐词字幕卡（支持即时暂停/续播与折叠），并自动挂起艾宾浩斯弹题避免打断听力；新增定时提醒气泡去重播报与 `#pet-studio-modal` 桌宠工坊（支持导入自定义 Sprite Sheet、编排动作连招、调整督学阈值与导入导出 JSON 精灵包）。
+- **打包、应用内自更新与 CI/CD 自动化发布**：`package_app.py` 与 `lib/updater.js` 同步纳入 `desktop-live-wallpaper.html` 及双架构 Universal 原生辅助程序 `shazam-align` / `media-pause`（同时向后兼容 `2.6.2+` 旧版更新器一键平滑升级）；启动器统一以 `scripts/macos-launcher.sh` 为唯一真源；新增 `.github/workflows/release-macos.yml` 标签触发（`companion-v*`）自动构建校验并发布三款 macOS DMG 与 `SHA256SUMS.txt`。
+
 ## [2.6.12] - 2026-11-24
 
 - Mac 第一次打开即提供 Google、GitHub、邮箱和游客入口。两台 Mac 登录同一个云账号即可同步词库和学习记录。

@@ -2063,7 +2063,8 @@
           const tok = window.Store && window.Store.csrfToken && window.Store.csrfToken();
           if (tok) headers['X-CSRF-Token'] = tok;
         } catch {}
-        await fetch('desktop-live-canvas.php', { method: 'POST', headers, body: blob });
+        const res = await fetch('desktop-live-canvas.php', { method: 'POST', headers, body: blob });
+        await res.text();
       } catch {}
       finally {
         liveCanvasUploading = false;
@@ -2073,7 +2074,7 @@
   }
 
   function scheduleUnifiedLiveDesktop(sel, immediate = false) {
-    if (!sel || window.Store?.isGuest?.()) return;
+    if (!sel || !companionUp || window.Store?.isGuest?.()) return;
     const ch = (window.MediaChannels && window.MediaChannels.getActiveChannel && window.MediaChannels.getActiveChannel()) || 'words';
     if (ch === 'podcast') {
       if (window.MediaChannels && window.MediaChannels.syncLiveTheme) window.MediaChannels.syncLiveTheme();
@@ -2081,6 +2082,7 @@
     }
     const isDragging = Boolean(dragHl);
     const runPush = () => {
+      if (!companionUp || window.Store?.isGuest?.()) return;
       const activeCh = (window.MediaChannels && window.MediaChannels.getActiveChannel && window.MediaChannels.getActiveChannel()) || 'words';
       if (activeCh === 'podcast') {
         if (window.MediaChannels && window.MediaChannels.syncLiveTheme) window.MediaChannels.syncLiveTheme();
@@ -2147,7 +2149,9 @@
         const tok = window.Store && window.Store.csrfToken && window.Store.csrfToken();
         if (tok) headers['X-CSRF-Token'] = tok;
       } catch {}
-      fetch('desktop-live-podcast.php', { method: 'POST', headers, body: JSON.stringify(payload) }).catch(() => {});
+      fetch('desktop-live-podcast.php', { method: 'POST', headers, body: JSON.stringify(payload) })
+        .then(r => r.text())
+        .catch(() => {});
       pushLiveCanvasBinary(isDragging);
     };
 
@@ -3224,6 +3228,7 @@
       if (j && j.available === false) {
         petOn = false;
         companionUp = false;
+        window.MediaChannels?.notifyCompanionState?.(false);
         petSyncedSel = null;
         const isPublic = j.mode === 'public';
         // 公网部署 → 引导下载独立版;本机局域网其它设备(手机等)→ 提示回 Mac 本机打开。
@@ -3251,6 +3256,7 @@
       const running = !!(j && (j.config || j.companion));
       const wasRunning = companionUp;
       companionUp = running;
+      window.MediaChannels?.notifyCompanionState?.(running);
       companionAction = running ? 'control' : 'start';
       if (running) {
         if (btn) { btn.textContent = '桌面伴侣运行中'; btn.disabled = true; }
@@ -3258,6 +3264,13 @@
         if (topBtn) { topBtn.textContent = '桌面宠物已开启'; topBtn.disabled = true; }
         syncPetControls(j);
         if (!quiet || !wasRunning) { syncCompanionLearningContext(); syncPetCurrent(); }
+        if (!wasRunning && lastSel) {
+          const triggerInitialLiveSync = () => {
+            setTimeout(() => { if (companionUp && lastSel) scheduleUnifiedLiveDesktop(lastSel, false); }, 1600);
+          };
+          if (document.readyState === 'complete') triggerInitialLiveSync();
+          else window.addEventListener('load', triggerInitialLiveSync, { once: true });
+        }
       } else {
         petOn = false;
         petSyncedSel = null;
@@ -3270,6 +3283,7 @@
       // 此时桌面上没有可控制的对象,正确动作是引导下载独立 App,而不是"启动"。
       // 本机 8770 的 status.json 始终返回 JSON,不会走到这个分支。
       companionUp = false;
+      window.MediaChannels?.notifyCompanionState?.(false);
       petSyncedSel = null;
       companionAction = 'download';
       if (btn) { btn.textContent = '下载 Mac 桌面伴侣'; btn.disabled = false; }
@@ -4151,6 +4165,7 @@
     if (window.MediaChannels) {
       window.MediaChannels.init({
         toast,
+        isCompanionUp: () => companionUp,
         getLibrary: () => settings && settings.library,
         getWallpaperStyle: () => {
           const lib = LIBRARIES.find(l => l.id === (settings && settings.library));

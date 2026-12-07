@@ -39,6 +39,8 @@
   let podcastAlignQueued = false;
   let podcastLastAlignAt = 0;
   let desktopSse = null;
+  let desktopSseTimer = 0;
+  let companionReady = false;
   let appleNowTimer = null;
   let appleNowState = null;
   let appleTakeoverBusy = false;
@@ -140,8 +142,12 @@
     const importBtn = $('#btn-open-import');
     if (importBtn) importBtn.hidden = ch !== 'words';
 
-    if (ch === 'novel') loadNovels();
-    if (ch === 'podcast') { loadPodcasts(); pollAppleNow(); }
+    if (ch === 'novel') { connectDesktopLiveEvents(); loadNovels(); }
+    if (ch === 'podcast') { connectDesktopLiveEvents(); loadPodcasts(); pollAppleNow(); }
+    if (ch === 'words' && !podcastLiveActive && desktopSse) {
+      try { desktopSse.close(); } catch {}
+      desktopSse = null;
+    }
     if (ch !== 'podcast' && podcastLiveActive) {
       const audio = $('#podcast-audio');
       if (audio && !audio.paused) audio.pause();
@@ -1106,7 +1112,12 @@
     }
   }
 
+  function isCompanionOnline() {
+    return companionReady && !(window.Store && window.Store.isGuest && window.Store.isGuest());
+  }
+
   async function seedPodcastActionSeq() {
+    if (!isCompanionOnline()) return;
     try {
       const r = await fetch('desktop-live-podcast-action.json', { cache: 'no-store' });
       if (!r.ok) return;
@@ -1155,14 +1166,16 @@
   }
 
   function connectDesktopLiveEvents() {
-    if (desktopSse) return;
+    if (desktopSse || !isCompanionOnline()) return;
+    if (activeChannel !== 'novel' && activeChannel !== 'podcast' && !podcastLiveActive) return;
     try {
       desktopSse = new EventSource('desktop-live-events');
       desktopSse.onerror = () => {
         if (desktopSse && desktopSse.readyState === 2) {
           try { desktopSse.close(); } catch {}
           desktopSse = null;
-          setTimeout(connectDesktopLiveEvents, 1500);
+          clearTimeout(desktopSseTimer);
+          if (isCompanionOnline()) desktopSseTimer = setTimeout(connectDesktopLiveEvents, 1500);
         }
       };
       desktopSse.addEventListener('novel-page', (ev) => {
@@ -1197,6 +1210,7 @@
       return;
     }
     podcastLiveActive = true;
+    connectDesktopLiveEvents();
     updateLiveDesktopButtonUI();
     startPodcastActionPoller();
     const audio = $('#podcast-audio');
@@ -1251,11 +1265,12 @@
     podcastLiveActive = false;
     updateLiveDesktopButtonUI();
     try {
-      await fetch('desktop-live-podcast.php', {
+      const r = await fetch('desktop-live-podcast.php', {
         method: 'POST',
         headers: csrfHeaders(true),
         body: JSON.stringify({ active: false }),
       });
+      await r.text();
     } catch {}
   }
 
@@ -2296,12 +2311,32 @@
     return ok;
   }
 
+  function notifyCompanionState(up) {
+    const next = Boolean(up) && !(window.Store && window.Store.isGuest && window.Store.isGuest());
+    if (next === companionReady && (next ? Boolean(desktopSse || desktopSseTimer) : !desktopSse)) return;
+    companionReady = next;
+    clearTimeout(desktopSseTimer);
+    desktopSseTimer = 0;
+    if (!companionReady) {
+      if (desktopSse) {
+        try { desktopSse.close(); } catch {}
+        desktopSse = null;
+      }
+      return;
+    }
+    if (activeChannel === 'novel' || activeChannel === 'podcast' || podcastLiveActive) {
+      seedPodcastActionSeq();
+      connectDesktopLiveEvents();
+    }
+  }
+
   function init(bridge) {
     appBridge = bridge;
     bindEvents();
     bindGlobalDropZone();
-    seedPodcastActionSeq();
-    connectDesktopLiveEvents();
+    if (bridge && bridge.isCompanionUp && bridge.isCompanionUp()) {
+      notifyCompanionState(true);
+    }
     $('#btn-apple-takeover')?.addEventListener('click', takeOverFromApple);
     const autoChk = $('#chk-podcast-auto-pretranslate');
     if (autoChk) {
@@ -2327,5 +2362,6 @@
     openVocabModal,
     turnNovelPage,
     syncLiveTheme,
+    notifyCompanionState,
   };
 })();
