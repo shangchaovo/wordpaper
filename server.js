@@ -296,6 +296,7 @@ const COMPANION_METHODS = new Map([
   ['/desktop-live-podcast-action.json', new Set(['GET'])],
   ['/desktop-live-canvas.php', new Set(['POST'])],
   ['/desktop-live-canvas.png', new Set(['GET', 'HEAD'])],
+  ['/desktop-live-events', new Set(['GET'])],
   ['/pet-novel-page.php', new Set(['POST'])],
   ['/pet-novel-page.json', new Set(['GET'])],
   ['/pet-studio.json', new Set(['GET'])],
@@ -1172,27 +1173,41 @@ async function proxyToCompanion(req, res, session) {
   const body = ['GET', 'HEAD'].includes(req.method) ? Buffer.alloc(0) : await readBody(req, MAX_PROXY_BYTES);
   const endpoint = new URL(req.url, 'http://wordpaper.invalid').pathname;
   const audioRequest = endpoint === '/pet-voice-audio.php';
+  const sseRequest = endpoint === '/desktop-live-events';
   const gracefulWhenStopped = !['/ocr.php', '/set-wallpaper.php'].includes(endpoint);
   await new Promise(resolve => {
     const headers = { 'X-WordPaper-User-Id': String(session.user.id) };
     if (req.headers['content-type']) headers['Content-Type'] = req.headers['content-type'];
     if (audioRequest && req.headers.range) headers.Range = req.headers.range;
     if (body.length) headers['Content-Length'] = body.length;
-    const upstream = http.request({
+    const reqOpts = {
       host: '127.0.0.1', port: COMPANION_PORT, path: req.url,
-      method: req.method, headers, timeout: ['/pet-voice-preview.php', '/pet-sentence.php', '/pet-chat.php', '/pet-ask.php'].includes(endpoint) ? 65000 : 30000,
-    }, response => {
+      method: req.method, headers,
+    };
+    if (!sseRequest) {
+      reqOpts.timeout = ['/pet-voice-preview.php', '/pet-sentence.php', '/pet-chat.php', '/pet-ask.php'].includes(endpoint) ? 65000 : 30000;
+    }
+    const upstream = http.request(reqOpts, response => {
       const responseHeaders = {
         'Content-Type': response.headers['content-type'] || 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
       };
+      if (sseRequest) {
+        responseHeaders['Connection'] = 'keep-alive';
+        responseHeaders['X-Accel-Buffering'] = 'no';
+      }
       if (audioRequest) for (const name of ['content-length','content-range','accept-ranges']) {
         if (response.headers[name]) responseHeaders[name] = response.headers[name];
       }
       res.writeHead(response.statusCode || 502, responseHeaders);
+      if (sseRequest && res.flushHeaders) res.flushHeaders();
       response.pipe(res);
       response.on('end', resolve);
+      response.on('error', resolve);
     });
+    if (sseRequest) {
+      req.on('close', () => { try { upstream.destroy(); } catch {} resolve(); });
+    }
     upstream.on('error', () => { if (!res.headersSent) json(res, gracefulWhenStopped ? 200 : 503, { ok: false, companion: false }); resolve(); });
     upstream.on('timeout', () => { upstream.destroy(); if (!res.headersSent) json(res, gracefulWhenStopped ? 200 : 504, { ok: false, companion: false, error: '桌面伴侣响应超时' }); resolve(); });
     upstream.end(body);

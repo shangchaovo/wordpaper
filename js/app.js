@@ -1748,7 +1748,9 @@
       setDragState('');
       if (repaintFrame) { cancelAnimationFrame(repaintFrame); repaintFrame = 0; }
       disp.classList.remove('grabbing');
-      refresh(false);
+      lastUnifiedLiveSig = '';
+      if (lastSel) paintSelection(lastSel, 'words', '#preview-canvas', true);
+      else refresh(false);
       saveSettings();
       syncCompanionLearningContext();   // 布局变了,推给伴侣,壁纸重渲时保持这个位置
       toast(finishedKind === 'background' ? '背景取景已调整' : '位置已调整，点「复位布局」可还原');
@@ -2037,14 +2039,23 @@
   let lastUnifiedLiveSig = '';
   let liveCanvasUploading = false;
   let liveCanvasQueued = false;
+  let liveCanvasQueuedFast = false;
+  let lastDragLivePushAt = 0;
 
-  function pushLiveCanvasBinary() {
-    if (liveCanvasUploading) { liveCanvasQueued = true; return; }
-    const canvas = exportCanvas();
+  function pushLiveCanvasBinary(fastDrag = false) {
+    if (liveCanvasUploading) {
+      liveCanvasQueued = true;
+      liveCanvasQueuedFast = Boolean(fastDrag && liveCanvasQueuedFast);
+      return;
+    }
+    const maxW = fastDrag ? 1440 : 2560;
+    const canvas = exportCanvas(maxW);
     if (!canvas) return;
     liveCanvasUploading = true;
     liveCanvasQueued = false;
+    liveCanvasQueuedFast = false;
     canvas.toBlob(async (blob) => {
+      releaseCanvasMemory(canvas);
       try {
         if (!blob) return;
         const headers = { 'Content-Type': blob.type || 'image/jpeg' };
@@ -2056,27 +2067,29 @@
       } catch {}
       finally {
         liveCanvasUploading = false;
-        if (liveCanvasQueued) pushLiveCanvasBinary();
+        if (liveCanvasQueued) pushLiveCanvasBinary(liveCanvasQueuedFast);
       }
-    }, 'image/jpeg', 0.93);
+    }, 'image/jpeg', fastDrag ? 0.86 : 0.92);
   }
 
-  function scheduleUnifiedLiveDesktop(sel) {
+  function scheduleUnifiedLiveDesktop(sel, immediate = false) {
     if (!sel || window.Store?.isGuest?.()) return;
-    if (dragHl) return; // push cleanly on pointerup without flooding mid-drag
     const ch = (window.MediaChannels && window.MediaChannels.getActiveChannel && window.MediaChannels.getActiveChannel()) || 'words';
     if (ch === 'podcast') {
       if (window.MediaChannels && window.MediaChannels.syncLiveTheme) window.MediaChannels.syncLiveTheme();
       return;
     }
-    clearTimeout(liveDesktopPushTimer);
-    liveDesktopPushTimer = setTimeout(() => {
+    const isDragging = Boolean(dragHl);
+    const runPush = () => {
       const activeCh = (window.MediaChannels && window.MediaChannels.getActiveChannel && window.MediaChannels.getActiveChannel()) || 'words';
-      if (activeCh === 'podcast') return;
+      if (activeCh === 'podcast') {
+        if (window.MediaChannels && window.MediaChannels.syncLiveTheme) window.MediaChannels.syncLiveTheme();
+        return;
+      }
       const theme = THEMES[(settings && settings.theme) || 'liquid'] || THEMES.liquid;
       const lib = LIBRARIES.find(l => l.id === (settings && settings.library));
       const vocabLibraryLabel = (lib && (lib.shortName || lib.name)) || '词书';
-      const wpos = (settings && settings.pos && settings.pos.words) || {};
+      const ow = (settings && settings.offWords) || { x: 0, y: 0 };
       const payload = {
         active: true,
         channel: activeCh,
@@ -2086,8 +2099,8 @@
         bgPattern: (settings && settings.bgPattern) || 'soft',
         bgImage: (settings && settings.bgImage) || '',
         fontScale: Number(settings && settings.fontScale) || 1,
-        layoutOffsetX: Math.round(((Number(wpos.x != null ? wpos.x : 0.5) - 0.5) * 60) * 10) / 10,
-        layoutOffsetY: Math.round(((Number(wpos.y != null ? wpos.y : 0.5) - 0.5) * 50) * 10) / 10,
+        layoutOffsetX: Math.round(((Number(ow.x) || 0) * 60) * 10) / 10,
+        layoutOffsetY: Math.round(((Number(ow.y) || 0) * 50) * 10) / 10,
         vocabLibraryLabel,
       };
       if (activeCh === 'novel') {
@@ -2110,18 +2123,24 @@
             example: (settings && settings.showExample === false) ? '' : (w.example || ''),
           })),
           reminders: rems,
-          customText: (settings && settings.customText) || '',
+          customText: (settings && settings.custom && settings.custom.enabled && settings.custom.title) || '',
         };
       }
-      // Include layout/pos/fontScale/photo in signature so ANY drag or font size change uploads a fresh pixel-perfect frame!
+      // Track ALL real position/drag/typography/background keys so EVERY drag or style edit syncs immediately!
       const sig = JSON.stringify([
         payload.channel, payload.theme.name, payload.bgPattern, (payload.bgImage || '').length,
+        settings && settings.layout, settings && settings.size, settings && settings.wordsPerGroup,
         settings && settings.fontScale, settings && settings.fontWeight, settings && settings.fontStyle,
-        settings && settings.inkOverride, settings && settings.pos, settings && settings.bgImagePos,
-        settings && settings.bgImageZoom, settings && settings.showExample, settings && settings.showPhonetic,
+        settings && settings.letterSpacing, settings && settings.lineHeight, settings && settings.inkOverride,
+        settings && settings.offWords, settings && settings.offReminders,
+        settings && settings.anchorWords, settings && settings.anchorReminders,
+        settings && settings.custom,
+        settings && settings.bgImagePos, settings && settings.bgImageZoom,
+        settings && settings.showExample, settings && settings.showPhonetic,
+        settings && settings.showMeaning, settings && settings.showReminders,
         payload.novelData, payload.wordsData,
       ]);
-      if (sig === lastUnifiedLiveSig) return;
+      if (!immediate && sig === lastUnifiedLiveSig) return;
       lastUnifiedLiveSig = sig;
       const headers = { 'Content-Type': 'application/json' };
       try {
@@ -2129,12 +2148,33 @@
         if (tok) headers['X-CSRF-Token'] = tok;
       } catch {}
       fetch('desktop-live-podcast.php', { method: 'POST', headers, body: JSON.stringify(payload) }).catch(() => {});
-      pushLiveCanvasBinary();
-    }, 90);
+      pushLiveCanvasBinary(isDragging);
+    };
+
+    clearTimeout(liveDesktopPushTimer);
+    if (immediate) {
+      runPush();
+      return;
+    }
+    if (isDragging) {
+      const now = Date.now();
+      const wait = Math.max(0, 90 - (now - lastDragLivePushAt));
+      if (wait === 0) {
+        lastDragLivePushAt = now;
+        runPush();
+      } else {
+        liveDesktopPushTimer = setTimeout(() => {
+          lastDragLivePushAt = Date.now();
+          runPush();
+        }, wait);
+      }
+      return;
+    }
+    liveDesktopPushTimer = setTimeout(runPush, 35);
   }
 
   let lastPaint = null;
-  function paintSelection(sel, page, canvasSel) {
+  function paintSelection(sel, page, canvasSel, immediateLive = false) {
     const opts = renderOptions(sel, page, { hl: dragHl, selectedWordIndex });
     const disp = $(canvasSel);
     const playSwap = canvasSel === '#preview-canvas' && previewSwapPending ? startPreviewSwap(disp) : null;
@@ -2147,17 +2187,21 @@
     disp.dataset.wallpaperH = opts.height;
     const ctx = disp.getContext('2d');
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (canvasSel === '#preview-canvas') scheduleUnifiedLiveDesktop(sel);
     ctx.clearRect(0, 0, bw, bh);
     window.Render.draw(ctx, Object.assign(opts, { scale: bw / opts.width }));
     wordCells = opts.settings.wordCells || [];
     lastPaint = { sel, page };
+    if (canvasSel === '#preview-canvas') scheduleUnifiedLiveDesktop(sel, immediateLive);
     if (playSwap) playSwap();
   }
 
-  function exportCanvas() {
+  function exportCanvas(maxWidth) {
     if (!lastPaint) return null;
-    return window.Render.render(renderOptions(lastPaint.sel, lastPaint.page, { hl: null, selectedWordIndex: null }));
+    const opts = renderOptions(lastPaint.sel, lastPaint.page, { hl: null, selectedWordIndex: null });
+    if (maxWidth > 0 && opts.width > maxWidth) {
+      opts.scale = maxWidth / opts.width;
+    }
+    return window.Render.render(opts);
   }
 
   /* 只重画当前这组词（拖动、滑块）：不重新选词，也不刷新面板，一帧最多一次。 */
@@ -2991,6 +3035,8 @@
   let canvasPushTimer = null;
   function pushCurrentCanvasWallpaper() {
     if (Store.isGuest() || !companionReachable()) return;
+    lastUnifiedLiveSig = '';
+    if (lastSel) scheduleUnifiedLiveDesktop(lastSel, true);
     clearTimeout(canvasPushTimer);
     canvasPushTimer = setTimeout(async () => {
       const seq = ++canvasPushSeq;
@@ -3052,6 +3098,9 @@
     }
     const canvas = exportCanvas();
     if (!canvas) return;
+    // Immediately sync the live desktop layer too so the visible desktop reflects exact current drag/font/page!
+    lastUnifiedLiveSig = '';
+    if (lastSel) scheduleUnifiedLiveDesktop(lastSel, true);
     toast('正在把当前壁纸设到桌面…');
     const blob = await new Promise(res => canvas.toBlob(res, 'image/png'));
     releaseCanvasMemory(canvas);
@@ -4105,26 +4154,27 @@
         getLibrary: () => settings && settings.library,
         getWallpaperStyle: () => {
           const lib = LIBRARIES.find(l => l.id === (settings && settings.library));
-          const wpos = (settings && settings.pos && settings.pos.words) || {};
+          const ow = (settings && settings.offWords) || { x: 0, y: 0 };
           return {
             theme: THEMES[(settings && settings.theme) || 'liquid'] || THEMES.liquid,
             bgPattern: (settings && settings.bgPattern) || 'soft',
             bgImage: (settings && settings.bgImage) || '',
             fontScale: Number(settings && settings.fontScale) || 1,
-            layoutOffsetX: Math.round(((Number(wpos.x != null ? wpos.x : 0.5) - 0.5) * 60) * 10) / 10,
-            layoutOffsetY: Math.round(((Number(wpos.y != null ? wpos.y : 0.5) - 0.5) * 50) * 10) / 10,
+            layoutOffsetX: Math.round(((Number(ow.x) || 0) * 60) * 10) / 10,
+            layoutOffsetY: Math.round(((Number(ow.y) || 0) * 50) * 10) / 10,
             vocabLibraryLabel: (lib && (lib.shortName || lib.name)) || '词书',
           };
         },
         onChannelChange: () => {
           if (lastSel) {
-            paintSelection(lastSel, 'words', '#preview-canvas');
+            lastUnifiedLiveSig = '';
+            paintSelection(lastSel, 'words', '#preview-canvas', true);
             updateMeta(lastSel);
           }
         },
-        repaintMedia: (pushDesktop) => {
+        repaintMedia: (pushDesktop, immediate) => {
           if (lastSel) {
-            paintSelection(lastSel, 'words', '#preview-canvas');
+            paintSelection(lastSel, 'words', '#preview-canvas', Boolean(immediate));
             updateMeta(lastSel);
             if (pushDesktop) pushCurrentCanvasWallpaper();
           }

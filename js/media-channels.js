@@ -30,7 +30,10 @@
   let lastPatrickCueKey = '';
   let podcastLiveActive = false;
   let podcastAutoTransBusy = false;
-  let podcastTranscribePollTimer = null;
+  let appleTtmlWatchTimer = null;
+  let pickerTtmlWatchTimer = null;
+  let lastPodcastSyncMeta = null;
+  let desktopSse = null;
   let lastLiveHeartbeatAt = 0;
   let lastLiveThemeSig = '';
   let lastPodcastActionSeq = 0;
@@ -174,7 +177,7 @@
     activeNovelPage = data.page;
     renderNovelShelf();
     renderNovelDeck();
-    notifyWallpaperUpdate(true);
+    notifyWallpaperUpdate(false, true);
     pushNovelToPatrick(false);
     toast(`📖 已跳到第 ${targetIdx + 1} / ${total} 页`);
   }
@@ -240,8 +243,8 @@
     return { primary: cue.text, secondary: tr };
   }
 
-  function notifyWallpaperUpdate(pushDesktop = false) {
-    if (appBridge && appBridge.repaintMedia) appBridge.repaintMedia(pushDesktop);
+  function notifyWallpaperUpdate(pushDesktop = false, immediate = false) {
+    if (appBridge && appBridge.repaintMedia) appBridge.repaintMedia(pushDesktop, immediate);
   }
 
   /* ---------------- Shared Vocab Hit Alert Modal ---------------- */
@@ -457,7 +460,7 @@
     activeNovelPage = data.page;
     renderNovelShelf();
     renderNovelDeck();
-    notifyWallpaperUpdate(true);
+    notifyWallpaperUpdate(false, true);
     pushNovelToPatrick(false);
     // 智能后台预翻：双语或目标语阅读时，自动提前翻译接下来的 2 页，翻页零等待
     if (activeNovel && activeNovel.displayMode !== 'original' && !novelPretranslateRunning) {
@@ -590,13 +593,20 @@
     }
   }
 
-  function renderPermissionGuide(kind, listEl, modalEl) {
+  function renderPermissionGuide(kind, listEl, modalEl, forceShowAnim = false) {
     const isBooks = kind === 'books';
-    const appName = isBooks ? 'Apple 图书' : 'Apple 播客';
     const localBtnLabel = isBooks ? '📄 拖入或选择 TXT / EPUB' : '🎵 拖入或选择本地音频 / 字幕';
     const appIconSrc = 'assets/favicon-128.png?v=20261022';
-    listEl.innerHTML = `
-      <div class="perm-guide">
+    const animKey = 'wp_perm_anim_seen_v1';
+    let showAnim = Boolean(forceShowAnim);
+    try {
+      if (!showAnim && !window.localStorage.getItem(animKey)) {
+        showAnim = true;
+        window.localStorage.setItem(animKey, '1');
+      }
+    } catch {}
+
+    const animBlock = showAnim ? `
         <div class="perm-stage" aria-hidden="true">
           <div class="perm-dual">
             <div class="perm-win perm-win-finder">
@@ -637,33 +647,36 @@
               <span class="perm-ghost-cursor">↖</span>
             </div>
           </div>
-        </div>
-        <ol class="perm-steps">
-          ${isBooks
-            ? `<li><span class="perm-step-num">1</span><span>点下方按钮，会<b>同时打开「访达（已选中 WordPaper）」与「完全磁盘访问权限」</b></span></li>
-               <li><span class="perm-step-num">2</span><span>把 <b>WordPaper 图标拖进系统设置窗口</b> 并开启开关</span></li>
-               <li><span class="perm-step-num">3</span><span>按提示重启后即可扫描；或直接把 EPUB / TXT 拖进 WordPaper 窗口</span></li>`
-            : `<li><span class="perm-step-num">1</span><span>把 <b>Apple 播客分享链接或 RSS 地址</b> 贴在下方，直接抓音频与官方字幕（无需任何系统权限）</span></li>
-               <li><span class="perm-step-num">2</span><span>若要直接扫本机 Apple 播客缓存目录中的 TTML 字幕与 MP3，点「📂 打开播客缓存目录」把 .ttml 或 .mp3 拖进 WordPaper 窗口即可</span></li>`}
-        </ol>
+        </div>` : '';
+
+    listEl.innerHTML = `
+      <div class="perm-guide">
+        ${animBlock}
         ${isBooks ? '' : `
           <div class="media-url-grab">
             <input id="inp-podcast-url" type="url" placeholder="粘贴 Apple 播客单集链接或 RSS 地址（https://...）">
             <button id="btn-podcast-fetch-url" class="btn small primary" type="button">抓取单集与字幕</button>
           </div>
         `}
-        <div class="perm-actions">
+        <div class="muted" style="font-size:12.5px;line-height:1.65;padding:10px 12px;border-radius:12px;background:rgba(128,128,128,0.08)">
           ${isBooks
-            ? `<button id="btn-open-mac-privacy" class="btn primary perm-cta" type="button">✨ 一键打开设置与访达（只需拖入 WordPaper）→</button>`
-            : `<button id="btn-open-podcast-cache" class="btn primary perm-cta" type="button">📂 打开本机 Apple 播客缓存目录（拖入 TTML / MP3）→</button>`}
+            ? `需要授权「完全磁盘访问权限」才能自动扫描 Apple 图书。若列表里已有 WordPaper，先选中点左下角 <b>−</b> 移除，再点 <b>+</b> 重新添加 <code>/Applications/WordPaper.app</code> 后点击「重新扫描」。`
+            : `直读本机 <b>Apple 播客官方 TTML 字幕</b>需授予「完全磁盘访问权限」：若系统设置列表中已有 WordPaper，请先选中点左下角 <b>−</b> 移除，再点 <b>+</b> 重新添加 <code>/Applications/WordPaper.app</code> 并重新扫描。`}
+          ${showAnim ? '' : `<button id="btn-perm-show-demo" type="button" style="border:none;background:none;color:var(--accent);font-size:12px;cursor:pointer;margin-left:6px;text-decoration:underline">查看授权图解</button>`}
+        </div>
+        <div class="perm-actions">
+          <button id="btn-open-mac-privacy" class="btn primary perm-cta" type="button">⚙️ 打开「完全磁盘访问权限」与访达 →</button>
           <div class="perm-sub-actions">
-            ${isBooks ? '' : `<button id="btn-open-mac-privacy" class="btn small ghost" type="button">⚙️ 打开系统权限设置</button>`}
             <button id="btn-perm-rescan" class="btn small soft" type="button">↻ 重新扫描</button>
+            ${isBooks ? '' : `<button id="btn-open-podcast-cache" class="btn small ghost" type="button">📂 打开播客缓存目录</button>`}
             <button id="btn-perm-local" class="btn small ghost" type="button">${localBtnLabel}</button>
           </div>
         </div>
       </div>
     `;
+    $('#btn-perm-show-demo', listEl)?.addEventListener('click', () => {
+      renderPermissionGuide(kind, listEl, modalEl, true);
+    });
     const fetchUrlBtn = $('#btn-podcast-fetch-url', listEl);
     if (fetchUrlBtn) {
       fetchUrlBtn.addEventListener('click', async () => {
@@ -682,10 +695,7 @@
           await selectPodcast(res.podcast.id);
           if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) openVocabModal(res.podcast.title, res.vocabMatch);
           else if (res.transcriptFetched) toast(`已抓取《${res.podcast.title}》与 ${res.cues.length} 句官方字幕 ✓`);
-          else if (res.autoTranscribing) {
-            startTranscribePoller(res.podcast.id);
-            toast(`已导入《${res.podcast.title}》，本机 Whisper 正在自动流式提取字幕（约 8 秒出首批字幕）`);
-          } else toast(`已抓取《${res.podcast.title}》，可点「自动提取字幕」或拖入字幕`);
+          else toast(`已导入《${res.podcast.title}》，点「✨ 抓 Apple 字幕」即可同步官方字幕`);
         } catch (err) {
           toast(err.message || '抓取失败');
         } finally {
@@ -698,7 +708,7 @@
       podCacheBtn.addEventListener('click', async () => {
         try {
           await apiJson('/api/media/open-podcast-cache', { method: 'POST', body: {} });
-          toast('已在访达打开 Apple 播客缓存目录，直接把 .mp3 拖进 WordPaper 窗口即可播放');
+          toast('已在访达打开 Apple 播客缓存目录，直接把 .ttml 或 .mp3 拖进 WordPaper 窗口即可');
         } catch (err) {
           toast(err.message || '打开目录失败');
         }
@@ -708,14 +718,14 @@
     if (openBtn) {
       openBtn.addEventListener('click', async () => {
         openBtn.disabled = true;
-        openBtn.textContent = '正在同时打开访达与系统设置…';
+        openBtn.textContent = '正在打开系统设置与访达…';
         try {
           await apiJson('/api/media/open-privacy', { method: 'POST', body: {} });
-          openBtn.textContent = '✓ 已打开 · 直接把 WordPaper 拖进系统设置窗口即可';
-          toast('已同时打开「访达」与「完全磁盘访问权限」，把 WordPaper 拖进去即可');
+          openBtn.textContent = '✓ 已打开 · 移除旧项再重新添加 WordPaper 后点重新扫描';
+          toast('已打开「完全磁盘访问权限」：若有旧 WordPaper 请先点 − 移除再点 + 重新添加');
         } catch (err) {
           toast(err.message || '打开系统设置失败');
-          openBtn.textContent = '✨ 一键打开设置与访达（只需拖入 WordPaper）→';
+          openBtn.textContent = '⚙️ 打开「完全磁盘访问权限」与访达 →';
         } finally {
           setTimeout(() => { openBtn.disabled = false; }, 1200);
         }
@@ -876,7 +886,14 @@
       }
       notifyWallpaperUpdate(false);
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
-      if (data.transcribing) startTranscribePoller(activePodcast.id);
+      stopAppleTtmlWatcher();
+      lastPodcastSyncMeta = null;
+      // If episode currently has no cues, silently try Apple Podcasts native TTML / RSS right away!
+      if (!activePodcastCues.length) {
+        syncActivePodcastAppleTtml({ silent: true }).then((ok) => {
+          if (!ok && activePodcast && activePodcast.id === id) renderPodcastDeck();
+        });
+      }
     } catch (err) {
       toast(err.message || '打开播客失败');
     }
@@ -896,13 +913,38 @@
     const list = $('#podcast-cue-list');
     list.innerHTML = '';
     if (!activePodcastCues.length) {
+      const meta = (lastPodcastSyncMeta && lastPodcastSyncMeta.id === activePodcast.id) ? lastPodcastSyncMeta : null;
+      const appleUrl = (meta && meta.appleEpisodeUrl) || activePodcast.appleEpisodeUrl || '';
+      const permReq = Boolean(meta && meta.permissionRequired);
+      const canWhisperFallback = Boolean(meta && meta.whisperAvailable && !permReq && !appleUrl);
       list.innerHTML = `<div class="muted" style="display:flex;flex-direction:column;gap:8px;align-items:flex-start">
-        <span>当前单集暂无内置字幕，可直接用本机 Whisper 自动从音频提取时间轴字幕，随后一键 AI 翻译：</span>
-        <button id="btn-podcast-quick-transcribe" class="btn small primary" type="button">🎙️ 自动提取字幕（无需手动导入）</button>
+        <span>${permReq
+          ? '尚未拿到「完全磁盘访问权限」直读 Apple 播客官方字幕（若列表里已有 WordPaper，先点 − 移除再点 + 重新添加）：'
+          : (appleUrl
+            ? '优先直读 Apple 播客自带官方字幕（零依赖、全集秒出）：若刚点播本集，去 Apple 播客点一下「字幕」图标，WordPaper 会自动秒同步：'
+            : '当前单集暂无字幕，可直接同步 Apple 播客官方 TTML / RSS 字幕，或拖入 .ttml / .srt / .vtt 文件：')}</span>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+          <button id="btn-podcast-quick-sync" class="btn small primary" type="button">✨ 立即抓取 Apple 官方字幕</button>
+          ${appleUrl ? `<button id="btn-podcast-open-apple-sub" class="btn small soft" type="button">🎙️ 去 Apple 播客点一下字幕（自动同步）</button>` : ''}
+          ${permReq ? `<button id="btn-podcast-fix-perm" class="btn small soft" type="button">⚙️ 打开权限设置</button>` : ''}
+        </div>
+        ${canWhisperFallback ? `<button id="btn-podcast-whisper-fallback" type="button" style="border:none;background:none;color:var(--ink-soft);font-size:11.5px;cursor:pointer;padding:0;text-decoration:underline">该单集无官方字幕 · 使用本机 Whisper 兜底识别（前 3 分钟）</button>` : ''}
       </div>`;
-      $('#btn-podcast-quick-transcribe', list)?.addEventListener('click', () => {
-        $('#btn-podcast-transcribe')?.click();
+      $('#btn-podcast-quick-sync', list)?.addEventListener('click', () => syncActivePodcastAppleTtml({ silent: false }));
+      $('#btn-podcast-open-apple-sub', list)?.addEventListener('click', async () => {
+        try {
+          await apiJson('/api/media/open-apple-podcast', { method: 'POST', body: { url: appleUrl } });
+          startAppleTtmlWatcher(activePodcast.id);
+          toast('已在 Apple 播客打开本集，点一下「字幕」图标即可自动秒同步进 WordPaper ✓');
+        } catch (err) { toast(err.message || '打开 Apple 播客失败'); }
       });
+      $('#btn-podcast-fix-perm', list)?.addEventListener('click', async () => {
+        try {
+          await apiJson('/api/media/open-privacy', { method: 'POST', body: {} });
+          toast('已打开「完全磁盘访问权限」：先点 − 移除旧 WordPaper，再点 + 重新添加即可');
+        } catch (err) { toast(err.message || '打开设置失败'); }
+      });
+      $('#btn-podcast-whisper-fallback', list)?.addEventListener('click', () => runOptionalWhisperFallback());
       return;
     }
     const hitSet = buildHitSet(activePodcastVocab);
@@ -978,31 +1020,61 @@
     }
   }
 
+  function handlePodcastActionEvent(d) {
+    const seq = Number(d && d.seq) || 0;
+    if (seq <= lastPodcastActionSeq) return;
+    const first = lastPodcastActionSeq === 0 && !d._fromSse;
+    lastPodcastActionSeq = seq;
+    if (first) return;
+    const audio = $('#podcast-audio');
+    if (d.action === 'toggle-play' && audio) {
+      if (audio.paused) audio.play().catch(() => {});
+      else audio.pause();
+    } else if (d.action === 'exit') {
+      if (audio && !audio.paused) audio.pause();
+      podcastLiveActive = false;
+      updateLiveDesktopButtonUI();
+    }
+  }
+
   function startPodcastActionPoller() {
     if (podcastActionPollTimer) return;
     podcastActionPollTimer = setInterval(async () => {
       if (!podcastLiveActive) return;
+      if (desktopSse && desktopSse.readyState === 1) return;
       try {
         const r = await fetch('desktop-live-podcast-action.json', { cache: 'no-store' });
         if (!r.ok) return;
-        const d = await r.json();
-        const seq = Number(d && d.seq) || 0;
-        if (seq > lastPodcastActionSeq) {
-          const first = lastPodcastActionSeq === 0;
-          lastPodcastActionSeq = seq;
-          if (first) return;
-          const audio = $('#podcast-audio');
-          if (d.action === 'toggle-play' && audio) {
-            if (audio.paused) audio.play().catch(() => {});
-            else audio.pause();
-          } else if (d.action === 'exit') {
-            if (audio && !audio.paused) audio.pause();
-            podcastLiveActive = false;
-            updateLiveDesktopButtonUI();
-          }
-        }
+        handlePodcastActionEvent(await r.json());
       } catch {}
-    }, 550);
+    }, 3000);
+  }
+
+  function connectDesktopLiveEvents() {
+    if (desktopSse) return;
+    try {
+      desktopSse = new EventSource('desktop-live-events');
+      desktopSse.addEventListener('novel-page', (ev) => {
+        if (activeChannel !== 'novel' || !activeNovel) return;
+        try {
+          const d = JSON.parse(ev.data || '{}');
+          const seq = Number(d && d.seq) || 0;
+          if (seq > lastRemoteNovelSeq) {
+            lastRemoteNovelSeq = seq;
+            if (d.action === 'translate') translateNovelPages(1);
+            else if (d.dir) turnNovelPage(Number(d.dir) < 0 ? -1 : 1);
+          }
+        } catch {}
+      });
+      desktopSse.addEventListener('podcast-action', (ev) => {
+        if (!podcastLiveActive) return;
+        try {
+          const d = JSON.parse(ev.data || '{}');
+          d._fromSse = true;
+          handlePodcastActionEvent(d);
+        } catch {}
+      });
+    } catch {}
   }
 
   async function syncPodcastLiveDesktop(opts = {}) {
@@ -1124,69 +1196,104 @@
     syncPodcastLiveDesktop({ forceFull: false });
   }
 
-  function startTranscribePoller(podId) {
+  function stopAppleTtmlWatcher() {
+    if (appleTtmlWatchTimer) {
+      clearInterval(appleTtmlWatchTimer);
+      appleTtmlWatchTimer = null;
+    }
+  }
+
+  function startAppleTtmlWatcher(podId) {
+    stopAppleTtmlWatcher();
     if (!podId) return;
-    clearInterval(podcastTranscribePollTimer);
     const prog = $('#podcast-translate-progress');
     if (prog && !podcastPretranslateRunning) {
       prog.hidden = false;
-      prog.textContent = '🎙️ 本机 Whisper 正在自动流式提取字幕（首批约 8 秒出字）…';
+      prog.textContent = '👀 正在自动监听 Apple 播客字幕缓存（在 Apple 播客点一下字幕图标即秒同步）…';
     }
-    podcastTranscribePollTimer = setInterval(async () => {
-      if (!activePodcast || activePodcast.id !== podId) {
-        clearInterval(podcastTranscribePollTimer);
-        podcastTranscribePollTimer = null;
+    let ticks = 0;
+    appleTtmlWatchTimer = setInterval(async () => {
+      ticks += 1;
+      if (ticks > 50 || !activePodcast || activePodcast.id !== podId || activePodcastCues.length > 0) {
+        stopAppleTtmlWatcher();
+        if (prog && !podcastPretranslateRunning && !activePodcastCues.length) prog.hidden = true;
         return;
       }
-      try {
-        const prevCount = activePodcastCues.length;
-        const data = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}`);
-        if (!activePodcast || activePodcast.id !== podId) return;
-        const nextCues = data.cues || [];
-        if (nextCues.length !== prevCount) {
-          activePodcast = data.podcast;
-          activePodcastCues = nextCues;
-          activePodcastVocab = data.vocabMatch;
-          if (activeCueIndex < 0 && nextCues.length) activeCueIndex = 0;
-          renderPodcastList();
-          renderPodcastDeck();
-          if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
-          ensureUpcomingPodcastTranslations();
-          if (prevCount === 0 && nextCues.length > 0) {
-            toast(`已自动流式提取出首批 ${nextCues.length} 句字幕并开始自动翻译 ✓`);
-          }
-        }
-        if (prog && !podcastPretranslateRunning) {
-          if (data.transcribing) {
-            prog.hidden = false;
-            prog.textContent = `🎙️ Whisper 流式提取中… 已就绪 ${nextCues.length} 句字幕（边播边提取）`;
-          } else {
-            prog.textContent = `✓ 本集字幕提取完成（共 ${nextCues.length} 句）`;
-            setTimeout(() => { if (!podcastPretranslateRunning && prog) prog.hidden = true; }, 3500);
-            clearInterval(podcastTranscribePollTimer);
-            podcastTranscribePollTimer = null;
-          }
-        } else if (!data.transcribing) {
-          clearInterval(podcastTranscribePollTimer);
-          podcastTranscribePollTimer = null;
-        }
-      } catch {}
-    }, 2400);
+      const ok = await syncActivePodcastAppleTtml({ silent: true });
+      if (ok) stopAppleTtmlWatcher();
+    }, 1800);
   }
 
-  async function triggerStreamingTranscribeIfEmpty(seekSec = null) {
-    if (!activePodcast || !activePodcast.hasAudio) return;
-    if (activePodcastCues.length > 0 && seekSec == null) return;
+  async function syncActivePodcastAppleTtml({ silent = false } = {}) {
+    if (!activePodcast) return false;
     const podId = activePodcast.id;
+    const btn = $('#btn-podcast-sync-apple');
+    const oldTxt = btn ? btn.textContent : '';
+    if (!silent && btn) { btn.disabled = true; btn.textContent = '同步中…'; }
     try {
-      const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/transcribe`, {
-        method: 'POST',
-        body: seekSec != null ? { seekSec } : {},
-      });
-      if (res.streaming || res.transcribing) {
-        startTranscribePoller(podId);
+      const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/sync-apple-ttml`, { method: 'POST', body: {} });
+      if (!activePodcast || activePodcast.id !== podId) return false;
+      if (res.ok && Array.isArray(res.cues) && res.cues.length) {
+        stopAppleTtmlWatcher();
+        lastPodcastSyncMeta = null;
+        activePodcast = res.podcast;
+        activePodcastCues = res.cues;
+        activePodcastVocab = res.vocabMatch;
+        activeCueIndex = 0;
+        renderPodcastList();
+        renderPodcastDeck();
+        if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+        ensureUpcomingPodcastTranslations();
+        const srcLabel = res.source === 'rss-transcript' ? 'RSS 官方字幕' : 'Apple 播客官方字幕';
+        toast(`✨ 已抓到 ${srcLabel}（${res.cues.length} 句）并开始自动翻译 ✓`);
+        return true;
       }
-    } catch {}
+      lastPodcastSyncMeta = {
+        id: podId,
+        permissionRequired: Boolean(res.permissionRequired),
+        appleEpisodeUrl: res.appleEpisodeUrl || '',
+        hasAppleTranscript: Boolean(res.hasAppleTranscript),
+        whisperAvailable: Boolean(res.whisperAvailable),
+      };
+      if (!silent) {
+        renderPodcastDeck();
+        toast(res.error || '暂未在本机 Apple 播客缓存中找到该集官方字幕');
+      }
+      return false;
+    } catch (err) {
+      if (!silent) toast(err.message || '同步官方字幕失败');
+      return false;
+    } finally {
+      if (!silent && btn) { btn.disabled = false; btn.textContent = oldTxt || '✨ 抓 Apple 字幕'; }
+    }
+  }
+
+  async function runOptionalWhisperFallback() {
+    if (!activePodcast) return;
+    const podId = activePodcast.id;
+    const prog = $('#podcast-translate-progress');
+    if (prog) { prog.hidden = false; prog.textContent = '正在用本机 Whisper 兜底识别前 3 分钟字幕…'; }
+    try {
+      const audio = $('#podcast-audio');
+      const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/whisper-fallback`, {
+        method: 'POST',
+        body: { startSec: audio ? Math.floor(audio.currentTime || 0) : 0 },
+      });
+      if (!activePodcast || activePodcast.id !== podId) return;
+      activePodcast = res.podcast;
+      activePodcastCues = res.cues || [];
+      activePodcastVocab = res.vocabMatch;
+      activeCueIndex = activePodcastCues.length ? 0 : -1;
+      renderPodcastList();
+      renderPodcastDeck();
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+      ensureUpcomingPodcastTranslations();
+      toast(`已完成本机 Whisper 兜底识别（${activePodcastCues.length} 句）`);
+    } catch (err) {
+      toast(err.message || '兜底识别失败');
+    } finally {
+      if (prog && !podcastPretranslateRunning) setTimeout(() => { prog.hidden = true; }, 2500);
+    }
   }
 
   function syncCurrentCueToPatrick(force = false) {
@@ -1266,10 +1373,7 @@
           await selectPodcast(res.podcast.id);
           if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) openVocabModal(res.podcast.title, res.vocabMatch);
           else if (res.transcriptFetched) toast(`已抓取《${res.podcast.title}》与 ${res.cues.length} 句官方字幕 ✓`);
-          else if (res.autoTranscribing) {
-            startTranscribePoller(res.podcast.id);
-            toast(`已导入《${res.podcast.title}》，本机 Whisper 正在自动流式提取字幕（约 8 秒出首批字幕）`);
-          } else toast(`已导入《${res.podcast.title}》，可一键 Whisper 自动提取字幕`);
+          else toast(`已导入《${res.podcast.title}》，点「✨ 抓 Apple 字幕」即可同步官方字幕`);
         } catch (err) {
           toast(err.message || '抓取失败');
         } finally {
@@ -1291,8 +1395,8 @@
         const row = document.createElement('div');
         row.className = 'media-picker-row';
         const subBadge = ep.hasTranscript
-          ? ' · ✨ 已抓到 Apple 官方字幕'
-          : (ep.hasAppleTranscript ? ' · 📝 Apple 官方有字幕（点开字幕后刷新即抓）' : ' · 🎙 无官方字幕（可 Whisper 提取）');
+          ? ' · ✨ 已缓存 Apple 官方字幕'
+          : (ep.hasAppleTranscript ? ' · 📝 Apple 官方有字幕（点开字幕即自动同步）' : ' · 无官方字幕（可配 RSS/字幕文件）');
         const sizePart = ep.sizeMB ? ` · ${ep.sizeMB} MB` : '';
         row.innerHTML = `
           <div class="media-picker-info">
@@ -1305,11 +1409,26 @@
         if (!ep.hasTranscript && ep.hasAppleTranscript && ep.appleEpisodeUrl) {
           const openEpBtn = document.createElement('button');
           openEpBtn.type = 'button'; openEpBtn.className = 'btn small soft'; openEpBtn.textContent = '去播客点字幕';
-          openEpBtn.title = '在 Apple 播客打开这一集，点一下「字幕」图标让系统缓存 TTML 后，回这里点「刷新扫描」即可抓取';
+          openEpBtn.title = '在 Apple 播客打开这一集，点一下「字幕」图标，本列表会自动检测到缓存的 TTML 官方字幕';
           openEpBtn.addEventListener('click', async () => {
             try {
               await apiJson('/api/media/open-apple-podcast', { method: 'POST', body: { url: ep.appleEpisodeUrl } });
-              toast('已在 Apple 播客打开该单集，点一下「字幕」图标后回这里点「🔄 刷新扫描」即可抓取');
+              toast('已在 Apple 播客打开该单集：点一下「字幕」图标，WordPaper 会自动检测并刷新 ✓');
+              clearInterval(pickerTtmlWatchTimer);
+              let tries = 0;
+              pickerTtmlWatchTimer = setInterval(async () => {
+                tries += 1;
+                if (tries > 25 || modal.hidden) { clearInterval(pickerTtmlWatchTimer); pickerTtmlWatchTimer = null; return; }
+                try {
+                  const fresh = await apiJson('/api/media/podcasts/apple-podcasts');
+                  const matched = (fresh.episodes || []).find(x => (ep.trackId && x.trackId === ep.trackId) || x.title === ep.title);
+                  if (matched && matched.hasTranscript) {
+                    clearInterval(pickerTtmlWatchTimer); pickerTtmlWatchTimer = null;
+                    openApplePodcastsPicker();
+                    toast(`✨ 已检测到《${ep.title}》的 Apple 官方字幕，可直接带字幕导入 ✓`);
+                  }
+                } catch {}
+              }, 1800);
             } catch (err) { toast(err.message || '打开 Apple 播客失败'); }
           });
           actions.appendChild(openEpBtn);
@@ -1325,9 +1444,11 @@
                 source: 'apple-podcasts',
                 title: ep.title,
                 showTitle: ep.showTitle,
+                trackId: ep.trackId || '',
                 audioPath: ep.audioPath,
                 audioUrl: ep.audioUrl,
                 feedUrl: ep.feedUrl,
+                appleEpisodeUrl: ep.appleEpisodeUrl || '',
                 ttmlPath: ep.ttmlPath,
                 durationSec: ep.durationSec,
                 vocabLibrary: currentVocabLibrary(),
@@ -1341,11 +1462,8 @@
               openVocabModal(res.podcast.title, res.vocabMatch);
             } else if (res.cues && res.cues.length) {
               toast(`已自动抓取《${res.podcast.title}》的 ${res.cues.length} 句官方字幕 ✓`);
-            } else if (res.autoTranscribing) {
-              startTranscribePoller(res.podcast.id);
-              toast(`已导入《${res.podcast.title}》，本机 Whisper 正在自动流式提取字幕（约 8 秒出首批字幕）`);
             } else {
-              toast(`已导入《${res.podcast.title}》（官方未发布字幕，可点「自动提取字幕」用本机 Whisper 提取）`);
+              toast(`已导入《${res.podcast.title}》，点「✨ 抓 Apple 字幕」或去播客点一下字幕即可同步`);
             }
           } catch (err) {
             toast(err.message || '导入播客失败');
@@ -1497,9 +1615,10 @@
       });
     }
 
-    // Poll companion novel page-turn & translate triggers (from Patrick dock buttons & desktop hotkeys!)
+    // Fallback poll ONLY when SSE isn't connected (SSE handles < 2ms instant desktop page turns!)
     setInterval(async () => {
       if (activeChannel !== 'novel' || !activeNovel) return;
+      if (desktopSse && desktopSse.readyState === 1) return;
       try {
         const r = await fetch('pet-novel-page.json', { cache: 'no-store' });
         if (!r.ok) return;
@@ -1514,7 +1633,7 @@
           }
         }
       } catch {}
-    }, 300);
+    }, 3000);
     $('#btn-novel-vocab-hits')?.addEventListener('click', () => {
       if (activeNovel) openVocabModal(activeNovel.title, activeNovelVocab);
     });
@@ -1613,7 +1732,6 @@
     podAudioEl?.addEventListener('timeupdate', onPodcastTimeUpdate);
     podAudioEl?.addEventListener('play', () => {
       syncPodcastLiveDesktop({ forceFull: true, activeOverride: true });
-      if (!activePodcastCues.length) triggerStreamingTranscribeIfEmpty(podAudioEl.currentTime || 0);
       ensureUpcomingPodcastTranslations();
     });
     podAudioEl?.addEventListener('pause', () => {
@@ -1622,11 +1740,6 @@
     podAudioEl?.addEventListener('seeked', () => {
       onPodcastTimeUpdate();
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
-      const curT = podAudioEl.currentTime || 0;
-      const lastCueEnd = activePodcastCues.length ? (activePodcastCues[activePodcastCues.length - 1].endSec || 0) : 0;
-      if (!activePodcastCues.length || curT > lastCueEnd + 10) {
-        triggerStreamingTranscribeIfEmpty(curT);
-      }
       ensureUpcomingPodcastTranslations();
     });
     podAudioEl?.addEventListener('ratechange', () => {
@@ -1710,30 +1823,8 @@
         if (prog) setTimeout(() => { if (!podcastPretranslateRunning) prog.hidden = true; }, 3500);
       }
     });
-    $('#btn-podcast-transcribe')?.addEventListener('click', async () => {
-      if (!activePodcast) return;
-      const btn = $('#btn-podcast-transcribe');
-      const old = btn.textContent;
-      btn.disabled = true; btn.textContent = '启动中…';
-      try {
-        const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(activePodcast.id)}/transcribe`, { method: 'POST', body: {} });
-        if (res.streaming || res.transcribing) {
-          startTranscribePoller(activePodcast.id);
-          toast('已启动本机 Whisper 流式字幕提取，约 8 秒自动出首批字幕 ✓');
-        } else {
-          activePodcast = res.podcast;
-          activePodcastCues = res.cues || [];
-          activePodcastVocab = res.vocabMatch;
-          activeCueIndex = activePodcastCues.length ? 0 : -1;
-          renderPodcastList();
-          renderPodcastDeck();
-          openVocabModal(activePodcast.title, activePodcastVocab);
-        }
-      } catch (err) {
-        toast(err.message || '本地转写不可用');
-      } finally {
-        btn.disabled = false; btn.textContent = old;
-      }
+    $('#btn-podcast-sync-apple')?.addEventListener('click', () => {
+      syncActivePodcastAppleTtml({ silent: false });
     });
     $('#btn-podcast-wallpaper')?.addEventListener('click', async () => {
       if (!activePodcast) return;
@@ -1825,11 +1916,8 @@
       openVocabModal(res.podcast.title, res.vocabMatch);
     } else if (res.cues && res.cues.length) {
       toast(`已自动抓取《${res.podcast.title}》的 ${res.cues.length} 句官方字幕 ✓`);
-    } else if (res.autoTranscribing) {
-      startTranscribePoller(res.podcast.id);
-      toast(`已导入《${res.podcast.title}》，本机 Whisper 正在自动流式提取字幕（约 8 秒出首批字幕）`);
     } else {
-      toast(`已导入《${res.podcast.title}》（已检查 Apple TTML 与 RSS，该单集无官方字幕；可一键 Whisper 自动提取）`);
+      toast(`已导入《${res.podcast.title}》，点「✨ 抓 Apple 字幕」或拖入 .ttml/.srt 字幕即可开始双语学习`);
     }
   }
 
@@ -1896,6 +1984,7 @@
     appBridge = bridge;
     bindEvents();
     bindGlobalDropZone();
+    connectDesktopLiveEvents();
   }
 
   window.MediaChannels = {

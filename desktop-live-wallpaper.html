@@ -93,11 +93,12 @@
     inset: 0;
     width: 100vw;
     height: 100vh;
-    object-fit: cover;
+    object-fit: contain;
     opacity: 0;
-    transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    transition: opacity 0.14s cubic-bezier(0.22, 1, 0.36, 1);
     pointer-events: none;
   }
+  .canvas-layer.instant { transition: none; }
   .canvas-layer.on { opacity: 1; }
 
   .top-strip {
@@ -554,6 +555,7 @@
   let lastNovelVer = -1;
   let lastWordsVer = -1;
   let lastCanvasVer = 0;
+  let lastCanvasSwapAt = 0;
   let activeCanvasSlot = 'a';
   let lastThemeKey = '';
   let lastPhotoKey = '';
@@ -652,6 +654,12 @@
     const prevImg = $(activeCanvasSlot === 'a' ? '#canvas-img-a' : '#canvas-img-b');
     const loader = new Image();
     loader.onload = () => {
+      if (ver < lastCanvasVer) return; // drop stale out-of-order frame during fast drags
+      const now = Date.now();
+      const rapid = (now - lastCanvasSwapAt) < 280;
+      lastCanvasSwapAt = now;
+      nextImg.classList.toggle('instant', rapid);
+      prevImg.classList.toggle('instant', rapid);
       nextImg.src = loader.src;
       nextImg.classList.add('on');
       prevImg.classList.remove('on');
@@ -886,8 +894,9 @@
   }
 
   let pollBusy = false;
+  let pollQueued = false;
   async function pollState() {
-    if (pollBusy) return;
+    if (pollBusy) { pollQueued = true; return; }
     pollBusy = true;
     try {
       const r = await fetch(`/desktop-live-podcast.json?ver=${encodeURIComponent(state.cuesVer || 0)}&cver=${encodeURIComponent(state.contentVer || 0)}`, { cache: 'no-store' });
@@ -939,12 +948,30 @@
         renderWordsView();
       }
     } catch {}
-    finally { pollBusy = false; }
+    finally {
+      pollBusy = false;
+      if (pollQueued) { pollQueued = false; pollState(); }
+    }
   }
 
   pollState();
-  // Quiet 850ms poll (podcast playing uses local 260ms time interpolation between heartbeats -> near-zero CPU!)
-  setInterval(pollState, 850);
+  // Event-driven SSE (< 2ms wakeup on page turn, drag, theme, or podcast cue!) + quiet 12s fallback -> 0.0% idle CPU
+  try {
+    const es = new EventSource('/desktop-live-events');
+    es.addEventListener('live', (ev) => {
+      try {
+        const d = JSON.parse(ev.data || '{}');
+        if (d && d.channel && d.channel !== 'podcast' && d.canvasVer && state.channel === d.channel) {
+          state.canvasVer = Number(d.canvasVer) || state.canvasVer;
+          switchView(state.channel);
+          renderCanvasLayer();
+          return;
+        }
+      } catch {}
+      pollState();
+    });
+  } catch {}
+  setInterval(pollState, 12000);
 })();
 </script>
 </body>

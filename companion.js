@@ -1763,7 +1763,7 @@ function run(argv){
   /* ── 派大星「小说桌面翻页条」：用户在桌面即可直接点左右翻页或按快捷键翻页 ── */
   var novelMode = { active: false, title: '', pageIndex: 0, totalPages: 1 };
   var novelDockWin = null, novelDockView = null, novelDockGlass = null;
-  var novelDockW = 296, novelDockH = 42;
+  var novelDockW = 318, novelDockH = 42;
   var novelPrevRect = null, novelNextRect = null, novelTransRect = null;
   var novelDrag = null;
 
@@ -1775,6 +1775,16 @@ function run(argv){
     var nx = Math.round(x + (W - novelDockW) / 2);
     var ny = Math.round(y - novelDockH - 8);
     if (ny < minY) ny = Math.round(y + H + 8);
+    // 若抽查卡同时可见，自动避让抽查卡，不互相遮挡按钮
+    if (quizWin && quizWin.isVisible) {
+      var qf = quizWin.frame;
+      var overlaps = nx < qf.origin.x + qf.size.width + 6 && nx + novelDockW + 6 > qf.origin.x
+        && ny < qf.origin.y + qf.size.height + 6 && ny + novelDockH + 6 > qf.origin.y;
+      if (overlaps) {
+        if (qf.origin.x >= x) nx = Math.round(qf.origin.x - novelDockW - 10);
+        else nx = Math.round(qf.origin.x + qf.size.width + 10);
+      }
+    }
     nx = Math.max(minX, Math.min(maxX, nx));
     ny = Math.max(minY, Math.min(maxY, ny));
     novelDockWin.setFrameOrigin($.NSMakePoint(nx, ny));
@@ -1828,9 +1838,9 @@ function run(argv){
           var card = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(0.5, 0.5, Wc - 1, Hc - 1), 20, 20);
           bg.setFill; card.fill; border.setStroke; card.lineWidth = 1; card.stroke;
 
-          novelPrevRect = $.NSMakeRect(7, 7, 68, 28);
-          novelNextRect = $.NSMakeRect(Wc - 120, 7, 68, 28);
-          novelTransRect = $.NSMakeRect(Wc - 48, 7, 41, 28);
+          novelPrevRect = $.NSMakeRect(7, 7, 70, 28);
+          novelNextRect = $.NSMakeRect(Wc - 134, 7, 70, 28);
+          novelTransRect = $.NSMakeRect(Wc - 60, 7, 53, 28);
           pillBg.setFill;
           $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(novelPrevRect, 14, 14).fill;
           $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(novelNextRect, 14, 14).fill;
@@ -1843,21 +1853,21 @@ function run(argv){
           bAttr.setObjectForKey(fontAt(11.5, true), $.NSFontAttributeName);
           bAttr.setObjectForKey(INK, $.NSForegroundColorAttributeName);
           bAttr.setObjectForKey(cp, $.NSParagraphStyleAttributeName);
-          $.NSString.stringWithString('◀ 上一页').drawInRectWithAttributes($.NSMakeRect(7, 13, 68, 17), bAttr);
-          $.NSString.stringWithString('下一页 ▶').drawInRectWithAttributes($.NSMakeRect(Wc - 120, 13, 68, 17), bAttr);
+          $.NSString.stringWithString('◀ 上一页').drawInRectWithAttributes($.NSMakeRect(7, 13, 70, 17), bAttr);
+          $.NSString.stringWithString('下一页 ▶').drawInRectWithAttributes($.NSMakeRect(Wc - 134, 13, 70, 17), bAttr);
 
           var tAttr = $.NSMutableDictionary.alloc.init;
           tAttr.setObjectForKey(fontAt(11.5, true), $.NSFontAttributeName);
           tAttr.setObjectForKey(rgba(1, 1, 1, 0.98), $.NSForegroundColorAttributeName);
           tAttr.setObjectForKey(cp, $.NSParagraphStyleAttributeName);
-          $.NSString.stringWithString('✨译').drawInRectWithAttributes($.NSMakeRect(Wc - 48, 13, 41, 17), tAttr);
+          $.NSString.stringWithString('✨ 译').drawInRectWithAttributes($.NSMakeRect(Wc - 60, 13, 53, 17), tAttr);
 
           var pageStr = ((Number(novelMode.pageIndex) || 0) + 1) + ' / ' + Math.max(1, Number(novelMode.totalPages) || 1);
           var pAttr = $.NSMutableDictionary.alloc.init;
           pAttr.setObjectForKey($.NSFont.monospacedDigitSystemFontOfSizeWeight(11.5, 0.3), $.NSFontAttributeName);
           pAttr.setObjectForKey(accentCol, $.NSForegroundColorAttributeName);
           pAttr.setObjectForKey(cp, $.NSParagraphStyleAttributeName);
-          $.NSString.stringWithString(pageStr).drawInRectWithAttributes($.NSMakeRect(78, 13, Wc - 202, 17), pAttr);
+          $.NSString.stringWithString(pageStr).drawInRectWithAttributes($.NSMakeRect(80, 13, Wc - 218, 17), pAttr);
         } catch (e) {}
       },
     }});
@@ -2672,6 +2682,7 @@ function run(argv){
     quizWin = makeCardWin(x, y, M.quizPng, qw, qh);
     cardKind = 'quiz';
     syncQuizWinPosition();
+    if (novelDockWin) syncNovelDockPosition();
     var qf = quizWin.frame;
     animateCardIn(Math.round(qf.origin.x), Math.round(qf.origin.y));
     quizMtime = 0;   // 子窗重建后重置 mtime 基线,保证新 PNG 一定会触发一次重绘
@@ -2682,6 +2693,7 @@ function run(argv){
     quizGripView = null;
     quizScrollView = null;
     quizMtime = 0;
+    if (novelDockWin) syncNovelDockPosition();
   }
   // quiz.png mtime 轮询:伴侣在出题/作答后重渲 PNG,子窗发现文件变了自动重绘
   // (作答后的对/错标记卡就是靠这条路径显示的)。PNG 不存在(已撤)→ 关子窗。
@@ -4771,6 +4783,15 @@ const podcastLiveState = {
   wordsData: null,
 };
 const liveCanvasFrame = { buf: null, mime: 'image/png', ver: 0 };
+const liveSseClients = new Set();
+
+function broadcastLiveEvent(eventName, payload) {
+  if (!liveSseClients.size) return;
+  const msg = `event: ${eventName}\ndata: ${JSON.stringify(payload || {})}\n\n`;
+  for (const client of liveSseClients) {
+    try { client.write(msg); } catch { liveSseClients.delete(client); }
+  }
+}
 
 function novelSummaryForPatrick() {
   if (!podcastLiveState.active || podcastLiveState.channel !== 'novel' || !podcastLiveState.novelData) {
@@ -8355,6 +8376,23 @@ const server = http.createServer((req, res) => {
     });
   }
   // 派大星或外部触发小说翻页信号队列
+  if (url === '/desktop-live-events') {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-store',
+      'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.write(': connected\n\n');
+    liveSseClients.add(res);
+    const keepalive = setInterval(() => { try { res.write(': ping\n\n'); } catch {} }, 25000);
+    if (keepalive.unref) keepalive.unref();
+    req.on('close', () => {
+      clearInterval(keepalive);
+      liveSseClients.delete(res);
+    });
+    return;
+  }
   if (url === '/pet-novel-page.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
@@ -8367,6 +8405,7 @@ const server = http.createServer((req, res) => {
     state.novelPageSeq = Math.max(0, Number(state.novelPageSeq) || 0) + 1;
     state.novelPageDir = dir;
     state.novelPageAction = action;
+    broadcastLiveEvent('novel-page', { seq: state.novelPageSeq, dir, action });
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ ok: true, seq: state.novelPageSeq, dir, action }));
   }
@@ -8386,6 +8425,7 @@ const server = http.createServer((req, res) => {
       liveCanvasFrame.ver += 1;
       podcastLiveState.canvasVer = liveCanvasFrame.ver;
       if (podcastLiveState.active && podcastLiveState.desktopWallpaper) startLiveWallpaperWindow();
+      broadcastLiveEvent('live', { channel: podcastLiveState.channel, canvasVer: liveCanvasFrame.ver });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, canvasVer: liveCanvasFrame.ver }));
     });
@@ -8454,6 +8494,13 @@ const server = http.createServer((req, res) => {
         try { fs.unlinkSync(PET_CLOSED_PATH); } catch {}
         startPet();
       }
+      broadcastLiveEvent('live', {
+        channel: podcastLiveState.channel,
+        playing: podcastLiveState.playing,
+        cuesVer: podcastLiveState.cuesVer,
+        contentVer: podcastLiveState.contentVer,
+        canvasVer: podcastLiveState.canvasVer,
+      });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({
         ok: true,
@@ -8530,6 +8577,7 @@ const server = http.createServer((req, res) => {
       }
       podcastActionSeq += 1;
       podcastActionCmd = act;
+      broadcastLiveEvent('podcast-action', { seq: podcastActionSeq, action: act });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, seq: podcastActionSeq, action: act }));
     });
@@ -8701,6 +8749,7 @@ const server = http.createServer((req, res) => {
       state.novelPageSeq = Math.max(0, Number(state.novelPageSeq) || 0) + 1;
       state.novelPageDir = dir < 0 ? -1 : 1;
       state.novelPageAction = 'turn';
+      broadcastLiveEvent('novel-page', { seq: state.novelPageSeq, dir: state.novelPageDir, action: 'turn' });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, novelPageSeq: state.novelPageSeq, dir: state.novelPageDir }));
     }
