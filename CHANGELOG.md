@@ -3,6 +3,15 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.2] - 2026-12-08
+
+### 「模型接口」原生支持 Magpie 网关 & Apple 播客丝滑自动接管重构
+
+- **「模型接口」原生支持 Magpie（`com.yetone.magpie`，本机 / 局域网 / Tailscale）**：新增原生 `magpie` 接口格式与「🐦 填入 Magpie 配置」预设按钮，自动探测本机 `~/.config/magpie/settings.json`（`lanKey` / `visible`）、`caller-keys.json` 与 `127.0.0.1:3425/v1`；对裸地址（如 `http://100.117.248.70:3425`）自动补齐 `/v1`，支持本机免 Key 或跨设备 `lanKey`，提供「🔄 拉取模型」一键获取 `/v1/models` 下拉列表（`auto/*` 路由模型优先置顶），并脱敏透传 Magpie 真实 JSON `error.message`（如 `MAGPIE_ALLOW_IPS` 白名单拦截与网关密钥提示）。
+- **云端主账号同步（`mirroring`）模式下私网 Magpie 本机直连**：登录云端主账号时，绑定本机、局域网或 Tailscale Magpie 自动存为本机设备级覆盖（`scope: 'device'`），不往云端服务器转发私网地址；造句批改、派大星聊天/提问、AI 例句、小说与播客双语字幕翻译全部由本机无缝直连调用，解绑后自动恢复云端主账号模型。
+- **Apple 播客 → WordPaper 丝滑自动接管（macOS 13–27+ 公开框架实测）**：重构双架构原生辅助程序 `bin/media-pause`，废弃在 macOS 15.4+/26/27 无私有 entitlement 时静默失效的 `MRMediaRemoteSendCommand` 及脆弱的 13 秒 `ZLASTDATEPLAYED` 窗口，改用公开框架 `CoreAudio`（`kAudioHardwarePropertyProcessObjectList` / `kAudioProcessPropertyIsRunningOutput`）+ `IOKit` 电源断言 + `NSRunningApplication`，毫秒级精确识别 `com.apple.podcasts` 实时音频流；接管时自动收起并优雅退出 `Podcasts.app`，回读其刷入 `MTLibrary.sqlite-wal` 的精确 `ZPLAYHEAD` 秒数续播并开启实时双语字幕壁纸与派大星耳机态，彻底杜绝双音频叠播且无需手动切回关闭原播客。
+- **`v2.7.1` 用户应用内 `CDHash` 无损热更新直达**：保持原生主窗口二进制 `nativePreSignSha256` 不变，`v2.7.1` 用户点击「一键更新」自动走 Mode A（包外 `payload/` 热更新并原子同步双架构已签名 `media-pause`），100% 冻结 `WordPaper.app` `CDHash` 与已授予的 macOS TCC「完全磁盘访问权限」。
+
 ## [2.7.1] - 2026-12-08
 
 ### macOS Bundle 级代码签名、`CDHash` 无损热更新与「完全磁盘访问权限」彻底修复

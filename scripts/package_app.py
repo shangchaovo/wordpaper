@@ -231,14 +231,21 @@ def sign_and_verify_app_bundle(app_path, bundle_id=None, identity=None, write_ex
 
 
 def build_universal_swift_helper(name, src_swift, out_bin):
-    """Compile a universal (arm64 + x86_64) Swift helper binary, reusing BUILD cache when available."""
+    """Compile a universal (arm64 + x86_64) Swift helper binary, keyed by source SHA-256."""
     os.makedirs(os.path.dirname(out_bin), exist_ok=True)
+    with open(src_swift, "rb") as sf:
+        src_sha = hashlib.sha256(sf.read()).hexdigest()
     cache_dir = os.path.join(BUILD, "swift-helpers") if os.path.isdir(BUILD) else None
     cached = os.path.join(cache_dir, name) if cache_dir else None
-    if cached and os.path.isfile(cached) and os.path.getmtime(cached) >= os.path.getmtime(src_swift):
-        shutil.copy2(cached, out_bin)
-        os.chmod(out_bin, 0o755)
-        return
+    cached_sha_file = (cached + ".src-sha256") if cached else None
+    if cached and os.path.isfile(cached) and cached_sha_file and os.path.isfile(cached_sha_file):
+        try:
+            if open(cached_sha_file, "r", encoding="utf-8").read().strip() == src_sha:
+                shutil.copy2(cached, out_bin)
+                os.chmod(out_bin, 0o755)
+                return
+        except OSError:
+            pass
     arm_out = out_bin + ".arm64"
     x64_out = out_bin + ".x86_64"
     try:
@@ -246,10 +253,12 @@ def build_universal_swift_helper(name, src_swift, out_bin):
         run(["swiftc", "-O", "-target", "x86_64-apple-macos13.0", src_swift, "-o", x64_out])
         run(["lipo", "-create", "-output", out_bin, arm_out, x64_out])
         os.chmod(out_bin, 0o755)
-        if cached:
+        if cached and cached_sha_file:
             os.makedirs(cache_dir, exist_ok=True)
             shutil.copy2(out_bin, cached)
             os.chmod(cached, 0o755)
+            with open(cached_sha_file, "w", encoding="utf-8") as cf:
+                cf.write(src_sha + "\n")
     finally:
         for p in (arm_out, x64_out):
             if os.path.exists(p):
