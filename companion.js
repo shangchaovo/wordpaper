@@ -55,7 +55,13 @@ const PET_POSITION_PATH = migratedRuntimePath('pet-position.json');
  * APP_MODE = 进程确实长在某个 WordPaper.app bundle 里(开发目录跑时为 false)。 */
 let BUNDLED_VERSION = '';
 try { BUNDLED_VERSION = fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim(); } catch {}
-const APP_MODE = (() => { try { return fs.realpathSync(ROOT).includes('WordPaper.app'); } catch { return false; } })();
+const APP_MODE = (() => {
+  try {
+    return fs.realpathSync(ROOT).includes('WordPaper.app')
+      || Boolean(process.env.WORDPAPER_APP_BUNDLE && process.env.WORDPAPER_APP_BUNDLE.endsWith('.app'))
+      || Boolean(process.env.WORDPAPER_BUNDLE_RESOURCES && process.env.WORDPAPER_BUNDLE_RESOURCES.includes('WordPaper.app'));
+  } catch { return false; }
+})();
 
 /* ---------------- config ---------------- */
 const CONFIG_PATH = process.env.WORDPAPER_CONFIG_PATH || migratedRuntimePath('companion-config.json');
@@ -7387,6 +7393,7 @@ function validatedAppPath(value) {
 function nativeAppPath() {
   return validatedAppPath(CFG.desktopAppPath)
     || validatedAppPath(process.env.WORDPAPER_NATIVE_APP_PATH)
+    || validatedAppPath(process.env.WORDPAPER_APP_BUNDLE)
     || (APP_MODE ? validatedAppPath(path.resolve(ROOT, '../..')) : '');
 }
 function openWorkspace(destination, callback = () => {}) {

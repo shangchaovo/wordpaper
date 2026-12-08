@@ -146,19 +146,24 @@ u.__setHttpsGet((url,cb)=>{
         run(['clang', '-arch', 'arm64', '-arch', 'x86_64', '-O2', '-fobjc-arc',
              '-mmacosx-version-min=13.0', '-framework', 'Cocoa', '-framework', 'WebKit',
              '-o', contents / 'MacOS/WordPaper', source])
+        native_presign_sha = hashlib.sha256((contents / 'MacOS/WordPaper').read_bytes()).hexdigest()
         manifest_path = resources / 'RELEASE_SHA256.json'
         manifest = json.loads(manifest_path.read_text())
         manifest['version'] = version
+        manifest['nativePreSignSha256'] = native_presign_sha
+        manifest['bundleFiles'].pop('MacOS/WordPaper', None)
         for name in manifest['files']:
             manifest['files'][name] = hashlib.sha256((resources / name).read_bytes()).hexdigest()
         for name in manifest['bundleFiles']:
             manifest['bundleFiles'][name] = hashlib.sha256((contents / name).read_bytes()).hexdigest()
         manifest_path.write_text(json.dumps(manifest))
+        package.sign_and_verify_app_bundle(str(app), bundle_id=bundle_id)
         return manifest
 
-    build_fixture(installed, OLD_VERSION)
+    old_manifest = build_fixture(installed, OLD_VERSION)
     target_manifest = build_fixture(candidate, TARGET_VERSION)
-    assert hashlib.sha256((installed / 'Contents/MacOS/WordPaper').read_bytes()).hexdigest() != target_manifest['bundleFiles']['MacOS/WordPaper']
+    assert old_manifest['nativePreSignSha256'] != target_manifest['nativePreSignSha256']
+    assert (installed / 'Contents/MacOS/WordPaper').read_bytes() != (candidate / 'Contents/MacOS/WordPaper').read_bytes()
     run(['hdiutil', 'create', '-srcfolder', candidate.parent, '-fs', 'HFS+', '-format', 'UDZO', dmg])
     print('PASS stage 1: isolated old/new native bundles and real target DMG built', flush=True)
 
@@ -201,6 +206,15 @@ int main(int argc,char **argv){
 
     old_report, new_report = temp / f'native-{OLD_VERSION}.jsonl', temp / f'native-{TARGET_VERSION}.jsonl'
     sentinel = data / 'preserve-me.txt'; sentinel.write_text('durable user data')
+    run(['node', '-e', '''
+      const crypto = require("crypto");
+      const { openStorage } = require(process.argv[1]);
+      const salt = crypto.randomBytes(16);
+      const derived = crypto.scryptSync("isolated-update-password", salt, 64, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
+      const s = openStorage(process.argv[2]);
+      s.createUser("native_update_fixture", "native_update_fixture", `scrypt$32768$8$1$${salt.toString("base64url")}$${derived.toString("base64url")}`);
+      s.close();
+    ''', ROOT / 'lib/storage.js', data])
     app_log = (temp / 'native.log').open('wb')
     original = subprocess.Popen([str(installed / 'Contents/MacOS/WordPaper')], stdout=app_log, stderr=app_log)
     new_pid = None
@@ -208,7 +222,7 @@ int main(int argc,char **argv){
         wait_for(lambda: request('/healthz')['version'] == OLD_VERSION)
         initial = wait_for(lambda: next((e for e in events(old_report) if e['event'] == 'loaded'), None))
         assert initial['pid'] == original.pid and initial['visible'], initial
-        account = request('/api/auth/register', {'username': 'native_update_fixture', 'password': 'isolated-update-password'}, headers={'Origin': base})
+        account = request('/api/auth/login', {'username': 'native_update_fixture', 'password': 'isolated-update-password'}, headers={'Origin': base})
         csrf_headers = {'Origin': base, 'X-CSRF-Token': account['csrfToken']}
         reminders = [{'id': 'keep-this', 'text': '保留我的学习记录', 'done': False}]
         review = {'ielts': {'words': {'anchor|锚': {'word': {'word': 'anchor', 'meaning': '锚'},
@@ -249,6 +263,10 @@ int main(int argc,char **argv){
         assert json.loads((installed / 'Contents/Resources/RELEASE_SHA256.json').read_text()) == target_manifest
         for name, digest in target_manifest['bundleFiles'].items():
             assert hashlib.sha256((installed / 'Contents' / name).read_bytes()).hexdigest() == digest
+        run(['/usr/bin/codesign', '--verify', '--strict', '--verbose=4', installed])
+        cs_meta = subprocess.run(['/usr/bin/codesign', '-dvvv', str(installed)], check=True, capture_output=True, text=True)
+        cs_info = (cs_meta.stdout or '') + '\n' + (cs_meta.stderr or '')
+        assert f'Identifier={bundle_id}' in cs_info and 'linker-signed' not in cs_info, cs_info
         actual_commands = events(commands)
         mount = next(e for e in actual_commands if e['command'] == '/usr/bin/hdiutil' and e['args'][0] == 'attach')
         assert '-nobrowse' in mount['args'] and '-noautoopen' in mount['args']

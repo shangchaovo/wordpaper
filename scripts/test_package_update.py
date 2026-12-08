@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -34,8 +36,36 @@ def copy_app(dmg, destination, mount):
     try:
         destination.parent.mkdir(parents=True, exist_ok=True)
         run(['ditto', mount / 'WordPaper.app', destination])
+        ext_digest = mount / '.wordpaper-bundle-sha256.json'
+        if ext_digest.is_file():
+            shutil.copy2(ext_digest, destination.parent / '.wordpaper-bundle-sha256.json')
     finally:
         run(['hdiutil', 'detach', mount, '-force'])
+
+def verify_tcc_signature(app_dir, expected_id='cc.cd.wordpaper.companion'):
+    run(['/usr/bin/codesign', '--verify', '--strict', '--verbose=4', app_dir])
+    meta = subprocess.run(['/usr/bin/codesign', '-dvvv', str(app_dir)], capture_output=True, text=True, timeout=30)
+    assert meta.returncode == 0, meta.stdout + meta.stderr
+    info = (meta.stdout or '') + '\n' + (meta.stderr or '')
+    assert f'Identifier={expected_id}' in info, info
+    assert 'linker-signed' not in info, info
+    assert 'Info.plist=not bound' not in info and 'Info.plist entries=' in info, info
+    assert 'Sealed Resources=none' not in info and 'Sealed Resources' in info, info
+    req = subprocess.run(['/usr/bin/codesign', '-d', '-r-', str(app_dir)], capture_output=True, text=True, timeout=30)
+    assert req.returncode == 0 and 'designated =>' in ((req.stdout or '') + (req.stderr or '')), req.stdout + req.stderr
+    for line in info.splitlines():
+        if line.startswith('CDHash='):
+            return line.split('=', 1)[1].strip()
+    raise AssertionError('Missing CDHash in codesign -dvvv output:\n' + info)
+
+def snapshot_bundle_digests(app_dir):
+    snap = {}
+    for fp in sorted(app_dir.rglob('*')):
+        if fp.is_symlink():
+            snap[str(fp.relative_to(app_dir))] = 'symlink:' + os.readlink(fp)
+        elif fp.is_file():
+            snap[str(fp.relative_to(app_dir))] = hashlib.sha256(fp.read_bytes()).hexdigest()
+    return snap
 
 with tempfile.TemporaryDirectory(prefix='wordpaper-package-update-') as folder:
     temp = Path(folder)
@@ -58,7 +88,9 @@ with tempfile.TemporaryDirectory(prefix='wordpaper-package-update-') as folder:
         assert {'arm64', 'x86_64'} <= set(run(['lipo', '-archs', res / 'lib/native-bin' / helper]).split())
     assert (res / 'desktop-live-wallpaper.html').is_file()
     assert (res / 'assets/desktop-live-wallpaper.html').is_file()
-    print('PASS built app contains assets, complete manifest and universal binaries', flush=True)
+    assert len(manifest.get('nativePreSignSha256', '')) == 64
+    source_cdhash = verify_tcc_signature(source)
+    print(f'PASS built app contains assets, complete manifest, universal binaries and valid TCC signature (CDHash={source_cdhash})', flush=True)
     dmg = args.candidate_dmg.resolve() if args.candidate_dmg else temp / 'candidate.dmg'
     if not args.candidate_dmg:
         run(['hdiutil', 'create', '-srcfolder', source.parent, '-fs', 'HFS+', '-format', 'UDZO', dmg])
@@ -117,6 +149,75 @@ u.applyUpdate(process.env.WP_PACKAGE_CURRENT,process.env.WP_PACKAGE_VERSION,()=>
     assert flag['appPath'] == str(installed.parent.resolve())
     for name, digest in manifest['files'].items():
         assert hashlib.sha256((oldres / name).read_bytes()).hexdigest() == digest
+    installed_cdhash = verify_tcc_signature(installed.parent)
+    print(f'PASS Mode B bundle install preserved valid TCC signature (CDHash={installed_cdhash})', flush=True)
+
+    # ── Mode A (CDHash-preserving external payload/ hot-update) verification ──
+    tree_before_hot = snapshot_bundle_digests(installed.parent)
+    ver_parts = [int(x) for x in package.VERSION.split('.')]
+    hot_version = f'{ver_parts[0]}.{ver_parts[1]}.{ver_parts[2] + 1}'
+    hot_source = temp / 'hot-image/WordPaper.app'
+    hot_source.parent.mkdir(parents=True, exist_ok=True)
+    run(['ditto', source, hot_source])
+    hot_res = hot_source / 'Contents/Resources'
+    (hot_res / 'VERSION').write_text(hot_version)
+    hot_plist_path = hot_source / 'Contents/Info.plist'
+    hot_plist = plistlib.loads(hot_plist_path.read_bytes())
+    hot_plist['CFBundleShortVersionString'] = hot_version
+    hot_plist['CFBundleVersion'] = hot_version
+    hot_plist_path.write_bytes(plistlib.dumps(hot_plist))
+    hot_marker = '\n/* mode-a-cdhash-preserved-hot-update */\n'
+    (hot_res / 'js/app.js').write_text((hot_res / 'js/app.js').read_text(encoding='utf-8') + hot_marker, encoding='utf-8')
+    hot_manifest = json.loads((hot_res / 'RELEASE_SHA256.json').read_text())
+    hot_manifest['version'] = hot_version
+    hot_manifest['files']['VERSION'] = hashlib.sha256((hot_res / 'VERSION').read_bytes()).hexdigest()
+    hot_manifest['files']['js/app.js'] = hashlib.sha256((hot_res / 'js/app.js').read_bytes()).hexdigest()
+    hot_manifest['bundleFiles']['Info.plist'] = hashlib.sha256(hot_plist_path.read_bytes()).hexdigest()
+    (hot_res / 'RELEASE_SHA256.json').write_text(json.dumps(hot_manifest, ensure_ascii=False, indent=1, sort_keys=True), encoding='utf-8')
+    package.sign_and_verify_app_bundle(str(hot_source))
+    hot_dmg = temp / 'hot-candidate.dmg'
+    run(['hdiutil', 'create', '-srcfolder', hot_source.parent, '-fs', 'HFS+', '-format', 'UDZO', hot_dmg])
+    (state / 'update-pending.json').unlink(missing_ok=True)
+    hot_env = {**os.environ, 'WORDPAPER_DATA_DIR': str(state), 'WP_PACKAGE_ROOT': str(oldres), 'WP_PACKAGE_CURRENT': package.VERSION,
+               'WP_PACKAGE_DEST': str(oldres), 'WP_PACKAGE_DMG': str(hot_dmg), 'WP_PACKAGE_VERSION': hot_version}
+    print(run(['node', runner], env=hot_env).strip(), flush=True)
+    cdhash_after_hot = verify_tcc_signature(installed.parent)
+    assert cdhash_after_hot == installed_cdhash, f'CDHash changed during Mode A update: {installed_cdhash} -> {cdhash_after_hot}'
+    assert snapshot_bundle_digests(installed.parent) == tree_before_hot, 'Mode A touched files inside WordPaper.app!'
+    payload_dir = state / 'payload'
+    assert (payload_dir / 'VERSION').read_text().strip() == hot_version
+    assert hot_marker in (payload_dir / 'js/app.js').read_text(encoding='utf-8')
+    assert (payload_dir / 'bin/shazam-align').is_file() and (payload_dir / 'bin/media-pause').is_file()
+    hot_flag = json.loads((state / 'update-pending.json').read_text())
+    assert hot_flag['to'] == hot_version and hot_flag['nativeReplaced'] is False and hot_flag.get('mode') == 'payload', hot_flag
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0)); hot_port = sock.getsockname()[1]
+    hot_launch_env = {**os.environ, 'PORT': str(hot_port), 'WORDPAPER_DATA_DIR': str(state),
+                      'WORDPAPER_LOG_DIR': str(temp / 'hot-logs'), 'WORDPAPER_SKIP_COMPANION': '1',
+                      'WORDPAPER_COMPANION_AUTOSTART': '0', 'NODE_ENV': 'test'}
+    hot_launch_env.pop('WORDPAPER_PAYLOAD_DIR', None)
+    hot_proc = subprocess.Popen(['/bin/bash', str(installed / 'MacOS/launcher.sh')], env=hot_launch_env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    hot_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        for _ in range(80):
+            try:
+                hot_health = json.load(hot_opener.open(f'http://127.0.0.1:{hot_port}/healthz', timeout=1)); break
+            except OSError:
+                time.sleep(.1)
+        else:
+            raise AssertionError('launcher did not start hot-updated payload server')
+        assert hot_health['version'] == hot_version and hot_health.get('desktopCloud') is True, hot_health
+        with hot_opener.open(f'http://127.0.0.1:{hot_port}/js/app.js') as resp:
+            assert hot_marker.encode('utf-8') in resp.read()
+        print(f'PASS Mode A external payload hot-update served v{hot_version} with 100% frozen CDHash ({cdhash_after_hot})', flush=True)
+    finally:
+        if hot_proc.poll() is None:
+            os.killpg(hot_proc.pid, signal.SIGTERM)
+            try: hot_proc.wait(timeout=8)
+            except subprocess.TimeoutExpired: os.killpg(hot_proc.pid, signal.SIGKILL); hot_proc.wait()
+    shutil.rmtree(payload_dir, ignore_errors=True)
+    (state / 'update-pending.json').unlink(missing_ok=True)
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]
     env.update(PORT=str(port), HOST='127.0.0.1', WORDPAPER_MODE='public', NODE_ENV='test', WORDPAPER_COMPANION_AUTOSTART='0')

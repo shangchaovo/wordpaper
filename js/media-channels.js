@@ -674,8 +674,8 @@
         `}
         <div class="muted" style="font-size:12.5px;line-height:1.65;padding:10px 12px;border-radius:12px;background:rgba(128,128,128,0.08)">
           ${isBooks
-            ? `需要授权「完全磁盘访问权限」才能自动扫描 Apple 图书。若列表里已有 WordPaper，先选中点左下角 <b>−</b> 移除，再点 <b>+</b> 重新添加 <code>/Applications/WordPaper.app</code> 后点击「重新扫描」。`
-            : `直读本机 <b>Apple 播客官方 TTML 字幕</b>需授予「完全磁盘访问权限」：若系统设置列表中已有 WordPaper，请先选中点左下角 <b>−</b> 移除，再点 <b>+</b> 重新添加 <code>/Applications/WordPaper.app</code> 并重新扫描。`}
+            ? `需要授权「完全磁盘访问权限」才能自动扫描 Apple 图书。若系统设置中开关已打开仍提示无权限，请将 WordPaper 开关关闭后重新打开一次（或先选中点左下角 <b>−</b> 移除，再点 <b>+</b> 重新添加 <code>/Applications/WordPaper.app</code>），再按 <b>⌘Q</b> 重启 WordPaper。`
+            : `直读本机 <b>Apple 播客官方 TTML 字幕</b>需授予「完全磁盘访问权限」：若系统设置中开关已打开仍提示无权限，请将 WordPaper 开关关闭后重新打开一次（或先选中点左下角 <b>−</b> 移除，再点 <b>+</b> 重新添加 <code>/Applications/WordPaper.app</code>），再按 <b>⌘Q</b> 重启 WordPaper。`}
           ${showAnim ? '' : `<button id="btn-perm-show-demo" type="button" style="border:none;background:none;color:var(--accent);font-size:12px;cursor:pointer;margin-left:6px;text-decoration:underline">查看授权图解</button>`}
         </div>
         <div class="perm-actions">
@@ -944,11 +944,15 @@
       const msg = permReq
         ? '需要「完全磁盘访问权限」才能读取 Apple 播客字幕。'
         : (appleUrl ? '在 Apple 播客里打开这一集，字幕会自动同步过来。' : '这一集没有官方字幕，可以用「📎 导入字幕」添加。');
+      const permTipHtml = permReq
+        ? '<span style="font-size:12px;line-height:1.55;opacity:0.88">若系统设置中开关已打开仍提示无权限，请将 WordPaper 开关关闭后重新打开一次，再按 ⌘Q 重启 WordPaper。</span>'
+        : '';
       const btnHtml = permReq
         ? '<button id="btn-podcast-fix-perm" class="btn small primary" type="button">打开系统设置</button>'
         : (appleUrl ? '<button id="btn-podcast-open-apple-sub" class="btn small primary" type="button">在 Apple 播客中打开</button>' : '');
       list.innerHTML = `<div class="muted" style="display:flex;flex-direction:column;gap:8px;align-items:flex-start">
         <span>${msg}</span>
+        ${permTipHtml}
         ${btnHtml}
         ${canWhisperFallback ? `<button id="btn-podcast-whisper-fallback" type="button" style="border:none;background:none;color:var(--ink-soft);font-size:11.5px;cursor:pointer;padding:0;text-decoration:underline">用本机 Whisper 识别前 3 分钟</button>` : ''}
       </div>`;
@@ -961,9 +965,14 @@
       });
       $('#btn-podcast-fix-perm', list)?.addEventListener('click', async () => {
         try {
-          await apiJson('/api/media/open-privacy', { method: 'POST', body: {} });
-          toast('勾选 WordPaper 后重新打开 WordPaper 即可');
-        } catch (err) { toast(err.message || '打开设置失败'); }
+          await apiJson('/api/media/podcasts/open-fda-settings', { method: 'POST', body: {} });
+          toast('已打开「完全磁盘访问权限」：若开关已开仍无权限，请关开一次开关后按 ⌘Q 重启 WordPaper');
+        } catch {
+          try {
+            await apiJson('/api/media/open-privacy', { method: 'POST', body: {} });
+            toast('已打开「完全磁盘访问权限」：若开关已开仍无权限，请关开一次开关后按 ⌘Q 重启 WordPaper');
+          } catch (err) { toast(err.message || '打开设置失败'); }
+        }
       });
       $('#btn-podcast-whisper-fallback', list)?.addEventListener('click', () => runOptionalWhisperFallback());
       return;

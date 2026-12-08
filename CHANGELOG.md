@@ -3,6 +3,15 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.1] - 2026-12-08
+
+### macOS Bundle 级代码签名、`CDHash` 无损热更新与「完全磁盘访问权限」彻底修复
+
+- **Bundle 级规范代码签名（修复 macOS TCC「完全磁盘访问权限」勾选后仍报 `deny(1) file-read-data`）**：`scripts/package_app.py` 现对构建出的 `WordPaper.app` 执行完整 Bundle 级代码签名（默认 `--sign - --identifier cc.cd.wordpaper.companion`，亦支持通过 `WORDPAPER_CODESIGN_IDENTITY` 指定正式 `Developer ID` 证书），提前置入 `bin/node-*` 并单独签名 `MacOS/launcher.sh`、`Resources/bin/{shazam-align,media-pause}`（绝不使用 `--deep`，完整保留官方 Node.js Foundation 签名与 V8 JIT 权限），绑定 `Info.plist`、封存 `Contents/_CodeSignature/CodeResources` 并合成合法 Designated Requirement，彻底消除裸链接器签名（`0x20002 linker-signed` / `Info.plist=not bound`）导致的 `tccd` Bundle ID 与可执行路径非对称失配。
+- **双模式智能应用内自更新（常规更新冻结 `CDHash`，零二次 TCC 授权）**：`lib/updater.js` 与 `scripts/macos-launcher.sh` 升级为双通道智能热更新架构——当已安装 `WordPaper.app` 签名有效且底层原生宿主二进制（`nativePreSignSha256`）、`MacOS/launcher.sh` 与 `Info.plist` 结构未变更时，自动走 **Mode A（包外 `~/Library/Application Support/WordPaper/payload` 无损热更新）**，`.app` 包内零字节改动、`CDHash` 100% 冻结不变，已授予的「完全磁盘访问权限」与「自动化权限」跨版本永久延续；当底层原生壳变更或旧包尚未签名时，自动走 **Mode B（完整 Bundle 更新 + `ditto` 扩展属性签名保持与回退重签校验）**。
+- **存量 `v2.6.2–v2.7.0` 用户启动自动签名自愈**：`RELEASE_SHA256.json` 采用 `nativePreSignSha256` + 包外 `.wordpaper-bundle-sha256.json` 解开外层 `codesign` 与主二进制的循环哈希依赖，100% 兼容旧版更新器一键升级；`macos-launcher.sh` 新增启动一次性 Bundle 签名自检与自愈，并支持 `semver(payload/VERSION) >= semver(bundle/VERSION)` 语义化比较（手动拖入更新版 DMG 时自动回落包内）。
+- **Apple 播客权限引导与排障提示优化**：新增 `/api/media/podcasts/open-fda-settings` 一键直达系统设置「完全磁盘访问权限」面板及轻量签名状态自检（`signatureState`），明确提示开关重刷与 `⌘Q` 重启步骤；`release-macos.yml` 与 `test_package_update.py` / `test_launcher.py` / `test_native_update.py` 新增严格的 `codesign --verify --strict` 与 `CDHash` 不变性自动化门禁。
+
 ## [2.7.0] - 2026-12-07
 
 ### 三频道实时动态壁纸、Apple 播客 ShazamKit 对齐、像素派大星耳机伴听与桌宠工坊

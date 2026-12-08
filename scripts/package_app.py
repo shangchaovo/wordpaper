@@ -38,11 +38,15 @@ Self-test hooks (used by CI-ish checks, harmless for users):
   WORDPAPER_SKIP_COMPANION=1 start server only (no pet/wallpaper)
   WORDPAPER_RUNTIME_DIR      override the runtime cache location
 
-The app is UNSIGNED: first launch needs 系统设置→隐私与安全性→仍要打开 once
+The app is bundle-level ad-hoc signed (`--sign - --identifier cc.cd.wordpaper.companion`,
+or signed with `WORDPAPER_CODESIGN_IDENTITY` when a Developer ID identity is
+provided) so macOS TCC binds Full Disk Access & Automation cleanly to the bundle
+identifier while keeping bundled Node's V8 JIT entitlements intact (never `--deep`).
+Without Apple notarization, first launch still needs 系统设置→隐私与安全性→仍要打开 once
 (documented in 使用说明.txt on the DMG and in the site's download modal).
-Developer-ID signing + notarization can be layered on later without changing
-the bundle layout.
 """
+import hashlib
+import json
 import os
 import plistlib
 import re
@@ -62,6 +66,7 @@ DMG_BG = os.path.join(ROOT, "assets", "dmg-background.png")
 APP_NAME = "WordPaper.app"
 EXEC_NAME = "WordPaper"
 BUNDLE_ID = "cc.cd.wordpaper.companion"
+BUNDLE_DIGEST_FILENAME = ".wordpaper-bundle-sha256.json"
 # VERSION is the build source; update discovery only uses complete stable releases.
 VERSION = open(os.path.join(ROOT, "VERSION"), encoding="utf-8").read().strip()
 VOLNAME = "WordPaper 每日壁纸"
@@ -148,6 +153,81 @@ def log(msg):
 
 def run(cmd, **kw):
     return subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
+
+
+def resolve_codesign_identity(identity=None):
+    raw = identity if identity is not None else os.environ.get("WORDPAPER_CODESIGN_IDENTITY", "-")
+    return (raw or "-").strip() or "-"
+
+
+def sign_macho_binary(binary_path, identifier, identity=None):
+    """Sign an individual standalone Mach-O helper without touching sibling binaries."""
+    actual_identity = resolve_codesign_identity(identity)
+    run(["/usr/bin/codesign", "--force", "--sign", actual_identity, "--identifier", identifier, binary_path])
+    run(["/usr/bin/codesign", "--verify", "--strict", binary_path])
+
+
+def sign_and_verify_app_bundle(app_path, bundle_id=None, identity=None, write_external_digest=True):
+    """Apply a bundle-level code signature (NEVER --deep) and strictly assert TCC invariants."""
+    app_path = os.path.abspath(app_path)
+    plist_path = os.path.join(app_path, "Contents", "Info.plist")
+    with open(plist_path, "rb") as f:
+        plist = plistlib.load(f)
+    actual_bundle_id = (bundle_id or plist.get("CFBundleIdentifier") or BUNDLE_ID).strip()
+    actual_version = str(plist.get("CFBundleShortVersionString") or plist.get("CFBundleVersion") or VERSION).strip()
+    actual_identity = resolve_codesign_identity(identity)
+
+    # Secondary executables inside Contents/MacOS/ (such as launcher.sh) are nested
+    # code subcomponents to codesign; signing launcher.sh stores its signature in xattrs
+    # without altering a single byte of launcher.sh's file stream.
+    launcher_sub = os.path.join(app_path, "Contents", "MacOS", "launcher.sh")
+    if os.path.isfile(launcher_sub):
+        run(["/usr/bin/codesign", "--force", "--sign", actual_identity,
+             "--identifier", f"{actual_bundle_id}.launcher", launcher_sub])
+
+    run(["/usr/bin/codesign", "--force", "--sign", actual_identity, "--identifier", actual_bundle_id, app_path])
+    run(["/usr/bin/codesign", "--verify", "--strict", "--verbose=4", app_path])
+
+    meta = run(["/usr/bin/codesign", "-dvvv", app_path])
+    info = (meta.stdout or "") + "\n" + (meta.stderr or "")
+    if f"Identifier={actual_bundle_id}" not in info:
+        raise RuntimeError(f"codesign Identifier mismatch on {app_path}:\n{info}")
+    if "linker-signed" in info:
+        raise RuntimeError(f"codesign still carries linker-signed flag on {app_path}:\n{info}")
+    if "Info.plist=not bound" in info or "Info.plist entries=" not in info:
+        raise RuntimeError(f"codesign did not bind Info.plist on {app_path}:\n{info}")
+    if "Sealed Resources=none" in info or "Sealed Resources" not in info:
+        raise RuntimeError(f"codesign did not seal Resources on {app_path}:\n{info}")
+    if "CDHash=" not in info:
+        raise RuntimeError(f"codesign missing CDHash on {app_path}:\n{info}")
+
+    req = run(["/usr/bin/codesign", "-d", "-r-", app_path])
+    req_info = (req.stdout or "") + "\n" + (req.stderr or "")
+    if "designated =>" not in req_info:
+        raise RuntimeError(f"codesign missing Designated Requirement on {app_path}:\n{req_info}")
+
+    if write_external_digest:
+        parent_dir = os.path.dirname(app_path)
+        if os.path.isdir(parent_dir):
+            bundle_digest = {
+                "version": actual_version,
+                "bundleIdentifier": actual_bundle_id,
+                "bundleFiles": {},
+            }
+            for rel in (f"MacOS/{EXEC_NAME}", "_CodeSignature/CodeResources"):
+                fp = os.path.join(app_path, "Contents", rel)
+                if os.path.isfile(fp):
+                    with open(fp, "rb") as bf:
+                        bundle_digest["bundleFiles"][rel] = hashlib.sha256(bf.read()).hexdigest()
+            with open(os.path.join(parent_dir, BUNDLE_DIGEST_FILENAME), "w", encoding="utf-8") as out_f:
+                json.dump(bundle_digest, out_f, ensure_ascii=False, indent=1, sort_keys=True)
+
+    cdhash = ""
+    for line in info.splitlines():
+        if line.startswith("CDHash="):
+            cdhash = line.split("=", 1)[1].strip()
+            break
+    return {"bundleIdentifier": actual_bundle_id, "cdhash": cdhash, "info": info}
 
 
 def build_universal_swift_helper(name, src_swift, out_bin):
@@ -239,9 +319,11 @@ def build_app(dest, bundled_arch, include_speech=True):
     lib_native_bin = os.path.join(res, "lib", "native-bin")
     os.makedirs(bin_dir, exist_ok=True)
     os.makedirs(lib_native_bin, exist_ok=True)
+    codesign_identity = resolve_codesign_identity()
     for helper_name, helper_src in NATIVE_SWIFT_HELPERS:
         helper_dest = os.path.join(bin_dir, helper_name)
         build_universal_swift_helper(helper_name, helper_src, helper_dest)
+        sign_macho_binary(helper_dest, f"{BUNDLE_ID}.{helper_name}", identity=codesign_identity)
         lib_mirror = os.path.join(lib_native_bin, helper_name)
         shutil.copy2(helper_dest, lib_mirror)
         os.chmod(lib_mirror, 0o755)
@@ -256,13 +338,34 @@ def build_app(dest, bundled_arch, include_speech=True):
             shutil.copytree(source, os.path.join(res, "lib", "tts-runtime", arch),
                             symlinks=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
+    # Copy bundled Node runtime BEFORE RELEASE_SHA256.json and BEFORE outer bundle codesign!
+    # Copying any file into Contents/Resources/ after codesign would invalidate CodeResources,
+    # and we never use codesign --deep so Node retains its official Developer ID + V8 JIT entitlements.
+    if bundled_arch:
+        src = os.path.join(NODE_DIST, f"node-{bundled_arch}")
+        if not os.path.exists(src):
+            raise SystemExit(f"缺自带运行时: {src}(见 scripts/node-dist/README)")
+        os.makedirs(bin_dir, exist_ok=True)
+        node_name = "node-x86_64" if bundled_arch == "x64" else f"node-{bundled_arch}"
+        shutil.copy2(src, os.path.join(bin_dir, node_name))
+        os.chmod(os.path.join(bin_dir, node_name), 0o755)
+
     # RELEASE_SHA256.json — 应用内自更新(/api/update/apply)用它在 rsync 后
-    # 校验各文件完整落地。逐文件记录「刚拷进本 bundle 的那一份」的摘要。
-    import hashlib, json as _json
-    manifest = {"version": VERSION, "files": {}, "bundleFiles": {}}
+    # 校验各文件完整落地。注意:外层 codesign 会把 CodeResources 摘要写入
+    # Contents/MacOS/WordPaper 的 __LINKEDIT 段，因此包内 RELEASE_SHA256.json
+    # 记录签名前逻辑哈希 nativePreSignSha256(不把 MacOS/WordPaper 放进包内
+    # bundleFiles，既解开循环哈希又 100% 兼容 v2.6.2–v2.7.0 旧更新器)；
+    # 签名后 MacOS/WordPaper 的精确摘要写入包外 .wordpaper-bundle-sha256.json。
+    with open(os.path.join(macos, EXEC_NAME), "rb") as nf:
+        native_presign_sha = hashlib.sha256(nf.read()).hexdigest()
+    manifest = {
+        "version": VERSION,
+        "nativePreSignSha256": native_presign_sha,
+        "files": {},
+        "bundleFiles": {},
+    }
     bundle_entries = [
         "MacOS/launcher.sh",
-        "MacOS/WordPaper",
         "Info.plist",
         *(f"Resources/bin/{helper_name}" for helper_name, _ in NATIVE_SWIFT_HELPERS),
     ]
@@ -282,17 +385,9 @@ def build_app(dest, bundled_arch, include_speech=True):
                 rel = os.path.relpath(fp, res)
                 manifest["files"][rel] = hashlib.sha256(open(fp, "rb").read()).hexdigest()
     with open(os.path.join(res, "RELEASE_SHA256.json"), "w", encoding="utf-8") as f:
-        _json.dump(manifest, f, ensure_ascii=False, indent=1, sort_keys=True)
+        json.dump(manifest, f, ensure_ascii=False, indent=1, sort_keys=True)
 
-    # bundled runtime
-    if bundled_arch:
-        src = os.path.join(NODE_DIST, f"node-{bundled_arch}")
-        if not os.path.exists(src):
-            raise SystemExit(f"缺自带运行时: {src}(见 scripts/node-dist/README)")
-        os.makedirs(bin_dir, exist_ok=True)
-        node_name = "node-x86_64" if bundled_arch == "x64" else f"node-{bundled_arch}"
-        shutil.copy2(src, os.path.join(bin_dir, node_name))
-        os.chmod(os.path.join(bin_dir, node_name), 0o755)
+    sign_and_verify_app_bundle(dest, bundle_id=BUNDLE_ID, identity=codesign_identity)
 
 
 def eject_stale(extra_paths):
@@ -318,14 +413,18 @@ def make_dmg(stage, out_path):
     eject_stale([out_path])
     if os.path.exists(out_path):
         os.remove(out_path)
+    dmg_files = [
+        (os.path.join(stage, APP_NAME), APP_NAME),
+        (os.path.join(stage, "使用说明.txt"), "使用说明.txt"),
+    ]
+    ext_digest = os.path.join(stage, BUNDLE_DIGEST_FILENAME)
+    if os.path.isfile(ext_digest):
+        dmg_files.append((ext_digest, BUNDLE_DIGEST_FILENAME))
     dmgbuild.build_dmg(
         out_path,
         VOLNAME,
         settings={
-            "files": [
-                (os.path.join(stage, APP_NAME), APP_NAME),
-                (os.path.join(stage, "使用说明.txt"), "使用说明.txt"),
-            ],
+            "files": dmg_files,
             "symlinks": {"Applications": "/Applications"},
             "icon": ICON,
             "background": DMG_BG,

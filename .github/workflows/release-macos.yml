@@ -152,9 +152,29 @@ jobs:
               }
             done
             test -f "${APP}/Contents/Resources/desktop-live-wallpaper.html"
+            /usr/bin/codesign --verify --strict --verbose=4 "${APP}"
+            CS_META="$(/usr/bin/codesign -dvvv "${APP}" 2>&1)"
+            echo "$CS_META" | grep -Fq "Identifier=cc.cd.wordpaper.companion"
+            if echo "$CS_META" | grep -Fq "linker-signed"; then
+              echo "::error::${APP} still has linker-signed flag"
+              exit 1
+            fi
+            echo "$CS_META" | grep -Fq "Info.plist entries="
+            echo "$CS_META" | grep -Fq "Sealed Resources"
+            /usr/bin/codesign -d -r- "${APP}" 2>&1 | grep -Fq "designated =>"
           done
 
           WORDPAPER_SELFTEST=1 scripts/build/stage-arm64/WordPaper.app/Contents/MacOS/launcher.sh
+          MNT_DIR="$(mktemp -d /tmp/wp-dmg-verify.XXXXXX)"
+          cleanup_mnt() { hdiutil detach "$MNT_DIR" -force >/dev/null 2>&1 || true; rm -rf "$MNT_DIR"; }
+          trap cleanup_mnt EXIT
+          hdiutil attach -nobrowse -noautoopen -readonly -mountpoint "$MNT_DIR" scripts/dist/WordPaper-macOS-AppleSilicon.dmg
+          /usr/bin/codesign --verify --strict --verbose=4 "${MNT_DIR}/WordPaper.app"
+          WORDPAPER_SELFTEST=1 "${MNT_DIR}/WordPaper.app/Contents/MacOS/launcher.sh"
+          cleanup_mnt
+          trap - EXIT
+
+          python scripts/test_launcher.py
           python scripts/test_package_update.py --candidate-dmg scripts/dist/WordPaper-macOS-Slim.dmg
 
           cd scripts/dist

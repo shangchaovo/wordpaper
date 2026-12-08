@@ -34,8 +34,16 @@ const path=require('path'),fs=require('fs');
 require(path.join(process.cwd(),'lib/updater.js')).latestRelease=async()=>({version:fs.readFileSync('VERSION','utf8').trim()});
 """)
     manifest = json.loads((app / 'Contents/Resources/RELEASE_SHA256.json').read_text())
-    assert manifest['bundleFiles']['MacOS/WordPaper'] == hashlib.sha256((app / 'Contents/MacOS/WordPaper').read_bytes()).hexdigest()
-    print('PASS release manifest contains the exact native executable digest')
+    if 'MacOS/WordPaper' in manifest.get('bundleFiles', {}):
+        assert manifest['bundleFiles']['MacOS/WordPaper'] == hashlib.sha256((app / 'Contents/MacOS/WordPaper').read_bytes()).hexdigest()
+    else:
+        assert len(manifest.get('nativePreSignSha256', '')) == 64
+        ext_digest_file = app.parent / '.wordpaper-bundle-sha256.json'
+        if ext_digest_file.is_file():
+            ext_digest = json.loads(ext_digest_file.read_text())
+            assert ext_digest['bundleFiles']['MacOS/WordPaper'] == hashlib.sha256((app / 'Contents/MacOS/WordPaper').read_bytes()).hexdigest()
+    subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '--verbose=4', str(app)], check=True, capture_output=True)
+    print('PASS release manifest and strict bundle code signature verified')
     env = {**os.environ, 'NODE_ENV': 'test', 'PORT': str(port), 'HOST': '127.0.0.1',
            'WORDPAPER_MODE': 'local', 'WORDPAPER_DATA_DIR': str(folder / 'data'),
            'WORDPAPER_LOG_DIR': str(folder / 'logs'), 'WORDPAPER_SKIP_COMPANION': '1',

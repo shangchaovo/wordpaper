@@ -164,4 +164,5 @@ testNovelStoreAndPagination();
 testPodcastParsers();
 testTranslatorArrayParser();
 testNovelAndPodcastRenderers();
+assert.ok(['valid', 'unsigned', 'unknown'].includes(podcastStoreMod.checkBundleSignatureState()), 'checkBundleSignatureState must return a valid enum state');
 console.log('✓ test_media_channels passed');

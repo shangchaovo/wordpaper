@@ -350,3 +350,72 @@ updater.applyUpdate=async(current,target)=>{
         finally:
             for fixture in fixtures:
                 fixture.shutdown(); fixture.server_close()
+
+    # ── Startup Ad-Hoc Signature Self-Heal + SemVer External payload/ Selection ──
+    heal_dir = temp / 'heal-case'; heal_dir.mkdir()
+    heal_app = heal_dir / 'WordPaper.app'
+    heal_macos = heal_app / 'Contents/MacOS'; heal_macos.mkdir(parents=True)
+    heal_res = heal_app / 'Contents/Resources'; heal_res.mkdir()
+    for name in package.PAYLOAD_FILES: shutil.copy2(ROOT / name, heal_res / name)
+    for name in package.PAYLOAD_DIRS: shutil.copytree(ROOT / name, heal_res / name)
+    (heal_res / 'VERSION').write_text('2.7.1')
+    import plistlib as _plistlib
+    (heal_app / 'Contents/Info.plist').write_bytes(_plistlib.dumps({
+        'CFBundleIdentifier': 'cc.cd.wordpaper.companion',
+        'CFBundleExecutable': 'WordPaper',
+        'CFBundleName': 'WordPaper',
+        'CFBundlePackageType': 'APPL',
+        'CFBundleShortVersionString': '2.7.1',
+        'CFBundleVersion': '2.7.1',
+    }))
+    stub_c = heal_dir / 'stub.c'
+    stub_c.write_text('int main(void) { return 0; }\n')
+    subprocess.run(['clang', '-O2', str(stub_c), '-o', str(heal_macos / 'WordPaper')], check=True)
+    # Leave WordPaper.app in linker-signed / unsigned bundle state (exact v2.7.0 bug!)
+    pre_verify = subprocess.run(['/usr/bin/codesign', '--verify', '--strict', str(heal_app)], capture_output=True)
+    assert pre_verify.returncode != 0, 'Linker-signed bundle should fail strict bundle verification before self-heal'
+    heal_launcher = heal_macos / 'launcher.sh'
+    heal_launcher.write_text(launcher.read_text())
+    heal_launcher.chmod(0o755)
+    heal_state = heal_dir / 'state'; heal_state.mkdir()
+    heal_logs = heal_dir / 'logs'; heal_logs.mkdir()
+    heal_payload = heal_state / 'payload'; heal_payload.mkdir()
+    for name in package.PAYLOAD_FILES: shutil.copy2(ROOT / name, heal_payload / name)
+    for name in package.PAYLOAD_DIRS: shutil.copytree(ROOT / name, heal_payload / name)
+    (heal_payload / 'VERSION').write_text('2.7.2')
+    heal_port = free_port()
+    heal_env = {**env, 'PORT': str(heal_port), 'WORDPAPER_DATA_DIR': str(heal_state),
+                'WORDPAPER_LOG_DIR': str(heal_logs), 'WORDPAPER_SKIP_COMPANION': '1',
+                'WORDPAPER_NATIVE_UI': '0'}
+    heal_env.pop('WORDPAPER_PAYLOAD_DIR', None)
+    heal_env.pop('WORDPAPER_NATIVE_READY_FILE', None)
+    heal_env.pop('NODE_OPTIONS', None)
+    heal_proc = subprocess.Popen(['/bin/bash', str(heal_launcher)], env=heal_env,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        wait_for(lambda: json.load(opener.open(f'http://127.0.0.1:{heal_port}/healthz', timeout=1)).get('version') == '2.7.2')
+        post_verify = subprocess.run(['/usr/bin/codesign', '--verify', '--strict', '--verbose=4', str(heal_app)], capture_output=True, text=True)
+        assert post_verify.returncode == 0, post_verify.stdout + post_verify.stderr
+        dv = subprocess.run(['/usr/bin/codesign', '-dvvv', str(heal_app)], capture_output=True, text=True)
+        dv_info = (dv.stdout or '') + '\n' + (dv.stderr or '')
+        assert 'Identifier=cc.cd.wordpaper.companion' in dv_info and 'linker-signed' not in dv_info, dv_info
+        assert 'Info.plist entries=' in dv_info and 'Sealed Resources' in dv_info, dv_info
+        print('PASS launcher self-heals unsigned/linker-signed bundle to valid cc.cd.wordpaper.companion TCC signature and loads newer semver payload (2.7.2 >= 2.7.1)', flush=True)
+    finally:
+        if heal_proc.poll() is None:
+            os.killpg(heal_proc.pid, signal.SIGTERM)
+            heal_proc.wait(timeout=8)
+
+    # Now bump bundle VERSION to 2.8.0 (> payload 2.7.2) to prove stale payload is ignored after DMG reinstall
+    (heal_res / 'VERSION').write_text('2.8.0')
+    newer_port = free_port()
+    newer_proc = subprocess.Popen(['/bin/bash', str(heal_launcher)],
+                                  env={**heal_env, 'PORT': str(newer_port)},
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        wait_for(lambda: json.load(opener.open(f'http://127.0.0.1:{newer_port}/healthz', timeout=1)).get('version') == '2.8.0')
+        print('PASS launcher ignores older external payload when bundle VERSION is newer (2.8.0 > 2.7.2)', flush=True)
+    finally:
+        if newer_proc.poll() is None:
+            os.killpg(newer_proc.pid, signal.SIGTERM)
+            newer_proc.wait(timeout=8)

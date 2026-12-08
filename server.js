@@ -27,6 +27,7 @@ const MODE = process.env.WORDPAPER_MODE || (isLoopbackHost(HOST) ? 'local' : 'pu
 const COMPANION_PORT = Number(process.env.WORDPAPER_COMPANION_PORT || (process.env.NODE_ENV === 'test' ? 1 : 8771));
 const COMPANION_ENABLED = MODE === 'local' && process.env.WORDPAPER_COMPANION_ENABLED !== '0';
 const desktopCloudEnabled = MODE === 'local' && (process.env.WORDPAPER_DESKTOP_CLOUD === '1' ||
+  Boolean(process.env.WORDPAPER_APP_BUNDLE && process.env.WORDPAPER_APP_BUNDLE.endsWith('.app')) ||
   (path.basename(ROOT) === 'Resources' && path.basename(path.dirname(ROOT)) === 'Contents' && path.dirname(path.dirname(ROOT)).endsWith('.app')));
 const DATA_DIR = path.resolve(process.env.WORDPAPER_DATA_DIR || path.join(os.homedir(), '.wordpaper'));
 const PUBLIC_ORIGIN = String(process.env.WORDPAPER_PUBLIC_ORIGIN || '').replace(/\/$/, '');

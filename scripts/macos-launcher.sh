@@ -2,7 +2,9 @@
 # WordPaper 每日壁纸 · Mac 桌面伴侣启动器(由 Contents/MacOS/WordPaper stub 拉起)。
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
-RES="$(cd "$HERE/../Resources" && pwd)"
+BUNDLE_RES="$(cd "$HERE/../Resources" && pwd)"
+APP_BUNDLE="$(cd "$HERE/../.." && pwd -P)"
+RES="$BUNDLE_RES"
 wp_alert() {  # 纯提示弹窗(消息经环境变量传入,避免引号地狱)
   WP_MSG="$1" /usr/bin/osascript -e 'display dialog (system attribute "WP_MSG") buttons {"好"} default button 1 with title "WordPaper 每日壁纸" with icon note' >/dev/null 2>&1 || true
 }
@@ -83,12 +85,56 @@ fi
 
 if [ "$SELFTEST" = "1" ]; then echo "SELFTEST OK: NODE=$NODE"; "$NODE" -v; exit 0; fi
 
-# ── 包外载荷：~/Library/Application Support/WordPaper/payload 与包内 VERSION 一致时，
-#    server/companion 从包外运行。App 包本身不再随每次更新改动、无需重签，
-#    用户授予的「完全磁盘访问权限」因此长期有效。版本不一致（如应用内更新后）自动回落包内。
-PAYLOAD="${WORDPAPER_PAYLOAD_DIR:-$HOME/Library/Application Support/WordPaper/payload}"
+# ── 启动时一次性 Bundle 级 ad-hoc 签名自愈(拯救 v2.6.2–v2.7.0 旧更新器升上来的存量包) ──
+# 仅在可写本机 .app(排除只读 DMG /Volumes/ 与 AppTranslocation)且存在 Info.plist 时检测。
+# 绝不使用 --deep，以完整保留 bin/node-* 的官方 Developer ID 签名与 V8 JIT 权限。
+case "$APP_BUNDLE" in
+  /Volumes/*|*AppTranslocation/*) ;;
+  *.app)
+    if [ -x /usr/bin/codesign ] && [ -f "$APP_BUNDLE/Contents/Info.plist" ] && [ -w "$APP_BUNDLE/Contents" ]; then
+      if ! /usr/bin/codesign --verify --strict "$APP_BUNDLE" >/dev/null 2>&1; then
+        BID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || true)"
+        [ -z "$BID" ] && BID="cc.cd.wordpaper.companion"
+        for hp in "$APP_BUNDLE/Contents/MacOS/launcher.sh" "$BUNDLE_RES/bin/shazam-align" "$BUNDLE_RES/bin/media-pause" "$BUNDLE_RES/lib/native-bin/shazam-align" "$BUNDLE_RES/lib/native-bin/media-pause"; do
+          [ -f "$hp" ] && /usr/bin/codesign --force --sign - "$hp" >/dev/null 2>&1 || true
+        done
+        /usr/bin/codesign --force --sign - --identifier "$BID" "$APP_BUNDLE" >>"$LOG_DIR/codesign.log" 2>&1 || true
+      fi
+    fi
+    ;;
+esac
+
+# ── 包外载荷：当 semver(payload/VERSION) >= semver(bundle/VERSION) 时从包外运行。
+#    常规应用内热更新(原生宿主二进制与启动器未变)直接落入 payload/，完全不改 .app 包内字节，
+#    从而永久冻结 ad-hoc CDHash，使用户授予的「完全磁盘访问权限」与「自动化权限」长期有效。
+#    若用户日后手动拖入更高版本的完整 DMG(bundle/VERSION > payload/VERSION)，则自动回落包内。
+semver_ge() {
+  local IFS=.
+  local a=($1) b=($2) i av bv
+  [ "${#a[@]}" -ge 1 ] && [ "${#b[@]}" -ge 1 ] || return 1
+  for i in 0 1 2; do
+    av="${a[$i]:-0}"; bv="${b[$i]:-0}"
+    case "$av$bv" in *[!0-9]*) return 1 ;; esac
+    if [ "$av" -gt "$bv" ]; then return 0; fi
+    if [ "$av" -lt "$bv" ]; then return 1; fi
+  done
+  return 0
+}
+if [ -n "${WORDPAPER_PAYLOAD_DIR:-}" ]; then
+  PAYLOAD="$WORDPAPER_PAYLOAD_DIR"
+elif [ -n "${WORDPAPER_DATA_DIR:-}" ] && [ "$WORDPAPER_DATA_DIR" != "$HOME/.wordpaper" ]; then
+  PAYLOAD="$WORDPAPER_DATA_DIR/payload"
+else
+  PAYLOAD="$HOME/Library/Application Support/WordPaper/payload"
+fi
+export WORDPAPER_APP_BUNDLE="$APP_BUNDLE"
+export WORDPAPER_BUNDLE_RESOURCES="$BUNDLE_RES"
+export WORDPAPER_PAYLOAD_DIR="$PAYLOAD"
+PAYLOAD_VER="$(tr -d '[:space:]' < "$PAYLOAD/VERSION" 2>/dev/null || true)"
+BUNDLE_VER="$(tr -d '[:space:]' < "$BUNDLE_RES/VERSION" 2>/dev/null || true)"
 if [ -f "$PAYLOAD/server.js" ] && [ -f "$PAYLOAD/companion.js" ] \
-   && [ "$(cat "$PAYLOAD/VERSION" 2>/dev/null)" = "$(cat "$RES/VERSION" 2>/dev/null)" ]; then
+   && [ -n "$PAYLOAD_VER" ] && [ -n "$BUNDLE_VER" ] \
+   && semver_ge "$PAYLOAD_VER" "$BUNDLE_VER"; then
   RES="$PAYLOAD"
   cd "$RES"
 fi
@@ -162,9 +208,14 @@ except Exception: sys.exit(1)' "${2:-any}"
 # Keep the port when upgrading our own bundle. A separate development or
 # self-hosted server must not supply the desktop login screen.
 previous_bundle_up() {
-  local pid
+  local pid cwd_out
   for pid in $(lsof -nP -ti4TCP@127.0.0.1:"$1" -sTCP:LISTEN 2>/dev/null); do
-    if lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | grep -Fxq "n$RES"; then return 0; fi
+    cwd_out="$(lsof -a -p "$pid" -d cwd -Fn 2>/dev/null)"
+    if printf '%s\n' "$cwd_out" | grep -Fxq "n$RES" \
+       || printf '%s\n' "$cwd_out" | grep -Fxq "n$BUNDLE_RES" \
+       || printf '%s\n' "$cwd_out" | grep -Fxq "n$PAYLOAD"; then
+      return 0
+    fi
   done
   return 1
 }
@@ -238,7 +289,10 @@ require_native_workspace() {
 bundle_process() {
   local cwd_out
   cwd_out="$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null)"
-  printf '%s\n' "$cwd_out" | grep -q "WordPaper.app/Contents/Resources" || printf '%s\n' "$cwd_out" | grep -Fxq "n$RES"
+  printf '%s\n' "$cwd_out" | grep -q "WordPaper.app/Contents/Resources" \
+    || printf '%s\n' "$cwd_out" | grep -Fxq "n$RES" \
+    || printf '%s\n' "$cwd_out" | grep -Fxq "n$BUNDLE_RES" \
+    || printf '%s\n' "$cwd_out" | grep -Fxq "n$PAYLOAD"
 }
 # macOS can report an interface-scoped socket as *:port. Probe the address
 # Node will bind, then prefer its exact IPv4 owner over coexisting wildcards.
