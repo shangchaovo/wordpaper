@@ -1550,7 +1550,7 @@ async function handle(req, res) {
     await handleSpeechSettings(req, res, pathname.endsWith('/preview'));
     return;
   }
-  if (['/api/account/model', '/api/account/model/test', '/api/ai/chat'].includes(pathname)) {
+  if (['/api/account/model', '/api/account/model/test', '/api/account/model/models', '/api/ai/chat'].includes(pathname)) {
     await handleModel(req, res, pathname);
     return;
   }

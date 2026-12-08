@@ -231,6 +231,7 @@ if (window.GuestWorkspace?.selected()) {
         <button id="btn-switch-guest" type="button" hidden>切换为游客</button>
         <a data-account-only href="/api/export" download="wordpaper-backup.json">备份数据</a>
         <label class="settings-check" title="字幕一到就在后台把整集翻译好；关闭时只翻译即将播到的句子"><input id="chk-podcast-auto-pretranslate" type="checkbox"> 播客整集预翻译</label>
+        <label class="settings-check" title="检测到 Apple 播客正在播放带字幕单集时，自动停播收起原播客并在 WordPaper 续播"><input id="chk-podcast-auto-takeover" type="checkbox" checked> 自动接管 Apple 播客</label>
       </div>
     </div>
   </header>
@@ -735,24 +736,34 @@ if (window.GuestWorkspace?.selected()) {
     <button id="btn-close-model" class="modal-close" type="button" aria-label="关闭模型接口">✕</button>
   </div>
   <p id="model-identity" class="hint"></p>
-  <p class="hint">为造句批改和派大星对话绑定自己的模型。练习内容会发送到你填写的服务商，调用费用由该接口账户承担。</p>
+  <p class="hint">为造句批改、派大星对话、小说与播客双语翻译绑定模型接口（原生支持本机 / 局域网 / Tailscale Magpie）。</p>
   <form id="model-form" class="model-form">
     <label for="model-protocol">接口格式</label>
-    <select id="model-protocol"><option value="openai">OpenAI 兼容（含 DeepSeek）</option><option value="anthropic">Anthropic Messages（Claude）</option></select>
+    <select id="model-protocol">
+      <option value="openai">OpenAI 兼容（含 DeepSeek）</option>
+      <option value="magpie">Magpie（本机 / 局域网 / Tailscale）</option>
+      <option value="anthropic">Anthropic Messages（Claude）</option>
+    </select>
     <div id="model-magpie-bar" class="account-actions" hidden>
       <select id="model-magpie-select" aria-label="选择本机 Magpie 模型" style="flex:1;min-width:0"></select>
-      <button id="model-magpie" class="btn soft" type="button">🐦 直连所选 Magpie</button>
+      <button id="model-magpie" class="btn soft" type="button">🐦 一键直连本机 Magpie</button>
     </div>
     <div class="account-actions">
+      <button id="model-preset-magpie" class="btn soft" type="button">🐦 填入 Magpie 配置</button>
       <button id="model-deepseek" class="btn" type="button">填入 DeepSeek 官方配置</button>
     </div>
     <label for="model-base-url">接口地址（Base URL）</label>
     <input id="model-base-url" type="url" required maxlength="2048" placeholder="https://api.deepseek.com" autocomplete="off" spellcheck="false">
     <label for="model-name">模型名称</label>
-    <input id="model-name" type="text" required maxlength="200" placeholder="服务商提供的模型名称" autocomplete="off" spellcheck="false">
-    <label for="model-key">API Key</label>
+    <div class="account-actions">
+      <input id="model-name" type="text" required maxlength="200" list="model-name-list" placeholder="服务商提供的模型名称" autocomplete="off" spellcheck="false" style="flex:1;min-width:140px">
+      <button id="model-fetch-models" class="btn soft" type="button">🔄 拉取模型</button>
+    </div>
+    <datalist id="model-name-list"></datalist>
+    <select id="model-discovered-select" aria-label="选择拉取到的模型" hidden></select>
+    <label id="model-key-label" for="model-key">API Key</label>
     <input id="model-key" type="password" maxlength="4096" autocomplete="new-password" placeholder="粘贴 API Key" spellcheck="false">
-    <p class="hint">密钥加密保存在账号服务器，不在页面回显，也不放入浏览器缓存或数据导出。</p>
+    <p class="hint">密钥加密保存，不在页面回显，也不放入浏览器缓存或数据导出。</p>
     <p id="model-status" class="account-status" role="status" aria-live="polite"></p>
     <div class="account-actions">
       <button id="model-save" class="btn primary" type="submit">验证并绑定</button>
@@ -760,7 +771,7 @@ if (window.GuestWorkspace?.selected()) {
       <button id="model-remove" class="btn danger" type="button" disabled>解除绑定</button>
     </div>
   </form>
-  <p class="hint">本机账号的设置保存在这台 Mac。连接主账号后，由主账号服务器统一保管和调用模型。</p>
+  <p id="model-scope-hint" class="hint">本机账号的设置保存在这台 Mac。连接主账号后，公网模型由主账号统一保管；本机 / 局域网 / Tailscale Magpie 由这台 Mac 直接调用。</p>
 </dialog>
 
 <dialog id="account-dialog" class="account-dialog" aria-labelledby="account-title">
@@ -1076,10 +1087,10 @@ if (window.GuestWorkspace?.selected()) {
 <script src="js/engine.js?v=20260816a"></script>
 <script src="js/patrick-shortcuts.js?v=20261030-mastery-examples"></script>
 <script src="js/pet-shortcut-settings.js?v=20261124-guest"></script>
-<script src="js/model-settings.js?v=20261206g"></script>
+<script src="js/model-settings.js?v=20261208b"></script>
 <script src="js/speech-settings.js?v=20261120b"></script>
 <script src="js/local-google.js?v=20261123-local-google"></script>
-<script src="js/media-channels.js?v=20261208a"></script>
+<script src="js/media-channels.js?v=20261208b"></script>
 <script src="js/pet-studio.js?v=20261206f"></script>
 <script src="js/app.js?v=20261207d"></script>
 <script src="js/support.js?v=20260814a"></script>

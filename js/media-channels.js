@@ -957,10 +957,12 @@
         ${canWhisperFallback ? `<button id="btn-podcast-whisper-fallback" type="button" style="border:none;background:none;color:var(--ink-soft);font-size:11.5px;cursor:pointer;padding:0;text-decoration:underline">用本机 Whisper 识别前 3 分钟</button>` : ''}
       </div>`;
       $('#btn-podcast-open-apple-sub', list)?.addEventListener('click', async () => {
+        primePodcastAudioUnlock();
         try {
           await apiJson('/api/media/open-apple-podcast', { method: 'POST', body: { url: appleUrl } });
           startAppleTtmlWatcher(activePodcast.id);
           startHandoff(activePodcast.trackId);
+          toast('已在 Apple 播客打开：字幕就绪后会自动关闭原播客并在 WordPaper 接管续播 ✓');
         } catch (err) { toast(err.message || '打开 Apple 播客失败'); }
       });
       $('#btn-podcast-fix-perm', list)?.addEventListener('click', async () => {
@@ -1634,10 +1636,11 @@
           openEpBtn.type = 'button'; openEpBtn.className = 'btn small soft'; openEpBtn.textContent = '去播客点字幕';
           openEpBtn.title = '在 Apple 播客打开这一集，点一下「字幕」图标，本列表会自动检测到缓存的 TTML 官方字幕';
           openEpBtn.addEventListener('click', async () => {
+            primePodcastAudioUnlock();
             try {
               await apiJson('/api/media/open-apple-podcast', { method: 'POST', body: { url: ep.appleEpisodeUrl } });
               startHandoff(ep.trackId);
-              toast('已在 Apple 播客打开该单集：点一下「字幕」图标，WordPaper 会自动检测并刷新 ✓');
+              toast('已在 Apple 播客打开该单集：点开字幕或播放后，WordPaper 会自动关闭原播客并无缝接管 ✓');
               clearInterval(pickerTtmlWatchTimer);
               let tries = 0;
               pickerTtmlWatchTimer = setInterval(async () => {
@@ -1648,8 +1651,10 @@
                   const matched = (fresh.episodes || []).find(x => (ep.trackId && x.trackId === ep.trackId) || x.title === ep.title);
                   if (matched && matched.hasTranscript) {
                     clearInterval(pickerTtmlWatchTimer); pickerTtmlWatchTimer = null;
-                    openApplePodcastsPicker();
-                    toast(`✨ 已检测到《${ep.title}》的 Apple 官方字幕，可直接带字幕导入 ✓`);
+                    if (!pendingHandoff) {
+                      openApplePodcastsPicker();
+                      toast(`✨ 已检测到《${ep.title}》的 Apple 官方字幕，可直接带字幕导入 ✓`);
+                    }
                   }
                 } catch {}
               }, 1800);
@@ -1718,7 +1723,10 @@
 
   function bindEvents() {
     $$('#content-channel-tabs .channel-tab').forEach(btn => {
-      btn.addEventListener('click', () => setChannel(btn.dataset.channel));
+      btn.addEventListener('click', () => {
+        if (btn.dataset.channel === 'podcast') primePodcastAudioUnlock();
+        setChannel(btn.dataset.channel);
+      });
     });
 
     // Modals close
@@ -2214,36 +2222,92 @@
     }
   }
 
-  /* ---------------- Auto hand-off: after opening an episode in Apple Podcasts to fetch its
-   *                  transcript, take over automatically once it plays and the transcript is in. ---------------- */
+  /* ---------------- Seamless Apple Podcasts → WordPaper Handoff & Auto-Takeover ---------------- */
+  const AUTO_TAKEOVER_STORAGE_KEY = 'wp:podcastAutoTakeover';
   let pendingHandoff = null;
   let handoffTimer = null;
+  let handoffChecking = false;
+  let podcastAudioUnlocked = false;
+  let applePlayingFirstSeen = null; // { trackId, since }
+  let lastAutoTakeoverKey = '';
+
+  const SILENT_WAV_URI = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+  function primePodcastAudioUnlock() {
+    if (podcastAudioUnlocked) return;
+    const audio = $('#podcast-audio');
+    if (!audio) return;
+    if (!audio.paused) { podcastAudioUnlocked = true; return; }
+    if (audio.getAttribute('src')) return;
+    try {
+      audio.muted = true;
+      audio.setAttribute('src', SILENT_WAV_URI);
+      const p = audio.play();
+      const finish = (ok) => {
+        if (ok) podcastAudioUnlocked = true;
+        try { audio.pause(); } catch {}
+        audio.muted = false;
+        if (audio.getAttribute('src') === SILENT_WAV_URI) audio.removeAttribute('src');
+      };
+      if (p && typeof p.then === 'function') p.then(() => finish(true), () => finish(false));
+      else finish(true);
+    } catch {
+      audio.muted = false;
+    }
+  }
+
+  function autoTakeoverEnabled() {
+    try {
+      const raw = localStorage.getItem(AUTO_TAKEOVER_STORAGE_KEY);
+      if (raw === null) return true;
+      return raw !== 'false' && raw !== '0';
+    } catch { return true; }
+  }
+
+  function setAutoTakeoverEnabled(enabled) {
+    try { localStorage.setItem(AUTO_TAKEOVER_STORAGE_KEY, enabled ? 'true' : 'false'); } catch {}
+  }
 
   function stopHandoff() {
     pendingHandoff = null;
     clearInterval(handoffTimer);
     handoffTimer = null;
+    handoffChecking = false;
   }
 
   function startHandoff(trackId) {
     if (!trackId) return;
     stopHandoff();
     pendingHandoff = { trackId: String(trackId), since: Date.now() };
-    handoffTimer = setInterval(checkHandoff, 2000);
+    handoffTimer = setInterval(checkHandoff, 1200);
+    setTimeout(checkHandoff, 900);
   }
 
   async function checkHandoff() {
-    if (!pendingHandoff) return stopHandoff();
+    if (!pendingHandoff || handoffChecking || appleTakeoverBusy) return;
     if (Date.now() - pendingHandoff.since > 10 * 60 * 1000) return stopHandoff();
-    let ep = null;
-    try { ep = (await apiJson('/api/media/podcasts/apple-now')).episode; } catch { return; }
-    if (!pendingHandoff || !ep || ep.trackId !== pendingHandoff.trackId || !ep.playing || !ep.hasTranscript) return;
-    stopHandoff();
-    try { await apiJson('/api/media/activate-app', { method: 'POST', body: {} }); } catch {}
-    if (activeChannel !== 'podcast') setChannel('podcast');
-    const ok = await takeOverFromApple();
-    if (ok) toast('已从 Apple 播客自动接管 ✓');
+    handoffChecking = true;
+    try {
+      const targetId = pendingHandoff.trackId;
+      const res = await apiJson(`/api/media/podcasts/apple-now?trackId=${encodeURIComponent(targetId)}`);
+      if (!pendingHandoff || pendingHandoff.trackId !== targetId) return;
+      const target = res.targetEpisode || (res.episode && res.episode.trackId === targetId ? res.episode : null);
+      if (!target || !target.hasTranscript) return;
+      stopHandoff();
+      clearInterval(pickerTtmlWatchTimer);
+      pickerTtmlWatchTimer = null;
+      const pickerModal = $('#media-picker-modal');
+      if (pickerModal) pickerModal.hidden = true;
+      try { await apiJson('/api/media/activate-app', { method: 'POST', body: {} }); } catch {}
+      if (activeChannel !== 'podcast') setChannel('podcast');
+      const ok = await takeOverFromApple({ trackId: targetId, auto: true });
+      if (ok) toast('✨ 已自动同步官方字幕、关闭原 Apple 播客并无缝接管续播 ✓');
+    } catch {
+      // ignore transient poll failure
+    } finally {
+      handoffChecking = false;
+    }
   }
+
   function fmtClock(sec) {
     const s = Math.max(0, Math.floor(Number(sec) || 0));
     const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
@@ -2251,64 +2315,146 @@
     return h ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
   }
 
+  function updatePodcastTabLiveBadge(ep, wpPlaying) {
+    const tab = $('#content-channel-tabs .channel-tab[data-channel="podcast"]');
+    if (!tab) return;
+    const appleLive = Boolean(ep && ep.playing && !wpPlaying);
+    if (!tab.dataset.baseLabel) tab.dataset.baseLabel = tab.textContent.trim() || '播客';
+    tab.dataset.appleLive = String(appleLive);
+    if (appleLive && activeChannel !== 'podcast') {
+      tab.textContent = `${tab.dataset.baseLabel} ●`;
+      tab.title = `Apple 播客正在播放《${ep.title || ''}》，点击即可自动接管`;
+    } else {
+      tab.textContent = tab.dataset.baseLabel;
+      tab.removeAttribute('title');
+    }
+  }
+
   function renderAppleNowBar() {
     const bar = $('#apple-now-bar');
-    if (!bar) return;
     const ep = appleNowState;
     const audio = $('#podcast-audio');
     const wpPlaying = Boolean(audio && !audio.paused && !audio.ended);
-    // Show while Apple Podcasts plays; if paused, show for 15 minutes unless WordPaper already has that episode open.
-    const recent = ep && (ep.playing || (Date.now() - ep.lastPlayedAt) < 15 * 60 * 1000);
+    updatePodcastTabLiveBadge(ep, wpPlaying);
+    if (!bar) return;
+    // Show while Apple Podcasts plays or its window is open on a recent episode; if paused, show for 15 min unless already open.
+    const recent = ep && (ep.playing || ep.appRunning || (Date.now() - ep.lastPlayedAt) < 15 * 60 * 1000);
     const sameAsActive = ep && activePodcast && ep.trackId && activePodcast.trackId === ep.trackId;
     const show = Boolean(ep && recent && !wpPlaying && (ep.playing || !sameAsActive));
     bar.style.display = show ? 'flex' : 'none';
     if (!show) return;
     $('#apple-now-label').textContent = ep.playing
       ? `Apple 播客正在播放 · ${fmtClock(ep.position)}`
-      : `Apple 播客上次听到 ${fmtClock(ep.position)}`;
+      : (ep.appRunning ? `Apple 播客已打开 · ${fmtClock(ep.position)}` : `Apple 播客上次听到 ${fmtClock(ep.position)}`);
     $('#apple-now-title').textContent = ep.title || '';
   }
 
+  async function maybeAutoTakeoverPlayingApple(ep) {
+    if (!ep || !ep.playing || activeChannel !== 'podcast' || pendingHandoff || appleTakeoverBusy || !autoTakeoverEnabled()) {
+      if (!ep || !ep.playing) applePlayingFirstSeen = null;
+      return;
+    }
+    const audio = $('#podcast-audio');
+    const wpPlaying = Boolean(audio && !audio.paused && !audio.ended);
+    if (wpPlaying) return;
+
+    const now = Date.now();
+    if (!applePlayingFirstSeen || applePlayingFirstSeen.trackId !== ep.trackId) {
+      applePlayingFirstSeen = { trackId: ep.trackId, since: now };
+    }
+    const sessionKey = `${ep.trackId}:${ep.lastPlayedAt || 0}`;
+    if (sessionKey === lastAutoTakeoverKey) return;
+
+    // If official TTML is already cached, take over immediately; if Apple has a transcript that
+    // Podcasts.app may still be downloading right after pressing Play, wait up to 6.5s so TTML finishes landing.
+    const waitedMs = now - applePlayingFirstSeen.since;
+    const ready = ep.hasTranscript || (!ep.hasAppleTranscript && waitedMs >= 1200) || waitedMs >= 6500;
+    if (!ready) return;
+
+    lastAutoTakeoverKey = sessionKey;
+    try { await apiJson('/api/media/activate-app', { method: 'POST', body: {} }); } catch {}
+    const ok = await takeOverFromApple({ trackId: ep.trackId, auto: true });
+    if (ok) {
+      toast(`✨ 已自动接管《${ep.title || 'Apple 播客'}》并关闭原播客 ✓`);
+    }
+  }
+
   async function pollAppleNow() {
-    if (activeChannel !== 'podcast' || document.hidden) return;
+    if (activeChannel !== 'podcast' && document.hidden) return;
     try {
       const res = await apiJson('/api/media/podcasts/apple-now');
       appleNowState = res && res.episode ? res.episode : null;
-    } catch { appleNowState = null; }
+    } catch {
+      appleNowState = null;
+    }
     renderAppleNowBar();
+    await maybeAutoTakeoverPlayingApple(appleNowState);
   }
 
   function startAppleNowPolling() {
     if (appleNowTimer) return;
     pollAppleNow();
-    appleNowTimer = setInterval(pollAppleNow, 3000);
+    appleNowTimer = setInterval(pollAppleNow, 2500);
   }
 
-  async function takeOverFromApple() {
+  async function takeOverFromApple(opts = {}) {
     if (appleTakeoverBusy) return false;
+    if (!opts.auto) primePodcastAudioUnlock();
     appleTakeoverBusy = true;
     let ok = false;
     const btn = $('#btn-apple-takeover');
     if (btn) { btn.disabled = true; btn.textContent = '接管中…'; }
     try {
+      const reqBody = {
+        vocabLibrary: currentVocabLibrary(),
+        targetLang: $('#sel-podcast-lang')?.value || 'zh',
+      };
+      const targetTrackId = String(opts.trackId || (appleNowState && appleNowState.trackId) || '').trim();
+      if (targetTrackId) reqBody.trackId = targetTrackId;
+
       const res = await apiJson('/api/media/podcasts/apple-takeover', {
         method: 'POST',
-        body: { vocabLibrary: currentVocabLibrary(), targetLang: $('#sel-podcast-lang')?.value || 'zh' },
+        body: reqBody,
       });
-      if (res.permissionRequired) { toast('需要「完全磁盘访问权限」才能接管 Apple 播客'); return; }
+      if (res.permissionRequired) { toast('需要「完全磁盘访问权限」才能接管 Apple 播客'); return false; }
+
+      const startAt = Math.max(0, Number(res.startAt) || 0);
       await loadPodcasts();
       await selectPodcast(res.podcastId);
+
+      if (activePodcastCues.length && startAt > 0) {
+        const preIdx = findPodcastCueIndexAt(startAt);
+        if (preIdx >= 0) {
+          activeCueIndex = preIdx;
+          highlightActiveCue(true);
+          notifyWallpaperUpdate(false);
+        }
+      }
+
       const audio = $('#podcast-audio');
       if (audio && activePodcast && activePodcast.hasAudio) {
-        const startAt = Math.max(0, Number(res.startAt) || 0);
         const go = () => {
-          try { audio.currentTime = startAt; } catch {}
-          audio.play().catch(() => {});
+          try { if (startAt > 0) audio.currentTime = startAt; } catch {}
+          onPodcastTimeUpdate();
+          const playPromise = audio.play();
+          if (playPromise && typeof playPromise.then === 'function') {
+            playPromise.then(() => {
+              podcastAudioUnlocked = true;
+            }).catch(() => {
+              syncPodcastLiveDesktop({ forceFull: true, activeOverride: true });
+              ensureUpcomingPodcastTranslations();
+              toast('已关闭原 Apple 播客并定位到续播位置，点一下播放键即可开听');
+            });
+          }
         };
         if (audio.readyState >= 1) go();
         else audio.addEventListener('loadedmetadata', go, { once: true });
+      } else if (activePodcast) {
+        syncPodcastLiveDesktop({ forceFull: true, activeOverride: true });
+        ensureUpcomingPodcastTranslations();
       }
       appleNowState = null;
+      applePlayingFirstSeen = null;
       renderAppleNowBar();
       ok = true;
     } catch (err) {
@@ -2346,7 +2492,15 @@
     if (bridge && bridge.isCompanionUp && bridge.isCompanionUp()) {
       notifyCompanionState(true);
     }
-    $('#btn-apple-takeover')?.addEventListener('click', takeOverFromApple);
+    $('#btn-apple-takeover')?.addEventListener('click', () => takeOverFromApple({ auto: false }));
+    const autoTakeoverChk = $('#chk-podcast-auto-takeover');
+    if (autoTakeoverChk) {
+      autoTakeoverChk.checked = autoTakeoverEnabled();
+      autoTakeoverChk.addEventListener('change', () => {
+        setAutoTakeoverEnabled(autoTakeoverChk.checked);
+        if (autoTakeoverChk.checked) pollAppleNow();
+      });
+    }
     const autoChk = $('#chk-podcast-auto-pretranslate');
     if (autoChk) {
       autoChk.checked = autoPretranslateEnabled();
@@ -2357,9 +2511,10 @@
       });
     }
     const podAudio = $('#podcast-audio');
-    podAudio?.addEventListener('play', () => { renderAppleNowBar(); applyKaraoke(); });
+    podAudio?.addEventListener('play', () => { podcastAudioUnlocked = true; renderAppleNowBar(); applyKaraoke(); });
     podAudio?.addEventListener('pause', () => { renderAppleNowBar(); applyKaraoke(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) pollAppleNow(); });
+    window.addEventListener('focus', () => { pollAppleNow(); });
     startAppleNowPolling();
   }
 

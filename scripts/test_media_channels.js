@@ -159,10 +159,235 @@ function testNovelAndPodcastRenderers() {
   assert.ok(drawn.some(t => t.includes('词书命中') && t.includes('sharpen')), 'podcast vocab hit bar must render');
 }
 
-testVocabMatcher();
-testNovelStoreAndPagination();
-testPodcastParsers();
-testTranslatorArrayParser();
-testNovelAndPodcastRenderers();
-assert.ok(['valid', 'unsigned', 'unknown'].includes(podcastStoreMod.checkBundleSignatureState()), 'checkBundleSignatureState must return a valid enum state');
-console.log('✓ test_media_channels passed');
+async function testApplePodcastsSeamlessTakeover() {
+  const http = require('http');
+  const { execFileSync, spawn } = require('child_process');
+  const { DatabaseSync } = require('node:sqlite');
+  const { createMediaRoutes } = require('../lib/media/media-routes');
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-apple-handoff-'));
+  const appleRoot = path.join(tmpRoot, 'apple-podcasts');
+  const dataDir = path.join(tmpRoot, 'wp-data');
+  const docsDir = path.join(appleRoot, 'Documents');
+  const ttmlDir = path.join(appleRoot, 'Library', 'Cache', 'Assets', 'TTML', 'PodcastContent221', 'v4');
+  const prefsDir = path.join(appleRoot, 'Library', 'Preferences');
+  fs.mkdirSync(docsDir, { recursive: true });
+  fs.mkdirSync(ttmlDir, { recursive: true });
+  fs.mkdirSync(prefsDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const prevRootEnv = process.env.WORDPAPER_APPLE_PODCASTS_ROOT;
+  process.env.WORDPAPER_APPLE_PODCASTS_ROOT = appleRoot;
+
+  let srv = null;
+  try {
+    const CORE_EPOCH = 978307200;
+    const dbPath = path.join(docsDir, 'MTLibrary.sqlite');
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE ZMTPODCAST (
+        Z_PK INTEGER PRIMARY KEY,
+        ZTITLE TEXT,
+        ZFEEDURL TEXT,
+        ZSTORECOLLECTIONID INTEGER,
+        ZSTORECLEANURL TEXT
+      );
+      CREATE TABLE ZMTMEDIAENCLOSURE (
+        Z_PK INTEGER PRIMARY KEY,
+        ZDURATION REAL,
+        ZTRANSCRIPTIDENTIFIER TEXT,
+        ZREMOTEURL TEXT,
+        ZLOCALURL TEXT
+      );
+      CREATE TABLE ZMTEPISODE (
+        Z_PK INTEGER PRIMARY KEY,
+        ZUUID TEXT,
+        ZTITLE TEXT,
+        ZPODCAST INTEGER,
+        ZCURRENTMEDIAENCLOSURE INTEGER,
+        ZSTORETRACKID INTEGER,
+        ZPLAYHEAD REAL,
+        ZLASTDATEPLAYED REAL,
+        ZPUBDATE REAL
+      );
+    `);
+
+    const staleLastPlayedSec = (Date.now() - 180_000) / 1000 - CORE_EPOCH; // 3 minutes old (> 13s old window!)
+    db.prepare('INSERT INTO ZMTPODCAST VALUES (1, ?, ?, ?, ?)').run(
+      'TED Business',
+      'https://feeds.acast.com/public/shows/ted',
+      470622782,
+      'https://podcasts.apple.com/us/podcast/ted-business/id470622782'
+    );
+    // Note PodcastContent211 in DB vs PodcastContent221 on disk (real Apple CDN bucket skew)
+    db.prepare('INSERT INTO ZMTMEDIAENCLOSURE VALUES (10, ?, ?, ?, NULL)').run(
+      1845.0,
+      'PodcastContent211/v4/transcript_1000802964541.ttml',
+      'https://cdn.example.com/ted-1000802964541.mp3'
+    );
+    db.prepare('INSERT INTO ZMTEPISODE VALUES (100, ?, ?, 1, 10, ?, ?, ?, ?)').run(
+      'CF8D1756-721D-40B5-A21A-C93CED53ADDC',
+      'The problem with being too nice at work',
+      1000802964541,
+      100.0,
+      staleLastPlayedSec,
+      staleLastPlayedSec
+    );
+    // Second episode opened via deep link (never played yet -> ZLASTDATEPLAYED IS NULL)
+    db.prepare('INSERT INTO ZMTMEDIAENCLOSURE VALUES (11, ?, ?, ?, NULL)').run(
+      2400.0,
+      'PodcastContent211/v4/transcript_1000999888777.ttml',
+      'https://cdn.example.com/ted-1000999888777.mp3'
+    );
+    db.prepare('INSERT INTO ZMTEPISODE VALUES (101, ?, ?, 1, 11, ?, 0.0, NULL, ?)').run(
+      'AA11BB22-3344-5566-7788-99AABBCCDDEE',
+      'Deep Link Unplayed Episode',
+      1000999888777,
+      staleLastPlayedSec
+    );
+
+    const sampleTtml = `<tt xmlns:podcasts="http://podcasts.apple.com/transcript-ttml-internal"><body><div>
+      <p begin="98.000" end="105.000"><span podcasts:unit="sentence"><span podcasts:unit="word" begin="98.000" end="98.500">Welcome</span><span podcasts:unit="word" begin="98.500" end="99.200">miracle</span></span></p>
+      <p begin="220.000" end="230.000"><span podcasts:unit="sentence"><span podcasts:unit="word" begin="220.000" end="221.000">Exact</span><span podcasts:unit="word" begin="221.000" end="222.200">notify</span></span></p>
+    </div></body></tt>`;
+    fs.writeFileSync(path.join(ttmlDir, 'transcript_1000802964541.ttml-1000802964541.ttml'), sampleTtml);
+    fs.writeFileSync(path.join(ttmlDir, 'transcript_1000999888777.ttml'), sampleTtml);
+
+    let mockRunning = true;
+    let mockPlaying = true;
+    let stopCalls = 0;
+    podcastStoreMod.setAppleRuntimeHandlersForTest({
+      probe: () => ({
+        appRunning: mockRunning,
+        playing: mockRunning && mockPlaying,
+        audioOutputRunning: mockRunning && mockPlaying,
+        coreAudioSupported: true,
+        pids: mockRunning ? [42424] : [],
+      }),
+      stop: () => {
+        stopCalls += 1;
+        const wasRunning = mockRunning;
+        const wasPlaying = mockRunning && mockPlaying;
+        mockRunning = false;
+        mockPlaying = false;
+        if (wasPlaying) {
+          // Simulate Podcasts.app flushing exact ZPLAYHEAD on graceful termination
+          const nowCoreSec = Date.now() / 1000 - CORE_EPOCH;
+          db.prepare('UPDATE ZMTEPISODE SET ZPLAYHEAD=?, ZLASTDATEPLAYED=? WHERE ZSTORETRACKID=1000802964541').run(223.75, nowCoreSec);
+        }
+        return { ok: true, wasRunning, wasPlaying, stopped: true, terminated: wasRunning, method: 'terminate' };
+      },
+    });
+
+    // 1. Even with 3-minute-old ZLASTDATEPLAYED, live CoreAudio runtime probe marks playing=true & advances position!
+    const liveNow = podcastStoreMod.readAppleNowPlaying({ forceRuntimeProbe: true });
+    assert.strictEqual(liveNow.ok, true);
+    assert.strictEqual(liveNow.episode.trackId, '1000802964541');
+    assert.strictEqual(liveNow.episode.playing, true, 'continuous playback must not drop to false after 13s');
+    assert.ok(liveNow.episode.position >= 275 && liveNow.episode.position <= 290, `expected ~280s position, got ${liveNow.episode.position}`);
+    assert.ok(liveNow.episode.ttmlPath.includes('transcript_1000802964541'), 'must match TTML across PodcastContent211/221 buckets');
+
+    // 2. Spin up media routes and verify HTTP apple-now + apple-takeover
+    const handleMedia = createMediaRoutes({
+      dataDir,
+      storage: null,
+      upstream: null,
+      mirroring: () => false,
+      mode: 'local',
+      isSameMachineRequest: () => true,
+      requestSession: () => null,
+      requireCsrf: () => true,
+      readBody: (req) => new Promise((resolve) => {
+        const chunks = [];
+        req.on('data', c => chunks.push(c));
+        req.on('end', () => resolve(Buffer.concat(chunks)));
+      }),
+      json: (res, code, obj) => {
+        res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(obj));
+      },
+    });
+
+    srv = http.createServer((req, res) => {
+      const u = new URL(req.url, 'http://127.0.0.1');
+      handleMedia(req, res, u.pathname);
+    });
+    await new Promise(r => srv.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    // Deep-link targetTrackId check works even when target episode has ZLASTDATEPLAYED IS NULL
+    const nowTargetResp = await fetch(`${base}/api/media/podcasts/apple-now?trackId=1000999888777`).then(r => r.json());
+    assert.strictEqual(nowTargetResp.episode.playing, true);
+    assert.strictEqual(nowTargetResp.targetEpisode.trackId, '1000999888777');
+    assert.strictEqual(nowTargetResp.targetEpisode.hasTranscript, true);
+
+    // Takeover stops Podcasts.app and picks up the exact WAL-flushed playhead (223.75s) + word-level cues!
+    const takeover1 = await fetch(`${base}/api/media/podcasts/apple-takeover`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ vocabLibrary: 'ielts', targetLang: 'zh' }),
+    }).then(r => r.json());
+    assert.strictEqual(takeover1.ok, true);
+    assert.strictEqual(stopCalls, 1, 'apple-takeover must call stopApplePodcastsPlayback');
+    assert.strictEqual(takeover1.pausedApple, true);
+    assert.strictEqual(takeover1.closedAppleApp, true);
+    assert.strictEqual(takeover1.startAt, 223.75);
+    assert.strictEqual(takeover1.cueCount, 2);
+
+    // Even when Podcasts.app is open & paused (playing=false), takeover still stops/closes Podcasts.app!
+    mockRunning = true;
+    mockPlaying = false;
+    const takeover2 = await fetch(`${base}/api/media/podcasts/apple-takeover`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trackId: '1000999888777', vocabLibrary: 'ielts', targetLang: 'zh' }),
+    }).then(r => r.json());
+    assert.strictEqual(takeover2.ok, true);
+    assert.strictEqual(stopCalls, 2, 'apple-takeover must close open Podcasts.app even when paused');
+    assert.strictEqual(takeover2.cueCount, 2);
+
+    db.close();
+
+    // 3. On macOS, verify the compiled native media-pause helper detects & cleanly terminates a real target PID
+    if (process.platform === 'darwin') {
+      podcastStoreMod.setAppleRuntimeHandlersForTest({});
+      const binPath = path.resolve(__dirname, '..', 'bin', 'media-pause');
+      if (fs.existsSync(binPath)) {
+        const sleeper = spawn(process.execPath, ['-e', 'setInterval(()=>{}, 10000)'], { stdio: 'ignore' });
+        try {
+          const stBefore = JSON.parse(execFileSync(binPath, ['--status', '--pid', String(sleeper.pid)], { encoding: 'utf8' }));
+          assert.strictEqual(stBefore.ok, true);
+          assert.strictEqual(stBefore.appRunning, true);
+          const stopOut = JSON.parse(execFileSync(binPath, ['--stop', '--pid', String(sleeper.pid)], { encoding: 'utf8' }));
+          assert.strictEqual(stopOut.ok, true);
+          assert.strictEqual(stopOut.stopped, true);
+          assert.strictEqual(stopOut.terminated, true);
+          const stAfter = JSON.parse(execFileSync(binPath, ['--status', '--pid', String(sleeper.pid)], { encoding: 'utf8' }));
+          assert.strictEqual(stAfter.appRunning, false);
+        } finally {
+          try { sleeper.kill('SIGKILL'); } catch {}
+        }
+      }
+    }
+  } finally {
+    podcastStoreMod.setAppleRuntimeHandlersForTest({});
+    if (prevRootEnv === undefined) delete process.env.WORDPAPER_APPLE_PODCASTS_ROOT;
+    else process.env.WORDPAPER_APPLE_PODCASTS_ROOT = prevRootEnv;
+    if (srv) await new Promise(r => srv.close(r));
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
+
+(async () => {
+  testVocabMatcher();
+  testNovelStoreAndPagination();
+  testPodcastParsers();
+  testTranslatorArrayParser();
+  testNovelAndPodcastRenderers();
+  assert.ok(['valid', 'unsigned', 'unknown'].includes(podcastStoreMod.checkBundleSignatureState()), 'checkBundleSignatureState must return a valid enum state');
+  await testApplePodcastsSeamlessTakeover();
+  console.log('✓ test_media_channels passed');
+})().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

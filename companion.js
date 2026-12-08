@@ -5775,7 +5775,7 @@ function modelAccount(req) {
 }
 async function accountCompletion(messages, options = {}) {
   const db = openSrsDb();
-  if (!db) throw accountAI.failure('model_not_configured', '请先登录账号并在「模型接口」中绑定 API Key。', 409);
+  if (!db) throw accountAI.failure('model_not_configured', '请先登录账号并在「模型接口」中绑定模型或连接 Magpie。', 409);
   let userId, config, connection;
   try {
     userId = Object.hasOwn(options, 'userId') ? options.userId : activeUserId(db);
@@ -5783,13 +5783,19 @@ async function accountCompletion(messages, options = {}) {
     const raw = db.prepare("SELECT value FROM app_meta WHERE key='upstream_pairing'").get()?.value;
     if (raw) connection = JSON.parse(raw);
     if (connection && connection.localUserId !== userId) throw accountAI.failure('account_mismatch', '请重新登录当前同步账号。', 403);
-    if (!connection) config = accountAI.createModelStore(db, process.env.WORDPAPER_DATA_DIR || path.join(os.homedir(), '.wordpaper')).get(userId);
+    const store = accountAI.createModelStore(db, process.env.WORDPAPER_DATA_DIR || path.join(os.homedir(), '.wordpaper'));
+    if (store.summary(userId).configured) {
+      config = store.get(userId);
+    } else if (!connection) {
+      config = store.get(userId);
+    }
   } finally { db.close(); }
   if (modelRequests.has(userId)) throw accountAI.failure('model_busy', '上一个模型请求仍在处理中，请稍候。', 429);
   modelRequests.add(userId);
   try {
-    return connection ? await require('./lib/model-pairing').pairedCompletion(connection, messages, options.maxTokens || 1000)
-      : await accountAI.complete(config, messages, { allowPrivate: true, maxTokens: options.maxTokens || 1000 });
+    return config
+      ? await accountAI.complete(config, messages, { allowPrivate: true, maxTokens: options.maxTokens || 1000 })
+      : await require('./lib/model-pairing').pairedCompletion(connection, messages, options.maxTokens || 1000);
   } finally { modelRequests.delete(userId); }
 }
 /* 提问建议:针对当前在背的词,给几个「一问就学到东西」的角度。
