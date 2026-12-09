@@ -1349,6 +1349,7 @@
 
   let pollBusy = false;
   let pollQueued = false;
+  let lastOwnerPid = '';
   async function pollState() {
     if (pollBusy) { pollQueued = true; return; }
     pollBusy = true;
@@ -1386,12 +1387,22 @@
       if (d.novelData !== undefined) state.novelData = d.novelData;
       if (d.wordsData !== undefined) state.wordsData = d.wordsData;
       if (d.contentVer !== undefined) state.contentVer = Number(d.contentVer) || state.contentVer;
-      if (d.canvasVer !== undefined) state.canvasVer = Number(d.canvasVer) || 0;
-      if (d.canvasTheme && typeof d.canvasTheme === 'object') state.canvasTheme = d.canvasTheme;
-      else if (d.theme && typeof d.theme === 'object' && !state.canvasTheme) state.canvasTheme = d.theme;
-      if (d.canvasBgPattern !== undefined) state.canvasBgPattern = d.canvasBgPattern || 'none';
-      if (d.canvasHasBgImage !== undefined) state.canvasHasBgImage = Boolean(d.canvasHasBgImage);
-      if (d.canvasPhotoBg !== undefined) state.canvasPhotoBg = d.canvasPhotoBg || null;
+      if (d.ownerPid) {
+        const pidStr = String(d.ownerPid);
+        if (lastOwnerPid && pidStr !== lastOwnerPid) state.canvasVer = 0;
+        lastOwnerPid = pidStr;
+      }
+      const incomingCanvasVer = Number(d.canvasVer) || 0;
+      // Never let a stale in-flight pollState() response regress canvasVer/canvasTheme backwards
+      // after a newer SSE live event already advanced the canvas frame (prevents releaseCanvasSlots abort).
+      if (d.canvasVer !== undefined && incomingCanvasVer >= (Number(state.canvasVer) || 0)) {
+        state.canvasVer = incomingCanvasVer;
+        if (d.canvasTheme && typeof d.canvasTheme === 'object') state.canvasTheme = d.canvasTheme;
+        else if (d.theme && typeof d.theme === 'object' && !state.canvasTheme) state.canvasTheme = d.theme;
+        if (d.canvasBgPattern !== undefined) state.canvasBgPattern = d.canvasBgPattern || 'none';
+        if (d.canvasHasBgImage !== undefined) state.canvasHasBgImage = Boolean(d.canvasHasBgImage);
+        if (d.canvasPhotoBg !== undefined) state.canvasPhotoBg = d.canvasPhotoBg || null;
+      }
       state.fontScale = Number(d.fontScale) || 1;
       state.layoutOffsetX = Number(d.layoutOffsetX) || 0;
       state.layoutOffsetY = Number(d.layoutOffsetY) || 0;
