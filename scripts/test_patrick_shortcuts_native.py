@@ -18,7 +18,7 @@ geom = json.loads((OUT/'normal.json').read_text())
 geom['id'] = 'keyboard-native-quiz'
 source = (OUT/'patrick.jxa.js').read_text()
 test = r'''
-  M.ownerPid=0;M.port=0;M.idleFile=IDLEFILE;M.posFile=POSFILE;M.quizPng=QUIZPNG;
+  if(typeof ownerTimer!=='undefined'&&ownerTimer)ownerTimer.invalidate;if(typeof persistTimer!=='undefined'&&persistTimer)persistTimer.invalidate;M.ownerPid=0;M.port=0;M.idleFile=IDLEFILE;M.posFile=POSFILE;M.quizPng=QUIZPNG;
   var previousApp=$.NSWorkspace.sharedWorkspace.frontmostApplication;
   var checks=0,calls=[];
   function check(ok,msg){if(!ok)throw new Error(msg);checks++;}
@@ -86,6 +86,58 @@ test = r'''
   check(!walkKeysActive()&&x===beforeX,'focus loss did not stop walking');
   editor.orderOut($());focusPatrickWindow(win);press(36);
   check(calls[calls.length-1].action==='start','Enter in roaming did not start study');
+
+  // Novel reading mode native AppKit focus, shortcuts, repeat guard, zero roaming & exit focus return
+  check(!win.becomesKeyOnlyIfNeeded,'win.becomesKeyOnlyIfNeeded must be false');
+  check(novelDockWin&&!novelDockWin.becomesKeyOnlyIfNeeded,'novelDockWin.becomesKeyOnlyIfNeeded must be false');
+  applyNovelLiveState({active:true,title:'Native Novel Test',pageIndex:2,totalPages:6,translating:false});settle();
+  check(novelMode.active&&st.mode==='novel'&&novelDockWin.isVisible,'novel mode did not activate cleanly');
+  handleClick();settle();
+  check(win.isKeyWindow&&patrickKeyboardFocused(),'clicking Patrick in novel mode did not focus win');
+  check(keyboardHelpWin&&keyboardHelpWin.isVisible&&!keyboardHelpFull,'clicking Patrick in novel mode did not show brief hint');
+  var nCalls=function(){return calls.filter(function(c){return c.url&&c.url.indexOf('/pet-novel-page.php')>=0;});};
+  var nBefore=nCalls().length;
+  // Default ArrowRight, repeat guard, ArrowLeft, Space, ], [, PageDown, PageUp, T
+  key(124,true,false);key(124,true,true);key(124,true,true);key(124,false,false);
+  check(nCalls().length===nBefore+1&&nCalls()[nCalls().length-1].url.indexOf('dir=1')>=0&&novelMode.pageIndex===3,'ArrowRight repeat guard or optimistic pageIndex failed');
+  check(!keyboardHelpWin||!keyboardHelpWin.isVisible,'brief novel click hint did not auto-hide after key press');
+  press(123);check(novelMode.pageIndex===2&&nCalls()[nCalls().length-1].url.indexOf('dir=-1')>=0,'ArrowLeft did not turn prev');
+  press(49);check(novelMode.pageIndex===3,'Space did not turn next');
+  press(30);check(novelMode.pageIndex===4,'Right bracket did not turn next');
+  press(33);check(novelMode.pageIndex===3,'Left bracket did not turn prev');
+  press(121);check(novelMode.pageIndex===4,'PageDown did not turn next');
+  press(116);check(novelMode.pageIndex===3,'PageUp did not turn prev');
+  press(17);check(novelMode.translating&&nCalls()[nCalls().length-1].url.indexOf('action=translate')>=0,'T did not trigger novel translate');
+  // Focus novelDockWin directly and dispatch key events on novelDockWin
+  focusPatrickWindow(novelDockWin);settle();
+  check(novelDockWin.isKeyWindow&&patrickKeyboardFocused(),'novelDockWin did not take keyboard focus');
+  var dockBefore=nCalls().length;
+  key(124,true,false,0,novelDockWin);key(124,false,false,0,novelDockWin);
+  check(nCalls().length===dockBefore+1&&novelMode.pageIndex===4,'keyDown on novelDockWin did not turn novel page');
+  // Custom novelNext binding replaces ArrowRight
+  keyboardBindings.novelNext={code:'KeyL',mods:0};
+  var custBefore=nCalls().length;
+  key(124,true,false,0,novelDockWin);key(124,false,false,0,novelDockWin);
+  check(nCalls().length===custBefore,'old ArrowRight still fired after rebinding novelNext to KeyL');
+  key(37,true,false,0,novelDockWin);key(37,false,false,0,novelDockWin);
+  check(nCalls().length===custBefore+1&&novelMode.pageIndex===5,'custom novelNext KeyL did not turn page');
+  keyboardBindings=shortcutApi.normalize({});
+  // Zero roaming on ArrowUp / ArrowDown / Enter while novelMode.active
+  var nx0=x,ny0=y,cBefore=calls.length;
+  key(126,true,false,0,win);tickPatrickKeyboard(now+1600);key(126,false,false,0,win);
+  key(125,true,false,0,win);tickPatrickKeyboard(now+1650);key(125,false,false,0,win);
+  press(36);
+  check(x===nx0&&y===ny0&&st.mode==='novel'&&!walkKeysActive()&&calls.length===cBefore,'roam/study keys moved or triggered during novel mode');
+  // Help shortcut displays full panel with novel row, and Esc returns focus from novelDockWin to win without leaving novel mode
+  press(44);check(keyboardHelpWin&&keyboardHelpWin.isVisible&&keyboardHelpFull,'help shortcut in novel mode did not open full help');
+  focusPatrickWindow(novelDockWin);settle();
+  key(53,true,false,0,novelDockWin);key(53,false,false,0,novelDockWin);settle();
+  check((!keyboardHelpWin||!keyboardHelpWin.isVisible)&&novelMode.active&&st.mode==='novel'&&win.isKeyWindow,'Esc did not dismiss help and return focus to win cleanly');
+  // Exiting novel mode while novelDockWin is focused returns focus to win and hides dock
+  focusPatrickWindow(novelDockWin);settle();
+  applyNovelLiveState({active:false});settle();
+  check(!novelMode.active&&!novelDockWin.isVisible&&win.isKeyWindow,'exiting novel mode did not hide dock and return focus to win');
+
   hideKeyboardHelp();hideQuizCard();hideSpeakCard();win.orderOut($());
   idleTimerWin.orderOut($());idleNudgeWin.orderOut($());
   if(previousApp)previousApp.activateWithOptions(0);
@@ -110,7 +162,9 @@ script.write_text(source)
 (OUT/'native-result.txt').unlink(missing_ok=True)
 result=subprocess.run(['osascript','-l','JavaScript',str(script)],capture_output=True,text=True,timeout=35)
 print(result.stdout,result.stderr,flush=True)
-if (OUT/'native-result.txt').exists():
-    print((OUT/'native-result.txt').read_text(),flush=True)
-if result.returncode:
-    raise SystemExit(result.returncode)
+if not (OUT/'native-result.txt').exists():
+    raise SystemExit('FAIL native-result.txt was not written (process exited early)')
+native_out=(OUT/'native-result.txt').read_text().strip()
+print(native_out,flush=True)
+if result.returncode or not native_out.startswith('PASS '):
+    raise SystemExit(result.returncode or 1)

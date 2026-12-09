@@ -16,6 +16,7 @@ state={'bindings':defaults,'fail':False,'writes':0}
 errors=[]
 html=(ROOT/'index.html').read_text()
 html=re.sub(r'<script\b[^>]*src="(?!js/(?:patrick-shortcuts|pet-shortcut-settings)\.js)[^"]*"[^>]*>\s*</script>','',html)
+html=html.replace('id="btn-pet-shortcuts" class="btn" type="button" hidden','id="btn-pet-shortcuts" class="btn" type="button"')
 
 def handle(route):
     path=urlparse(route.request.url).path
@@ -41,7 +42,12 @@ with sync_playwright() as p:
     page.route('http://wordpaper.test/**',handle)
     page.goto('http://wordpaper.test/')
     page.locator('#btn-pet-shortcuts').click()
-    expect(page.locator('.shortcut-key')).to_have_count(23)
+    expect(page.locator('.shortcut-key')).to_have_count(26)
+    novel_group=page.locator('fieldset.shortcut-group',has=page.locator('legend',has_text='小说阅读'))
+    expect(novel_group).to_be_visible()
+    expect(novel_group.locator('[data-action="novelPrev"]')).to_have_text('←')
+    expect(novel_group.locator('[data-action="novelNext"]')).to_have_text('→')
+    expect(novel_group.locator('[data-action="novelTranslate"]')).to_have_text('T')
     expect(page.locator('[data-action="answer0"]')).to_have_text('A')
     expect(page.locator('[data-action="answer1"]')).to_have_text('S')
     expect(page.locator('[data-action="answer2"]')).to_have_text('D')
@@ -69,8 +75,16 @@ with sync_playwright() as p:
     page.locator('#pet-shortcuts-save').click();expect(page.locator('#pet-shortcuts-status')).to_contain_text('保存失败')
     expect(page.locator('#pet-shortcuts-save')).to_be_enabled()
     state['fail']=False
+    page.locator('[data-action="novelNext"]').click();page.keyboard.press('ArrowLeft')
+    expect(page.locator('#pet-shortcuts-status')).to_contain_text('冲突')
+    expect(page.locator('#pet-shortcuts-save')).to_be_disabled()
+    page.locator('[data-action="novelNext"]').click();page.keyboard.press('l')
+    expect(page.locator('[data-action="novelNext"]')).to_have_text('L')
+    page.locator('#pet-shortcuts-save').click();expect(page.locator('#pet-shortcuts-status')).to_contain_text('已保存')
+    assert state['bindings']['novelNext']=={'code':'KeyL','mods':0}
     page.locator('#pet-shortcuts-reset').click()
     expect(page.locator('[data-action="answer0"]')).to_have_text('A')
+    expect(page.locator('[data-action="novelNext"]')).to_have_text('→')
     page.locator('#pet-shortcuts-save').click();expect(page.locator('#pet-shortcuts-status')).to_contain_text('已保存')
     assert state['bindings']==defaults
     page.locator('#pet-shortcuts-close').click()

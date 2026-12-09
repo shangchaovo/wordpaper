@@ -21,6 +21,7 @@
     ['scrollUp','向上滚动卡片','study','ArrowUp'],['scrollDown','向下滚动卡片','study','ArrowDown'],
     ['moveLeft','向左走','roam','ArrowLeft'],['moveRight','向右走','roam','ArrowRight'],['moveUp','向上走','roam','ArrowUp'],['moveDown','向下走','roam','ArrowDown'],
     ['pause','暂停 / 恢复散步','roam','Space'],['start','开始背单词','roam','Enter'],
+    ['novelPrev','小说上一页','novel','ArrowLeft'],['novelNext','小说下一页','novel','ArrowRight'],['novelTranslate','小说翻译本页','novel','KeyT'],
     ['dismiss','收起卡片','all','Escape'],['chat','打开聊天','all','KeyC'],['help','快捷键帮助','all','Slash'],['settings','快捷键设置','all','KeyK'],
   ].map(row => ({id:row[0],label:row[1],group:row[2],code:row[3]}));
   const defaults = Object.fromEntries(definitions.map(d=>[d.id,{code:d.code,mods:0}]));
@@ -38,7 +39,7 @@
       if ((b.mods & 8) && ['KeyQ','KeyW','KeyH','KeyM','Space','Tab'].includes(b.code)) return {ok:false,error:label(b)+' 是系统常用快捷键，请选择其他按键'};
       bindings[d.id]={code:b.code,mods:b.mods};
     }
-    for (const group of ['study','roam']) {
+    for (const group of ['study','roam','novel']) {
       const used = new Map();
       for (const d of definitions.filter(d=>d.group===group || d.group==='all')) {
         const b=bindings[d.id], aliases=[codes[b.code]+':'+b.mods];

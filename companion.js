@@ -1148,6 +1148,7 @@ function run(argv){
   var win = $.DWPatrickWindow.alloc.initWithContentRectStyleMaskBackingDefer(
     $.NSMakeRect(x, y, W, H), $.NSWindowStyleMaskNonactivatingPanel, $.NSBackingStoreBuffered, false);
   win.hidesOnDeactivate = false;
+  win.becomesKeyOnlyIfNeeded = false;
   win.opaque = false; win.backgroundColor = $.NSColor.clearColor;
   win.level = $.NSFloatingWindowLevel;
   win.collectionBehavior = $.NSWindowCollectionBehaviorCanJoinAllSpaces | $.NSWindowCollectionBehaviorIgnoresCycle;
@@ -2178,6 +2179,41 @@ function run(argv){
     novelDockWin.setFrameOrigin($.NSMakePoint(nx, ny));
   }
 
+  function triggerNovelAction(action, dir){
+    if (action === 'translate') {
+      if (!novelMode.translating) {
+        novelMode.translating = true;
+        novelMode.translateStatus = '✨ AI 正在翻译本页…';
+        if (novelDockView) novelDockView.setNeedsDisplay(true);
+        if (!podMode.active) requestGripDisplay(true);
+        postUrl('http://127.0.0.1:' + M.port + '/pet-novel-page.php?action=translate', '');
+        wakeCmdPoll(0.15);
+      }
+      return true;
+    }
+    var curIdx = Number(novelMode.pageIndex) || 0;
+    var totalP = Math.max(1, Number(novelMode.totalPages) || 1);
+    if (Number(dir) < 0) {
+      if (curIdx > 0) {
+        novelMode.pageIndex = curIdx - 1;
+        if (novelDockView) novelDockView.setNeedsDisplay(true);
+        postUrl('http://127.0.0.1:' + M.port + '/pet-novel-page.php?dir=-1', '');
+        wakeCmdPoll(0.12);
+      }
+      return true;
+    }
+    if (Number(dir) > 0) {
+      if (curIdx < totalP - 1) {
+        novelMode.pageIndex = curIdx + 1;
+        if (novelDockView) novelDockView.setNeedsDisplay(true);
+        postUrl('http://127.0.0.1:' + M.port + '/pet-novel-page.php?dir=1', '');
+        wakeCmdPoll(0.12);
+      }
+      return true;
+    }
+    return false;
+  }
+
   (function buildNovelDockWin(){
     var NName = 'DWNovelDockView' + Date.now();
     function hitPadRect(r, pad){
@@ -2185,39 +2221,26 @@ function run(argv){
       return $.NSMakeRect(r.origin.x - pad, r.origin.y - pad, r.size.width + pad * 2, r.size.height + pad * 2);
     }
     ObjC.registerSubclass({ name: NName, superclass: 'NSView', methods: {
+      'acceptsFirstResponder': function(){ return true; },
+      'keyDown:': function(e){ patrickKeyEvent(e, true); wakeMainLoop(); },
+      'keyUp:': function(e){ patrickKeyEvent(e, false); wakeMainLoop(); },
+      'flagsChanged:': function(e){ patrickFlagsChanged(e); wakeMainLoop(); },
       'acceptsFirstMouse:': { types: ['bool', ['id']], implementation: function(e){ return true; } },
       'mouseDownCanMoveWindow': { types: ['bool', []], implementation: function(){ return false; } },
       'mouseDown:': function(e){
+        focusPatrickWindow(novelDockWin);
+        wakeMainLoop();
         var pt = novelDockView.convertPointFromView(e.locationInWindow, $());
-        var curIdx = Number(novelMode.pageIndex) || 0;
-        var totalP = Math.max(1, Number(novelMode.totalPages) || 1);
         if (novelPrevRect && $.NSPointInRect(pt, hitPadRect(novelPrevRect, 4))) {
-          if (curIdx > 0) {
-            novelMode.pageIndex = curIdx - 1;
-            if (novelDockView) novelDockView.setNeedsDisplay(true);
-            postUrl('http://127.0.0.1:' + M.port + '/pet-novel-page.php?dir=-1', '');
-            wakeCmdPoll(0.12);
-          }
+          triggerNovelAction('turn', -1);
           return;
         }
         if (novelNextRect && $.NSPointInRect(pt, hitPadRect(novelNextRect, 4))) {
-          if (curIdx < totalP - 1) {
-            novelMode.pageIndex = curIdx + 1;
-            if (novelDockView) novelDockView.setNeedsDisplay(true);
-            postUrl('http://127.0.0.1:' + M.port + '/pet-novel-page.php?dir=1', '');
-            wakeCmdPoll(0.12);
-          }
+          triggerNovelAction('turn', 1);
           return;
         }
         if (novelTransRect && $.NSPointInRect(pt, hitPadRect(novelTransRect, 4))) {
-          if (!novelMode.translating) {
-            novelMode.translating = true;
-            novelMode.translateStatus = '✨ AI 正在翻译本页…';
-            if (novelDockView) novelDockView.setNeedsDisplay(true);
-            if (!podMode.active) requestGripDisplay(true);
-            postUrl('http://127.0.0.1:' + M.port + '/pet-novel-page.php?action=translate', '');
-            wakeCmdPoll(0.15);
-          }
+          triggerNovelAction('translate', 0);
           return;
         }
         var m = $.NSEvent.mouseLocation;
@@ -2303,11 +2326,13 @@ function run(argv){
       $.NSMakeRect(0, 0, novelDockW, novelDockH),
       $.NSWindowStyleMaskNonactivatingPanel, $.NSBackingStoreBuffered, false);
     novelDockWin.hidesOnDeactivate = false;
+    novelDockWin.becomesKeyOnlyIfNeeded = false;
     novelDockWin.opaque = false; novelDockWin.backgroundColor = $.NSColor.clearColor;
     novelDockWin.level = $.NSFloatingWindowLevel + 1;
     novelDockWin.hasShadow = true;
     novelDockWin.collectionBehavior = $.NSWindowCollectionBehaviorCanJoinAllSpaces | $.NSWindowCollectionBehaviorIgnoresCycle;
     novelDockView = $[NName].alloc.initWithFrame($.NSMakeRect(0, 0, novelDockW, novelDockH));
+    novelDockView.toolTip = '点击翻页或选中后按 ← / → / 空格 翻页 · T 翻译本页';
     var GlassCls2 = $.NSClassFromString('NSGlassEffectView');
     if (GlassCls2) {
       novelDockGlass = GlassCls2.alloc.initWithFrame($.NSMakeRect(0, 0, novelDockW, novelDockH));
@@ -2326,7 +2351,10 @@ function run(argv){
         novelMode.active = false;
         novelMode.translating = false;
         novelMode.translateStatus = '';
-        if (novelDockWin && novelDockWin.isVisible) novelDockWin.orderOut($());
+        if (novelDockWin) {
+          returnPatrickFocus(novelDockWin);
+          if (novelDockWin.isVisible) novelDockWin.orderOut($());
+        }
         if (st.mode === 'novel') { st.mode = 'idle'; st.idleHoldUntil = Date.now() + 1800; }
         if (!podMode.active) {
           requestGripDisplay(true);
@@ -2714,11 +2742,14 @@ function run(argv){
       return;
     }
     if (novelMode.active) {
+      focusPatrickWindow(win);
       if (novelDockWin && !novelDockWin.isVisible) {
         syncNovelDockPosition();
         novelDockWin.orderFrontRegardless;
       }
       if (novelDockView) novelDockView.setNeedsDisplay(true);
+      showKeyboardHelp(false, '📖 小说阅读已选中 · ' + keyboardLabel('novelPrev', '←') + ' / ' + keyboardLabel('novelNext', '→') + ' / 空格 翻页 · ' + keyboardLabel('novelTranslate', 'T') + ' 翻译 · ' + keyboardLabel('settings', 'K') + ' 改快捷键');
+      wakeMainLoop();
       return;
     }
     if (st.quiz && !quizWin && typeof revealIdleQuiz === 'function') { revealIdleQuiz(now); wakeMainLoop(); return; }
@@ -3307,7 +3338,11 @@ function run(argv){
     if (podMode.active) return MAIN_BASE_SEC;
     if (novelMode.active) {
       if (speakWin || speakPlayer || now < speakPendingUntil || hasContinuousVisualFx(now)) return 0.05;
-      return MAIN_BASE_SEC;
+      var novNextMs = MAIN_BASE_SEC * 1000;
+      if (typeof keyboardHelpUntil !== 'undefined' && keyboardHelpUntil && keyboardHelpUntil > now) {
+        novNextMs = Math.min(novNextMs, keyboardHelpUntil - now);
+      }
+      return Math.max(0.05, Math.min(MAIN_BASE_SEC, novNextMs / 1000));
     }
     if (idleLocked || idleSleeping) return 0.75;
     if (st.mode === 'walk' || st.mode === 'jump' || st.mode === 'keyboard' || st.mode === 'hover'
@@ -3381,6 +3416,11 @@ function run(argv){
         hideBubbleWin();
         if (typeof idleTimerWin !== 'undefined' && idleTimerWin && idleTimerWin.isVisible) idleTimerWin.orderOut($());
         if (typeof idleNudgeWin !== 'undefined' && idleNudgeWin && idleNudgeWin.isVisible) idleNudgeWin.orderOut($());
+      }
+      if (!patrickKeyboardFocused() || idleLocked || idleSleeping) {
+        shortcutKeys = {}; hideKeyboardHelp();
+      } else if (keyboardHelpUntil && now > keyboardHelpUntil) {
+        hideKeyboardHelp();
       }
       tickSpeakCard(now);
       tickSpeakMotion(now);

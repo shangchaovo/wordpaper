@@ -18,7 +18,7 @@
   }
   function render() {
     const list = $('pet-shortcuts-list'); list.replaceChildren(); buttons.clear();
-    for (const [group,title] of [['study','背单词'],['roam','自由走动'],['all','通用操作']]) {
+    for (const [group,title] of [['study','背单词'],['roam','自由走动'],['novel','小说阅读'],['all','通用操作']]) {
       const fieldset = document.createElement('fieldset'), legend = document.createElement('legend'), grid = document.createElement('div');
       fieldset.className = 'shortcut-group'; legend.textContent = title; grid.className = 'shortcut-grid';
       for (const def of api.definitions.filter(item => item.group === group)) {

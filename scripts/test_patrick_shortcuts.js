@@ -63,6 +63,28 @@ try {
     assert.equal(shortcuts.actionFor(custom,0,0,'study'),'');
     assert.equal(shortcuts.validate({...bindings,next:{code:'Delete',mods:0}}).ok,false,'forward delete alias must also conflict');
   });
+  test('novel shortcuts normalize legacy 23->26 keys and isolate conflicts from study/roam',()=>{
+    const bindings=shortcuts.normalize({});
+    assert.equal(Object.keys(bindings).length,26);
+    assert.equal(shortcuts.actionFor(bindings,123,0,'novel'),'novelPrev');
+    assert.equal(shortcuts.actionFor(bindings,124,0,'novel'),'novelNext');
+    assert.equal(shortcuts.actionFor(bindings,17,0,'novel'),'novelTranslate');
+    assert.equal(shortcuts.actionFor(bindings,53,0,'novel'),'dismiss');
+    assert.equal(shortcuts.actionFor(bindings,44,0,'novel'),'help');
+    assert.equal(shortcuts.actionFor(bindings,126,0,'novel'),'');
+    const legacy23=Object.fromEntries(Object.entries(bindings).filter(([k])=>!['novelPrev','novelNext','novelTranslate'].includes(k)));
+    assert.equal(Object.keys(legacy23).length,23);
+    legacy23.answer0={code:'KeyJ',mods:0};
+    const migrated=shortcuts.normalize(legacy23);
+    assert.equal(Object.keys(migrated).length,26);
+    assert.deepEqual(migrated.answer0,{code:'KeyJ',mods:0});
+    assert.deepEqual(migrated.novelPrev,{code:'ArrowLeft',mods:0});
+    assert.deepEqual(migrated.novelNext,{code:'ArrowRight',mods:0});
+    assert.deepEqual(migrated.novelTranslate,{code:'KeyT',mods:0});
+    assert.equal(shortcuts.validate({...bindings,novelNext:{code:'ArrowLeft',mods:0}}).ok,false,'novelPrev vs novelNext must conflict');
+    assert.equal(shortcuts.validate({...bindings,novelTranslate:{code:'KeyC',mods:0}}).ok,false,'novel vs all group must conflict');
+    assert.equal(shortcuts.validate({...bindings,novelPrev:{code:'KeyA',mods:0},novelNext:{code:'Space',mods:0}}).ok,true,'novel may reuse study/roam keys cleanly');
+  });
   test('Delete directly masters a fresh word without adding practice or review rounds',()=>{
     const id=offer();
     assert.equal(send({action:'remember',quizId:id}).body.ok,true);

@@ -3,6 +3,17 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.8] - 2026-12-09
+
+### 桌面派大星「小说阅读」可自定义快捷键 & 零乱跑原生按键直达
+
+- **可自定义「小说阅读」快捷键分组（`js/patrick-shortcuts.js` / `js/pet-shortcut-settings.js` / `index.html`）**：
+  - 在快捷键配置体系新增独立 `'novel'` 分组（`novelPrev`「小说上一页」默认 `←`、`novelNext`「小说下一页」默认 `→`、`novelTranslate`「小说翻译本页」默认 `T`），在「快捷键设置」弹窗独立展示 **「小说阅读」** 分组并完整支持录入、组合键、冲突拦截（仅与 `novel` 及 `all` 分组校验，不与「背单词 / 自由走动」产生误冲突）及存量 23 键配置向 26 键无缝向后兼容迁移。
+- **派大星与桌面小说翻页条原生键盘聚焦与即时翻页/翻译（`companion.js` / `lib/patrick-keyboard-native.js`）**：
+  - 为 `win` 与 `novelDockWin` 显式关闭 `becomesKeyOnlyIfNeeded`，并为 `DWNovelDockView` 补齐 `acceptsFirstResponder` / `keyDown:` / `keyUp:` / `flagsChanged:` 及点击即聚焦 `focusPatrickWindow(novelDockWin)`，同时将 `novelDockWin` 纳入 `patrickKeyboardFocused()` 与退出小说态的 `returnPatrickFocus` 焦点回收。
+  - 单击派大星或翻页条立即选中并弹出简洁快捷键提示条（按任意阅读键或失焦/超时自动收起），支持自定义 `novelPrev` / `novelNext` / `novelTranslate` 及 `Space` / `[` / `]` / `PageUp` / `PageDown` 快捷翻页，复用共享 `triggerNovelAction` 乐观即时更新页码与 `✨ 译中…` 状态、具备长按防重触发与边界拦截；完整支持 `/` 帮助面板（含「小说」快捷行）、`K` 快捷键设置、`C` 聊天及 `Esc` 收起提示并回焦派大星，且阅读态下严禁 `↑` / `↓` / `Enter` 触发散步或打断阅读。
+- **`v2.7.1–v2.7.7` 用户应用内 `CDHash` 无损热更新直达**：保持 `scripts/native_app.m`、`scripts/macos-launcher.sh` 与 `scripts/shazam-align.swift` 零改动，应用内「一键更新」直走 Mode A 包外 `payload/` 热更新，100% 保留已授予的 macOS TCC「完全磁盘访问权限」。
+
 ## [2.7.7] - 2026-12-09
 
 ### 双语字幕上下顺序切换、透明 AI 翻译进度反馈、桌面直接翻页 & 派大星捧书阅读形态
