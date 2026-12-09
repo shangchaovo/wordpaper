@@ -185,7 +185,13 @@
       syncCompanionLearningContext();
     }
   }
-  window.addEventListener('pagehide', flushDeferredThemeSideEffects, { capture: true });
+  window.addEventListener('pagehide', () => {
+    flushDeferredThemeSideEffects();
+    flushDeferredSrsUI();
+    if (window.Store && typeof window.Store.flush === 'function') {
+      window.Store.flush().catch(() => {});
+    }
+  }, { capture: true });
 
   function applyUITheme(theme, persist, options) {
     const deferSideEffects = Boolean(options && options.deferSideEffects);
@@ -2470,25 +2476,59 @@
     }
   }
   let overdueSyncing = false;
+  function hasPendingOverdue(review, now) {
+    for (const bucket of Object.values(review || {})) {
+      if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) continue;
+      for (const group of Object.values(bucket.groups || {})) {
+        if (!Array.isArray(group?.words)) continue;
+        for (const word of group.words) {
+          if (!word || !word.word) continue;
+          const key = String(word.word) + '|' + String(word.meaning || '');
+          if (!bucket.words || !bucket.words[key]) return true;
+        }
+      }
+      for (const item of Object.values(bucket.words || {})) {
+        const info = SrsPolicy.status(item, now);
+        if (info && !info.handled && info.expired) return true;
+      }
+    }
+    return false;
+  }
   async function syncOverdueReviews() {
     if (overdueSyncing) return;
-    const all = JSON.parse(JSON.stringify(Store.getReview()));
-    if (!SrsPolicy.apply(all).length) return;
+    if (Date.now() - lastNotebookAnswerAt < 8000) return;
+    const now = Date.now();
+    const current = Store.getReview();
+    if (!hasPendingOverdue(current, now)) return;
+    const all = JSON.parse(JSON.stringify(current));
+    if (!SrsPolicy.apply(all, now).length) return;
     overdueSyncing = true;
     try {
       if (Store.currentUser()) { if (!await Store.refreshKey('review')) return; }
       else Store.saveReview(all);
+      if (Date.now() - lastNotebookAnswerAt < 8000) return;
       updateSrsUI();
-      if (!$('#memory-modal').hidden) renderMemoryNotebook(true);
+      const modal = $('#memory-modal');
+      if (modal && !modal.hidden) renderMemoryNotebook(true);
     } finally { overdueSyncing = false; }
   }
+  function updateNotebookCardTime(card, item, now) {
+    const schedule = card.querySelector('.memory-schedule'), overdue = card.querySelector('.memory-overdue');
+    if (schedule) schedule.textContent = item.due ? `下次复习：${reviewTime(item.due)}${item.due <= now ? ' · 现在可复习' : ''}` : '全部周期完成 · 暂无后续排期';
+    if (overdue) { overdue.textContent = overdueText(item); overdue.hidden = !overdue.textContent; }
+  }
   function updateNotebookTimes() {
-    document.querySelectorAll('.memory-entry[data-review-key]').forEach(card => {
-      const item = Store.getReview()[settings.library]?.words?.[card.dataset.reviewKey];
+    const modal = $('#memory-modal');
+    if (!modal || modal.hidden) return;
+    const words = Store.getReview()[settings.library]?.words;
+    if (!words) return;
+    const now = Date.now();
+    const list = $('#memory-notebook-list');
+    if (!list) return;
+    list.querySelectorAll('.memory-entry[data-review-key]').forEach(card => {
+      const item = words[card.dataset.reviewKey];
       if (!item) return;
-      const schedule = card.querySelector('.memory-schedule'), overdue = card.querySelector('.memory-overdue');
-      if (schedule) schedule.textContent = item.due ? `下次复习：${reviewTime(item.due)}${item.due <= Date.now() ? ' · 现在可复习' : ''}` : '全部周期完成 · 暂无后续排期';
-      if (overdue) { overdue.textContent = overdueText(item); overdue.hidden = !overdue.textContent; }
+      updateNotebookCardTime(card, item, now);
     });
   }
 
@@ -2563,6 +2603,57 @@
     });
   }
 
+  let lastNotebookAnswerAt = 0;
+  let srsUiDebounceTimer = 0;
+  let srsUiPending = false;
+  let notebookRemoteRenderTimer = 0;
+
+  function flushDeferredSrsUI() {
+    if (srsUiDebounceTimer) {
+      clearTimeout(srsUiDebounceTimer);
+      srsUiDebounceTimer = 0;
+    }
+    if (!srsUiPending) return;
+    srsUiPending = false;
+    updateSrsUI();
+  }
+
+  function scheduleDeferredSrsUI(delay) {
+    const modal = $('#memory-modal');
+    if (!modal || modal.hidden || modal.classList.contains('modal-closing')) {
+      srsUiPending = false;
+      if (srsUiDebounceTimer) { clearTimeout(srsUiDebounceTimer); srsUiDebounceTimer = 0; }
+      updateSrsUI();
+      return;
+    }
+    srsUiPending = true;
+    if (srsUiDebounceTimer) clearTimeout(srsUiDebounceTimer);
+    srsUiDebounceTimer = setTimeout(() => {
+      srsUiDebounceTimer = 0;
+      if (!srsUiPending) return;
+      srsUiPending = false;
+      updateSrsUI();
+    }, delay == null ? 600 : delay);
+  }
+
+  function scheduleNotebookRemoteRender() {
+    const modal = $('#memory-modal');
+    if (!modal || modal.hidden || modal.classList.contains('modal-closing')) return;
+    const elapsed = Date.now() - lastNotebookAnswerAt;
+    if (elapsed >= 1500) {
+      if (notebookRemoteRenderTimer) { clearTimeout(notebookRemoteRenderTimer); notebookRemoteRenderTimer = 0; }
+      renderMemoryNotebook(true);
+      return;
+    }
+    if (notebookRemoteRenderTimer) clearTimeout(notebookRemoteRenderTimer);
+    notebookRemoteRenderTimer = setTimeout(() => {
+      notebookRemoteRenderTimer = 0;
+      const m = $('#memory-modal');
+      if (!m || m.hidden || m.classList.contains('modal-closing')) return;
+      renderMemoryNotebook(true);
+    }, Math.max(200, 1500 - elapsed));
+  }
+
   function openMemoryNotebook() {
     if (!window.Review) return;
     const modal = $('#memory-modal');
@@ -2573,9 +2664,33 @@
       toast('已开启艾宾浩斯记忆复习');
     }
     if (!modal) return;
-    renderMemoryNotebook(); modal.hidden = false;
+    renderMemoryNotebook();
+    modal.hidden = false;
+    // Non-blocking remote refresh: local cache renders immediately (<10ms);
+    // remote changes reconcile silently via wordpaper:state-applied.
+    if (window.Store && window.Store.currentUser && window.Store.currentUser()) {
+      window.Store.refreshKey('review').catch(() => {});
+    }
   }
-  function closeMemoryNotebook() { closeModal($('#memory-modal')); }
+  function closeMemoryNotebook() {
+    if (notebookRemoteRenderTimer) {
+      clearTimeout(notebookRemoteRenderTimer);
+      notebookRemoteRenderTimer = 0;
+    }
+    if (notebookState.observer) {
+      notebookState.observer.disconnect();
+      notebookState.observer = null;
+    }
+    if (notebookState.wheelCarryRaf) {
+      cancelAnimationFrame(notebookState.wheelCarryRaf);
+      notebookState.wheelCarryRaf = 0;
+    }
+    flushDeferredSrsUI();
+    if (window.Store && window.Store.currentUser && window.Store.currentUser()) {
+      window.Store.flush().catch(() => {});
+    }
+    closeModal($('#memory-modal'));
+  }
 
   function openRequestedMemoryNotebook() {
     const url = new URL(window.location.href);
@@ -2797,9 +2912,20 @@
       `<span class="memory-pill memory-pill-forgot">遗忘 <b>${st.failures}</b> 次</span>`;
   }
 
+  const NOTEBOOK_CHUNK_SIZE = 48;
+  const notebookState = {
+    items: [],
+    rendered: 0,
+    renderedCards: 0,
+    totalCards: 0,
+    now: 0,
+    footer: null,
+    observer: null,
+    wheelCarryRaf: 0,
+  };
+
   function notebookCardVersion(item) {
-    return JSON.stringify([item.word.word, item.word.meaning, item.word.pos, item.stage, item.due,
-      item.manualMastered, item.reviewCount, item.petQuiz?.count, item.lastUndo?.activityId, item.lastUndo?.at]);
+    return `${item.word.word}\0${item.word.meaning || ''}\0${item.word.pos || ''}\0${item.stage}\0${item.due ?? ''}\0${item.manualMastered ? 1 : 0}\0${item.reviewCount || 0}\0${item.petQuiz?.count || 0}\0${item.lastUndo?.activityId || ''}\0${item.lastUndo?.at || ''}`;
   }
   function buildNotebookCard(item, masteredFlag, now) {
     const ROUNDS = window.Review.INTERVALS_MIN.length;
@@ -2819,25 +2945,187 @@
         : `还在记 · 第 ${item.stage + 1}/${ROUNDS} 轮 · ${fmtCountdown(item.due - now)}后考你`;
     const meaningClass = masteredFlag ? 'memory-meaning' : 'memory-meaning locked';
     const meaningText = masteredFlag ? escapeHTML((item.word.pos ? item.word.pos + ' ' : '') + (item.word.meaning || '')) : '中文释义已遮盖';
-    card.innerHTML = `<b>${escapeHTML(item.word.word)}</b>` +
-      `<span class="memory-tags">${petTag}${newTag}</span>` +
-      `<span class="memory-meta">${meta}</span><span class="${meaningClass}" aria-label="${masteredFlag ? '已记住，显示释义' : '作答后显示中文释义'}">${meaningText}</span>`;
-    if (dueNow && !masteredFlag) {
-      const actions = document.createElement('div'); actions.className = 'memory-actions';
-      actions.innerHTML = '<button type="button" class="memory-answer forgot">不会</button>' +
-        '<button type="button" class="memory-answer fuzzy">模糊</button>' +
-        '<button type="button" class="memory-answer remembered">背过了</button>';
-      actions.querySelector('.forgot').addEventListener('click', () => answerNotebookWord(item, card, 'forgot'));
-      actions.querySelector('.fuzzy').addEventListener('click', () => answerNotebookWord(item, card, 'fuzzy'));
-      actions.querySelector('.remembered').addEventListener('click', () => answerNotebookWord(item, card, 'remembered'));
-      card.appendChild(actions);
-    }
-    const schedule = document.createElement('span'); schedule.className = 'memory-schedule';
-    schedule.textContent = item.due ? `下次复习：${reviewTime(item.due)}${item.due <= now ? ' · 现在可复习' : ''}` : '全部周期完成 · 暂无后续排期';
-    const overdue = document.createElement('span'); overdue.className = 'memory-overdue';
-    overdue.textContent = overdueText(item); overdue.hidden = !overdue.textContent;
-    card.append(schedule, overdue);
+    const actionsHTML = (dueNow && !masteredFlag)
+      ? '<div class="memory-actions">'
+        + '<button type="button" class="memory-answer forgot">不会</button>'
+        + '<button type="button" class="memory-answer fuzzy">模糊</button>'
+        + '<button type="button" class="memory-answer remembered">背过了</button>'
+        + '</div>'
+      : '';
+    const scheduleText = item.due ? `下次复习：${reviewTime(item.due)}${item.due <= now ? ' · 现在可复习' : ''}` : '全部周期完成 · 暂无后续排期';
+    const overdueMsg = overdueText(item);
+    card.innerHTML = `<b>${escapeHTML(item.word.word)}</b>`
+      + `<span class="memory-tags">${petTag}${newTag}</span>`
+      + `<span class="memory-meta">${meta}</span>`
+      + `<span class="${meaningClass}" aria-label="${masteredFlag ? '已记住，显示释义' : '作答后显示中文释义'}">${meaningText}</span>`
+      + actionsHTML
+      + `<span class="memory-schedule">${escapeHTML(scheduleText)}</span>`
+      + `<span class="memory-overdue"${overdueMsg ? '' : ' hidden'}>${escapeHTML(overdueMsg)}</span>`;
     return card;
+  }
+
+  function renderNotebookDescriptor(desc, now, existing, isDue) {
+    if (desc.kind === 'head') {
+      const head = document.createElement('div');
+      head.className = 'memory-section-head' + (desc.masteredFlag ? ' mastered' : '');
+      head.innerHTML = `<span class="memory-section-title">${desc.title}</span><span class="memory-section-count">${desc.count} 词</span><span class="memory-section-hint">${desc.hint}</span>`;
+      return head;
+    }
+    if (desc.kind === 'empty') {
+      const note = document.createElement('div');
+      note.className = 'memory-empty memory-section-empty';
+      note.textContent = desc.text;
+      return note;
+    }
+    const card = existing ? existing.get(desc.key) : null;
+    const keep = card && card.reviewVersion === notebookCardVersion(desc.item)
+      && (card.classList.contains('answered') || card.classList.contains('due') === (isDue(desc.item) && !desc.masteredFlag));
+    return keep ? card : buildNotebookCard(desc.item, desc.masteredFlag, now);
+  }
+
+  function clearNotebookState() {
+    notebookState.items = [];
+    notebookState.rendered = 0;
+    notebookState.renderedCards = 0;
+    notebookState.totalCards = 0;
+    if (notebookState.observer) {
+      notebookState.observer.disconnect();
+      notebookState.observer = null;
+    }
+    if (notebookState.footer) {
+      notebookState.footer.remove();
+      notebookState.footer = null;
+    }
+    if (notebookState.wheelCarryRaf) {
+      cancelAnimationFrame(notebookState.wheelCarryRaf);
+      notebookState.wheelCarryRaf = 0;
+    }
+  }
+
+  function updateNotebookFooter(list) {
+    const remaining = Math.max(0, notebookState.totalCards - notebookState.renderedCards);
+    if (!remaining || notebookState.rendered >= notebookState.items.length) {
+      if (notebookState.observer) {
+        notebookState.observer.disconnect();
+        notebookState.observer = null;
+      }
+      if (notebookState.footer) {
+        notebookState.footer.remove();
+        notebookState.footer = null;
+      }
+      return;
+    }
+    if (!notebookState.footer) {
+      const footer = document.createElement('div');
+      footer.className = 'memory-load-more';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'chip memory-load-more-btn';
+      footer.appendChild(btn);
+      notebookState.footer = footer;
+    }
+    const btn = notebookState.footer.querySelector('.memory-load-more-btn');
+    if (btn) btn.textContent = `显示剩余 ${remaining} 词`;
+    if (notebookState.footer.parentNode !== list || list.lastElementChild !== notebookState.footer) {
+      list.appendChild(notebookState.footer);
+    }
+    if (!notebookState.observer && typeof IntersectionObserver === 'function') {
+      notebookState.observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) appendNotebookChunks(1);
+      }, { root: list, rootMargin: '400px 0px', threshold: 0 });
+      notebookState.observer.observe(notebookState.footer);
+    }
+  }
+
+  function appendNotebookChunks(chunkCount) {
+    const list = $('#memory-notebook-list');
+    if (!list || notebookState.rendered >= notebookState.items.length) return 0;
+    const targetCards = notebookState.renderedCards + Math.max(1, chunkCount || 1) * NOTEBOOK_CHUNK_SIZE;
+    const frag = document.createDocumentFragment();
+    const now = notebookState.now || Date.now();
+    const isDue = item => !!(item.due && item.due <= now);
+    let added = 0;
+    while (notebookState.rendered < notebookState.items.length) {
+      const desc = notebookState.items[notebookState.rendered];
+      const hasMoreCards = notebookState.renderedCards < notebookState.totalCards;
+      if (notebookState.renderedCards >= targetCards && hasMoreCards && (desc.kind === 'card' || desc.kind === 'head')) break;
+      frag.appendChild(renderNotebookDescriptor(desc, now, null, isDue));
+      notebookState.rendered++;
+      if (desc.kind === 'card') {
+        notebookState.renderedCards++;
+        added++;
+      }
+    }
+    if (frag.childNodes.length) {
+      if (notebookState.footer && notebookState.footer.parentNode === list) {
+        list.insertBefore(frag, notebookState.footer);
+      } else {
+        list.appendChild(frag);
+      }
+    }
+    updateNotebookFooter(list);
+    return added;
+  }
+
+  function bindMemoryNotebookList() {
+    const list = $('#memory-notebook-list');
+    if (!list || list.dataset.bound === '1') return;
+    list.dataset.bound = '1';
+    list.addEventListener('click', event => {
+      const moreBtn = event.target.closest('.memory-load-more-btn');
+      if (moreBtn && list.contains(moreBtn)) {
+        const remaining = Math.max(0, notebookState.totalCards - notebookState.renderedCards);
+        const chunks = Math.max(1, Math.ceil(Math.min(remaining, 500) / NOTEBOOK_CHUNK_SIZE));
+        appendNotebookChunks(chunks);
+        return;
+      }
+      const answerBtn = event.target.closest('.memory-answer');
+      if (answerBtn && list.contains(answerBtn)) {
+        const card = answerBtn.closest('.memory-entry');
+        const grade = answerBtn.classList.contains('forgot') ? 'forgot'
+          : answerBtn.classList.contains('fuzzy') ? 'fuzzy'
+          : 'remembered';
+        answerNotebookWord(card, grade);
+        return;
+      }
+      const undoBtn = event.target.closest('.memory-undo');
+      if (undoBtn && list.contains(undoBtn)) {
+        const card = undoBtn.closest('.memory-entry');
+        undoNotebookWord(card);
+      }
+    });
+    list.addEventListener('scroll', () => {
+      if (notebookState.rendered >= notebookState.items.length) return;
+      if (list.scrollHeight - list.clientHeight - list.scrollTop < 420) {
+        appendNotebookChunks(1);
+      }
+    }, { passive: true });
+    list.addEventListener('wheel', event => {
+      if (event.deltaY < 0) {
+        if (notebookState.wheelCarryRaf) {
+          cancelAnimationFrame(notebookState.wheelCarryRaf);
+          notebookState.wheelCarryRaf = 0;
+        }
+        return;
+      }
+      if (event.deltaY <= 0 || notebookState.rendered >= notebookState.items.length) return;
+      const rem = list.scrollHeight - list.clientHeight - list.scrollTop;
+      const overshoot = event.deltaY - rem;
+      if (overshoot <= 0) return;
+      const cols = window.innerWidth <= 620 ? 1 : 2;
+      const estChunkHeight = Math.max(500, (NOTEBOOK_CHUNK_SIZE / cols) * 150);
+      const chunksNeeded = Math.max(1, Math.ceil(overshoot / estChunkHeight));
+      const startTop = list.scrollTop;
+      const targetTop = startTop + event.deltaY;
+      appendNotebookChunks(chunksNeeded);
+      if (notebookState.wheelCarryRaf) cancelAnimationFrame(notebookState.wheelCarryRaf);
+      notebookState.wheelCarryRaf = requestAnimationFrame(() => {
+        notebookState.wheelCarryRaf = 0;
+        const maxTop = Math.max(0, list.scrollHeight - list.clientHeight);
+        const desired = Math.min(maxTop, targetTop);
+        if (list.scrollTop < desired - 2) list.scrollTop = desired;
+      });
+    }, { passive: true });
   }
 
   function renderMemoryNotebook(preserve) {
@@ -2845,26 +3133,15 @@
     if (!list || !window.Review) return;
     bindProgressImport();
     bindMemorySearch();
+    bindMemoryNotebookList();
     const active = window.Review.activeWords(settings.library);
     const mastered = window.Review.masteredWords(settings.library);
     const now = Date.now();
     const isDue = (item) => !!(item.due && item.due <= now);
     renderNotebookSummary();
-    const existing = new Map();
-    const focused = document.activeElement;
-    const top = list.getBoundingClientRect().top;
-    let anchor, anchorTop;
-    if (preserve === true) {
-      for (const card of list.querySelectorAll('.memory-entry')) {
-        existing.set(card.dataset.reviewKey, card);
-        if (list.scrollTop && !anchor && card.getBoundingClientRect().bottom > top) {
-          anchor = card;
-          anchorTop = card.getBoundingClientRect().top;
-        }
-      }
-    }
-    const rows = [];
+
     const empty = message => {
+      clearNotebookState();
       const note = document.createElement('div');
       note.className = 'memory-empty';
       note.textContent = message;
@@ -2876,68 +3153,206 @@
       return;
     }
 
-    const addSection = (title, hint, items, masteredFlag, emptyNote) => {
-      const head = document.createElement('div');
-      head.className = 'memory-section-head' + (masteredFlag ? ' mastered' : '');
-      head.innerHTML = `<span class="memory-section-title">${title}</span><span class="memory-section-count">${items.length} 词</span><span class="memory-section-hint">${hint}</span>`;
-      rows.push(head);
-      if (!items.length) {
-        const note = document.createElement('div'); note.className = 'memory-empty memory-section-empty'; note.textContent = emptyNote; rows.push(note);
-        return;
+    const existing = new Map();
+    const existingCards = [];
+    const answeredKeys = new Set();
+    const focused = document.activeElement;
+    let anchor = null, anchorTop = 0;
+    if (preserve === true) {
+      for (const card of list.querySelectorAll('.memory-entry')) {
+        const key = card.dataset.reviewKey;
+        if (key) {
+          existing.set(key, card);
+          if (card.classList.contains('answered')) answeredKeys.add(key);
+        }
+        existingCards.push(card);
       }
-      for (const item of items) {
-        const card = existing.get(window.Review.wordKey(item.word));
-        const keep = card && card.reviewVersion === notebookCardVersion(item)
-          && (card.classList.contains('answered') || card.classList.contains('due') === (isDue(item) && !masteredFlag));
-        rows.push(keep ? card : buildNotebookCard(item, masteredFlag, now));
+      // Binary search for the first visible card when scrolled (O(log N) layout reads instead of O(N)).
+      if (list.scrollTop > 0 && existingCards.length) {
+        const listTop = list.getBoundingClientRect().top;
+        let lo = 0, hi = existingCards.length - 1, found = -1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (existingCards[mid].getBoundingClientRect().bottom > listTop) {
+            found = mid;
+            hi = mid - 1;
+          } else {
+            lo = mid + 1;
+          }
+        }
+        if (found >= 0) {
+          anchor = existingCards[found];
+          anchorTop = anchor.getBoundingClientRect().top;
+        }
       }
-    };
+    }
 
     const q = String(($('#memory-search-input') || {}).value || '').trim().toLowerCase();
     const hit = (item) => !q
       || String(item.word.word || '').toLowerCase().includes(q)
       || String(item.word.meaning || '').toLowerCase().includes(q);
-    const sortedActive = active.filter(hit).slice().sort((a, b) => (isDue(b) - isDue(a)) || ((a.due || Infinity) - (b.due || Infinity)));
-    const sortedMastered = mastered.filter(hit).slice().sort((a, b) => ((b.lastSeenAt || b.learnedAt || 0) - (a.lastSeenAt || a.learnedAt || 0)));
+    const activeFiltered = active.filter(hit);
+    let masteredFiltered = mastered.filter(hit);
+    // Keep cards answered during this open session visible in place during background syncs
+    // (even if they graduated on round 8 or moved to a future due time) so revealed meaning & undo stay intact.
+    if (preserve === true && answeredKeys.size) {
+      const keptInActive = [];
+      const stillMastered = [];
+      for (const item of masteredFiltered) {
+        if (answeredKeys.has(window.Review.wordKey(item.word))) keptInActive.push(item);
+        else stillMastered.push(item);
+      }
+      if (keptInActive.length) {
+        activeFiltered.push(...keptInActive);
+        masteredFiltered = stillMastered;
+      }
+    }
+    const sortDue = (item) => {
+      if (preserve === true && answeredKeys.size) {
+        const key = window.Review.wordKey(item.word);
+        if (answeredKeys.has(key) && item.lastUndo?.snapshot?.due) return item.lastUndo.snapshot.due;
+      }
+      return item.due;
+    };
+    const sortIsDue = (item) => {
+      const d = sortDue(item);
+      return !!(d && d <= now);
+    };
+    const sortedActive = activeFiltered.slice().sort((a, b) => (sortIsDue(b) - sortIsDue(a)) || ((sortDue(a) || Infinity) - (sortDue(b) || Infinity)));
+    const sortedMastered = masteredFiltered.slice().sort((a, b) => ((b.lastSeenAt || b.learnedAt || 0) - (a.lastSeenAt || a.learnedAt || 0)));
     if (q && !sortedActive.length && !sortedMastered.length) {
       empty(`没有找到「${q}」相关的词`);
       return;
     }
-    addSection('📌 还在记', '到点的排在最前面，答「背过了」进入下一轮；跑满 8 轮就毕业', sortedActive, false, '没有还在记的词 —— 全都记住了 🎉');
-    addSection('✅ 已经记住', '跑满全部 8 轮复习，以后不用再管', sortedMastered, true, '还没有已经记住的词 —— 跑满 8 轮复习的词会自动进到这里。');
-    if (preserve !== true) { list.replaceChildren(...rows); return; }
+
+    const descriptors = [];
+    let totalCards = 0;
+    const pushSection = (title, hint, items, masteredFlag, emptyNote) => {
+      descriptors.push({ kind: 'head', title, hint, count: items.length, masteredFlag });
+      if (!items.length) {
+        descriptors.push({ kind: 'empty', text: emptyNote });
+        return;
+      }
+      for (const item of items) {
+        descriptors.push({ kind: 'card', item, key: window.Review.wordKey(item.word), masteredFlag });
+        totalCards++;
+      }
+    };
+    pushSection('📌 还在记', '到点的排在最前面，答「背过了」进入下一轮；跑满 8 轮就毕业', sortedActive, false, '没有还在记的词 —— 全都记住了 🎉');
+    pushSection('✅ 已经记住', '跑满全部 8 轮复习，以后不用再管', sortedMastered, true, '还没有已经记住的词 —— 跑满 8 轮复习的词会自动进到这里。');
+
+    if (notebookState.observer) {
+      notebookState.observer.disconnect();
+      notebookState.observer = null;
+    }
+    notebookState.items = descriptors;
+    notebookState.totalCards = totalCards;
+    notebookState.now = now;
+
+    if (preserve !== true) {
+      notebookState.rendered = 0;
+      notebookState.renderedCards = 0;
+      if (notebookState.footer) { notebookState.footer.remove(); notebookState.footer = null; }
+      const frag = document.createDocumentFragment();
+      while (notebookState.rendered < descriptors.length) {
+        const desc = descriptors[notebookState.rendered];
+        const hasMoreCards = notebookState.renderedCards < totalCards;
+        if (notebookState.renderedCards >= NOTEBOOK_CHUNK_SIZE && hasMoreCards && (desc.kind === 'card' || desc.kind === 'head')) break;
+        frag.appendChild(renderNotebookDescriptor(desc, now, null, isDue));
+        notebookState.rendered++;
+        if (desc.kind === 'card') notebookState.renderedCards++;
+      }
+      list.replaceChildren(frag);
+      list.scrollTop = 0;
+      updateNotebookFooter(list);
+      return;
+    }
+
+    // Preserve mode: keep at least the currently rendered window + anchor card attached.
+    let targetCards = Math.max(NOTEBOOK_CHUNK_SIZE, existingCards.length);
+    if (anchor?.dataset?.reviewKey) {
+      const anchorKey = anchor.dataset.reviewKey;
+      let cardOrdinal = 0;
+      for (const desc of descriptors) {
+        if (desc.kind !== 'card') continue;
+        if (desc.key === anchorKey) {
+          targetCards = Math.max(targetCards, cardOrdinal + 2);
+          break;
+        }
+        cardOrdinal++;
+      }
+    }
+    const rows = [];
+    let idx = 0, renderedCards = 0;
+    while (idx < descriptors.length) {
+      const desc = descriptors[idx];
+      const hasMoreCards = renderedCards < totalCards;
+      if (renderedCards >= targetCards && hasMoreCards && (desc.kind === 'card' || desc.kind === 'head')) break;
+      rows.push(renderNotebookDescriptor(desc, now, existing, isDue));
+      idx++;
+      if (desc.kind === 'card') renderedCards++;
+    }
+    notebookState.rendered = idx;
+    notebookState.renderedCards = renderedCards;
+
     // Keep unchanged cards attached, including their revealed meaning and undo control.
+    const remaining = Math.max(0, totalCards - renderedCards);
+    if (remaining && idx < descriptors.length) {
+      if (!notebookState.footer) {
+        const footer = document.createElement('div');
+        footer.className = 'memory-load-more';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'chip memory-load-more-btn';
+        footer.appendChild(btn);
+        notebookState.footer = footer;
+      }
+      const btn = notebookState.footer.querySelector('.memory-load-more-btn');
+      if (btn) btn.textContent = `显示剩余 ${remaining} 词`;
+      rows.push(notebookState.footer);
+    } else if (notebookState.footer) {
+      notebookState.footer = null;
+    }
     const keep = new Set(rows);
     for (const child of Array.from(list.children)) if (!keep.has(child)) child.remove();
+    const newAboveAnchor = [];
+    const anchorRowIdx = anchor ? rows.indexOf(anchor) : -1;
     rows.forEach((node, i) => {
+      if (anchorRowIdx > 0 && i < anchorRowIdx && node.classList?.contains('memory-entry') && !existing.has(node.dataset.reviewKey)) {
+        node.style.contentVisibility = 'visible';
+        newAboveAnchor.push(node);
+      }
       const next = list.children[i];
       if (node !== next) list.insertBefore(node, next || null);
     });
+    updateNotebookFooter(list);
     if (focused && list.contains(focused) && document.activeElement !== focused) focused.focus({ preventScroll: true });
     if (anchor?.isConnected) list.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
-  }
-  // A native disabled button drops keyboard focus while the review is syncing.
-  async function notebookActionReady(card, retryMessage) {
-    if (card.hasAttribute('aria-busy')) return false;
-    card.setAttribute('aria-busy', 'true');
-    const buttons = card.querySelectorAll('button');
-    buttons.forEach(button => button.setAttribute('aria-disabled', 'true'));
-    try {
-      const ready = !window.Store.currentUser() || (await window.Store.flush() && await window.Store.refreshKey('review'));
-      if (!ready) toast(retryMessage);
-      return ready && card.isConnected;
-    } finally {
-      card.removeAttribute('aria-busy');
-      buttons.forEach(button => button.removeAttribute('aria-disabled'));
+    if (newAboveAnchor.length) {
+      requestAnimationFrame(() => {
+        for (const node of newAboveAnchor) node.style.contentVisibility = '';
+      });
     }
   }
 
-  async function answerNotebookWord(item, card, grade) {
-    if (!await notebookActionReady(card, '复习记录正在同步，请稍后再作答')) return;
+  function answerNotebookWord(card, grade) {
+    if (!card || !card.isConnected || card.dataset.answered === '1') return;
+    const key = card.dataset.reviewKey;
+    const item = key ? Store.getReview()[settings.library]?.words?.[key] : null;
+    if (!item || !item.word) { toast('这张词卡还没到复习时间'); renderMemoryNotebook(); return; }
+    card.dataset.answered = '1';
+    card.dataset.answerGrade = grade;
+    lastNotebookAnswerAt = Date.now();
     // getRandomValues also works on the supported plain-HTTP LAN origin.
     const activityId = 'notebook:' + Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('');
     const result = window.Review.reviewWord(settings.library, item.word, grade, { activityId });
-    if (!result || result.action === 'missing' || result.action === 'early') { toast('这张词卡还没到复习时间'); renderMemoryNotebook(); return; }
+    if (!result || result.action === 'missing' || result.action === 'early') {
+      delete card.dataset.answered;
+      delete card.dataset.answerGrade;
+      toast('这张词卡还没到复习时间');
+      renderMemoryNotebook();
+      return;
+    }
     if (result.item?.lastUndo?.activityId === activityId) recordDailyActivity({ action: 'review', activityId, at: result.item.lastUndo.at,
       library: settings.library, word: item.word, nextDue: result.item.due });
     card.reviewVersion = notebookCardVersion(result.item);
@@ -2958,12 +3373,12 @@
         result.action === 'forgot' ? '已记录不会 · 20 分钟后重新开始' :
         '本轮通过 · 已安排下一周期';
     }
+    updateNotebookCardTime(card, result.item, Date.now());
     const resultTag = document.createElement('span'); resultTag.className = 'memory-result';
     resultTag.textContent = result.action === 'fuzzy' ? '≈ 模糊' : (result.action === 'forgot' ? '↺ 不会' : '✓ 背过了');
     card.appendChild(resultTag);
-    // 防误触:作答后可撤销,恢复到点击前状态。
+    // 防误触:作答后可撤销,恢复到点击前状态（由 #memory-notebook-list 事件委托处理）。
     const undoBtn = document.createElement('button'); undoBtn.type = 'button'; undoBtn.className = 'memory-undo'; undoBtn.textContent = '撤销';
-    undoBtn.addEventListener('click', () => undoNotebookWord(item, card, grade));
     card.appendChild(undoBtn);
     if (restoreFocus) undoBtn.focus({ preventScroll: true });
     const gradeMsg = {
@@ -2973,14 +3388,23 @@
     };
     toast(gradeMsg[grade] || gradeMsg.remembered);
     renderNotebookSummary();
-    updateSrsUI();
+    scheduleDeferredSrsUI(600);
     // 作答后的中文一直保留，直到用户关闭或重新打开记忆本；不再定时遮回去。
   }
-  async function undoNotebookWord(item, card, grade) {
-    if (!await notebookActionReady(card, '复习记录正在同步，请稍后再撤销')) return;
-    const previous = window.Review.getWord(settings.library, item.word)?.lastUndo;
-    const result = window.Review.undoReview(settings.library, item.word);
-    if (!result || result.action !== 'undo') { toast('该词排期已更新，没有可撤销的操作'); renderMemoryNotebook(); updateSrsUI(); return; }
+  function undoNotebookWord(card) {
+    if (!card || !card.isConnected || card.dataset.answered !== '1') return;
+    const key = card.dataset.reviewKey;
+    const grade = card.dataset.answerGrade || 'remembered';
+    const item = key ? Store.getReview()[settings.library]?.words?.[key] : null;
+    const previous = item?.lastUndo;
+    const result = item ? window.Review.undoReview(settings.library, item.word) : null;
+    if (!result || result.action !== 'undo') {
+      toast('该词排期已更新，没有可撤销的操作');
+      renderMemoryNotebook();
+      scheduleDeferredSrsUI(0);
+      return;
+    }
+    lastNotebookAnswerAt = Date.now();
     if (previous?.activityId) recordDailyActivity({ action: 'review', activityId: previous.activityId, at: previous.at, canceled: true });
     toast(`${item.word.word}：已撤销，恢复到作答前`);
     const restoreFocus = card.contains(document.activeElement) && !card.closest('[hidden], .modal-closing');
@@ -2988,10 +3412,11 @@
     card.replaceWith(restored);
     if (restoreFocus) restored.querySelector('.memory-answer.' + grade)?.focus({ preventScroll: true });
     renderNotebookSummary();
-    updateSrsUI();
+    scheduleDeferredSrsUI(600);
   }
 
-  function escapeHTML(value) { const n = document.createElement('span'); n.textContent = value || ''; return n.innerHTML; }
+  const HTML_ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  function escapeHTML(value) { return String(value || '').replace(/[&<>"']/g, ch => HTML_ESC[ch]); }
 
 
   async function enableSrsNotifications() {
@@ -3006,10 +3431,11 @@
     clearInterval(srsTimer);
     srsTimer = setInterval(async () => {
       await syncOverdueReviews();
+      const memoryOpen = $('#memory-modal') && !$('#memory-modal').hidden;
+      if (memoryOpen && Date.now() - lastNotebookAnswerAt < 8000) return;
       const newlyDue = updateSrsUI();
       // 每一批新增到期词都重绘一次；不再用同一 tick 内两个必然相等的计数比较。
       // 记忆本开着时跳过重绘(见 syncPetCurrent 的闪屏注),关闭后下一 tick 补上。
-      const memoryOpen = $('#memory-modal') && !$('#memory-modal').hidden;
       if (newlyDue > 0 && !memoryOpen) refresh(false);
     }, 15000);
     if (Store.isGuest()) return;
@@ -3026,10 +3452,11 @@
   async function pushPetQuiz() {
     if (!settings || !settings.srsEnabled || !window.Review) return;
     if (!petCurrentSupported) return;
+    if (Date.now() - lastQuizPushAt < 90000) return;   // 90s 节流,避免连弹与多余拉取
+    if (Date.now() - lastNotebookAnswerAt < 8000) return;
     if (window.Store.currentUser() && !await window.Store.refreshKey('review')) return;
     const due = window.Review.dueWords(settings.library);
     if (!due.length) return;
-    if (Date.now() - lastQuizPushAt < 90000) return;   // 90s 节流,避免连弹
     lastQuizPushAt = Date.now();
     try {
       // 不依赖 companionUp 缓存:页面刚打开时它还是 false,会让抽查永远不触发。
@@ -3050,10 +3477,44 @@
     } catch (e) { /* 伴侣未运行时静默跳过 */ }
   }
 
+  function deviceCursorStorageKey(name) {
+    const user = window.Store && typeof window.Store.currentUser === 'function' ? window.Store.currentUser() : null;
+    const scope = user && user.id != null ? String(user.id) : 'local';
+    return `wp:device:${scope}:${name}`;
+  }
+  function readDeviceCursor(name, fallback) {
+    const storageKey = deviceCursorStorageKey(name);
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (raw !== null) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {}
+    // One-time seamless migration fallback from legacy cloud-synced Store cursor.
+    try {
+      const legacy = window.Store && typeof window.Store.read === 'function' ? window.Store.read(name, fallback) : fallback;
+      return legacy == null ? fallback : legacy;
+    } catch {
+      return fallback;
+    }
+  }
+  function writeDeviceCursor(name, nextValue) {
+    const storageKey = deviceCursorStorageKey(name);
+    const serialized = JSON.stringify(nextValue);
+    try {
+      if (window.localStorage.getItem(storageKey) === serialized) return false;
+      window.localStorage.setItem(storageKey, serialized);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async function syncPetMemoryEvents() {
     if (Store.isGuest() || petMemorySyncing || !window.Review || !settings) return;
     petMemorySyncing = true;
-    const storedCursor = window.Store.read('petMemoryCursor', {});
+    const storedCursor = readDeviceCursor('petMemoryCursor', {});
     const cursor = storedCursor && typeof storedCursor === 'object' ? storedCursor : { streamId: '', lastId: Number(storedCursor) || 0 };
     try {
       const r = await fetch(`pet-memory-events.json?after=${Number(cursor.lastId) || 0}&stream=${encodeURIComponent(cursor.streamId || '')}`, { cache: 'no-store' });
@@ -3095,9 +3556,9 @@
       // consume pending first-pass records. Activity replay is independently
       // deduplicated, and does not produce repeated notifications here.
       if (!settings.srsEnabled) { renderPlanModule(); return; }
-      window.Store.write('petMemoryCursor', { streamId: String(data.streamId || ''), lastId: Number(data.lastId) || 0 });
+      writeDeviceCursor('petMemoryCursor', { streamId: String(data.streamId || ''), lastId: Number(data.lastId) || 0 });
       if (events.length || snapshot.length) {
-        updateSrsUI(); if ($('#memory-modal') && !$('#memory-modal').hidden) renderMemoryNotebook();
+        updateSrsUI(); if ($('#memory-modal') && !$('#memory-modal').hidden) renderMemoryNotebook(true);
         if (mastered) toast(`已标熟 ${mastered} 个单词，不再安排复习`);
         else if (sentences) toast(`派大星批改了 ${sentences} 个造句`);
         else if (quizApplied) toast(`派大星抽查已记录 ${quizApplied} 个作答`);
@@ -3107,10 +3568,10 @@
     finally { petMemorySyncing = false; }
   }
 
-  /* 记录小词灵同步游标（epoch+library），供轮询比对「小词灵词是否变了」。 */
+  /* 记录小词灵同步游标（epoch+library），仅保存在本机，供轮询比对「小词灵词是否变了」。 */
   function recordPetSyncCursor(data) {
     if (!data) return;
-    window.Store.write('petSyncCursor', { epoch: Number(data.wordEpoch) || 0, library: String(data.library || '') });
+    writeDeviceCursor('petSyncCursor', { epoch: Number(data.wordEpoch) || 0, library: String(data.library || '') });
   }
 
   /* 轮询小词灵「当前页词 + 代际」。点词/翻页都会 bump epoch；发现 epoch 变化且词库
@@ -3128,7 +3589,7 @@
       const data = await r.json();
       if (!data || data.ok === false || !Array.isArray(data.words)) return;
       if (String(data.library || '') !== String(settings.library || '')) return;  // 词库不匹配不套
-      const cursor = window.Store.read('petSyncCursor', { epoch: -1, library: '' });
+      const cursor = readDeviceCursor('petSyncCursor', { epoch: -1, library: '' });
       const epoch = Number(data.wordEpoch) || 0;
       const firstSeen = cursor.library !== data.library;
       if (!firstSeen && epoch === (Number(cursor.epoch) || 0)) return;  // 无变化
@@ -3781,11 +4242,47 @@
       dialog.showModal();
       message.textContent = '正在读取…';
       list.replaceChildren();
-      const labels = { settings: '壁纸设置', uiTheme: '界面主题', customWords: '我的词库', reminders: '提醒',
-        review: '复习排期', learningActivity: '学习记录', dailyPlan: '学习目标', knownWords: '熟词' };
+      const labels = {
+        settings: '壁纸设置', uiTheme: '界面主题', customWords: '我的词库', reminders: '提醒',
+        review: '复习排期', learningActivity: '学习记录', dailyPlan: '学习目标', knownWords: '熟词',
+        engine: '今日词组', moduleLayout: '模块布局', hiddenModules: '隐藏模块',
+        petMemoryCursor: '小词灵事件游标', petSyncCursor: '小词灵同步游标',
+        seeded: '初始化状态', dragHint: '拖拽提示',
+      };
       try {
         const copies = await Store.conflictCopies();
         message.textContent = copies.length ? '' : '当前账号没有冲突副本。';
+        const remaining = new Set(copies);
+        let bulkBar = null;
+        if (copies.length > 1) {
+          bulkBar = document.createElement('div');
+          bulkBar.className = 'sync-conflict-bulk';
+          bulkBar.style.cssText = 'display:flex;justify-content:flex-end;margin-bottom:8px;';
+          const dismissAll = document.createElement('button');
+          dismissAll.type = 'button';
+          dismissAll.className = 'btn ghost small';
+          dismissAll.textContent = '全部保留当前版本（清空）';
+          dismissAll.onclick = async () => {
+            const count = list.querySelectorAll('section').length;
+            if (!confirm(`保留当前账号的数据并清空全部 ${count} 份冲突副本吗？`)) return;
+            dismissAll.disabled = true;
+            try {
+              if (typeof Store.dismissAllConflicts === 'function') {
+                await Store.dismissAllConflicts();
+              } else {
+                for (const item of Array.from(remaining)) await Store.dismissConflict(item);
+              }
+              remaining.clear();
+              list.replaceChildren();
+              dialog.close();
+            } catch (error) {
+              message.textContent = error.message;
+              dismissAll.disabled = false;
+            }
+          };
+          bulkBar.append(dismissAll);
+          list.append(bulkBar);
+        }
         for (const copy of copies) {
           const row = document.createElement('section');
           const title = document.createElement('h3');
@@ -3815,8 +4312,14 @@
           dismiss.className = 'btn ghost small'; dismiss.textContent = '保留当前版本';
           dismiss.onclick = async () => {
             if (!confirm('保留当前账号的数据并移除这份冲突副本吗？')) return;
-            try { await Store.dismissConflict(copy); row.remove(); if (!list.children.length) dialog.close(); }
-            catch (error) { message.textContent = error.message; }
+            try {
+              await Store.dismissConflict(copy);
+              remaining.delete(copy);
+              row.remove();
+              const left = list.querySelectorAll('section').length;
+              if (left <= 1 && bulkBar) { bulkBar.remove(); bulkBar = null; }
+              if (!left) dialog.close();
+            } catch (error) { message.textContent = error.message; }
           };
           row.append(download, restore, dismiss); list.append(row);
         }
@@ -4296,8 +4799,13 @@
     const applyRemote = async keys => {
       const changed = new Set(keys);
       if (changed.has('review')) {
-        updateSrsUI();
-        if (!$('#memory-modal').hidden) renderMemoryNotebook(true);
+        const memoryOpen = $('#memory-modal') && !$('#memory-modal').hidden;
+        if (memoryOpen) {
+          scheduleDeferredSrsUI(600);
+          scheduleNotebookRemoteRender();
+        } else {
+          updateSrsUI();
+        }
       } else if (changed.has('dailyPlan') || changed.has('learningActivity')) renderPlanModule();
 
       for (const key of keys) {
@@ -4319,8 +4827,21 @@
       if (['settings','uiTheme','knownWords','customWords','reminders'].some(key => changes.has(key))) syncCompanionLearningContext();
     };
     const visible = () => !document.hidden;
+    let syncRemoteDeferTimer = 0;
     const syncRemote = async () => {
-      if (visible()) await applyRemote(await Store.refreshRemote(visible));
+      if (!visible()) return;
+      const memoryOpen = $('#memory-modal') && !$('#memory-modal').hidden;
+      const elapsed = Date.now() - lastNotebookAnswerAt;
+      if (memoryOpen && elapsed < 1500) {
+        if (!syncRemoteDeferTimer) {
+          syncRemoteDeferTimer = setTimeout(() => {
+            syncRemoteDeferTimer = 0;
+            syncRemote();
+          }, Math.max(200, 1500 - elapsed));
+        }
+        return;
+      }
+      await applyRemote(await Store.refreshRemote(visible));
     };
     window.addEventListener('wordpaper:state-applied', event => applyRemote(event.detail.keys));
     if (!Store.isGuest()) {

@@ -8,6 +8,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const net = require('net');
+const zlib = require('zlib');
 const { promisify } = require('util');
 const { execFile, spawn } = require('child_process');
 const { openStorage, STATE_NAMESPACES } = require('./lib/storage');
@@ -352,17 +353,106 @@ function securityHeaders(res, connectSource = "'self'") {
   res.setHeader('Content-Security-Policy', `default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src ${connectSource}; media-src 'self' blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`);
 }
 
+const GZIP_MIN_BYTES = 1024;
+const STATIC_GZIP_CACHE_MAX = 64;
+const STATIC_GZIP_MAX_RAW_BYTES = 2 * 1024 * 1024;
+const DATA_STATIC_ROOT = path.resolve(ROOT, 'data') + path.sep;
+const staticGzipCache = new Map();
+
+function acceptsGzip(req) {
+  const header = String(req?.headers?.['accept-encoding'] || '');
+  if (!header) return false;
+  for (const part of header.split(',')) {
+    const [rawEnc, ...params] = part.split(';');
+    if (rawEnc.trim().toLowerCase() !== 'gzip') continue;
+    const qParam = params.map(s => s.trim().toLowerCase()).find(s => s.startsWith('q='));
+    if (!qParam) return true;
+    const q = Number(qParam.slice(2));
+    return Number.isFinite(q) && q > 0;
+  }
+  return false;
+}
+
+function isCompressibleContentType(contentType) {
+  const mime = String(contentType || '').split(';')[0].trim().toLowerCase();
+  return mime === 'application/json' ||
+    mime === 'application/javascript' ||
+    mime === 'image/svg+xml' ||
+    mime.startsWith('text/');
+}
+
+function appendVary(headers, token) {
+  const existingKey = Object.keys(headers).find(k => k.toLowerCase() === 'vary');
+  if (!existingKey) { headers.Vary = token; return; }
+  const parts = String(headers[existingKey] || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (!parts.some(item => item.toLowerCase() === token.toLowerCase())) {
+    headers[existingKey] = parts.concat(token).join(', ');
+  }
+}
+
+function etagMatches(ifNoneMatch, etag) {
+  if (!ifNoneMatch || !etag) return false;
+  const raw = String(ifNoneMatch).trim();
+  if (raw === '*') return true;
+  const normalize = tag => tag.trim().replace(/^W\//i, '');
+  const target = normalize(etag);
+  return raw.split(',').some(part => normalize(part) === target);
+}
+
+function putStaticGzipCache(filePath, entry) {
+  if (staticGzipCache.size >= STATIC_GZIP_CACHE_MAX && !staticGzipCache.has(filePath)) {
+    const oldest = staticGzipCache.keys().next().value;
+    if (oldest !== undefined) staticGzipCache.delete(oldest);
+  }
+  staticGzipCache.set(filePath, entry);
+}
+
+function sendBody(res, status, headers, body) {
+  const req = res.req;
+  const outHeaders = Object.assign({}, headers || {});
+  const contentType = Object.entries(outHeaders).find(([k]) => k.toLowerCase() === 'content-type')?.[1] || '';
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(String(body ?? ''), 'utf8');
+  const compressible = isCompressibleContentType(contentType);
+  if (compressible) appendVary(outHeaders, 'Accept-Encoding');
+
+  const hasEncoding = Object.keys(outHeaders).some(k => k.toLowerCase() === 'content-encoding');
+  const canGzip = status !== 204 && status !== 304 && compressible && !hasEncoding &&
+    buf.length >= GZIP_MIN_BYTES && req && req.method !== 'HEAD' && acceptsGzip(req);
+
+  if (!canGzip) {
+    outHeaders['Content-Length'] = buf.length;
+    res.writeHead(status, outHeaders);
+    res.end(buf);
+    return;
+  }
+
+  zlib.gzip(buf, { level: 6 }, (error, compressed) => {
+    if (res.writableEnded || res.destroyed) return;
+    if (error || !compressed || compressed.length >= buf.length) {
+      outHeaders['Content-Length'] = buf.length;
+      res.writeHead(status, outHeaders);
+      res.end(buf);
+      return;
+    }
+    outHeaders['Content-Encoding'] = 'gzip';
+    outHeaders['Content-Length'] = compressed.length;
+    res.writeHead(status, outHeaders);
+    res.end(compressed);
+  });
+}
+
 function json(res, status, value, headers) {
-  res.writeHead(status, Object.assign({
+  sendBody(res, status, Object.assign({
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-  }, headers || {}));
-  res.end(JSON.stringify(value));
+  }, headers || {}), JSON.stringify(value));
 }
 
 function text(res, status, value) {
-  res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(value);
+  sendBody(res, status, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Cache-Control': 'no-store',
+  }, String(value ?? ''));
 }
 
 function redirect(res, location) {
@@ -1092,17 +1182,76 @@ function serveStatic(req, res, pathname) {
   if (!['GET', 'HEAD'].includes(req.method)) { text(res, 405, 'Method Not Allowed'); return; }
   const filePath = safeStaticPath(pathname);
   if (!filePath) { text(res, 404, 'Not Found'); return; }
-  fs.readFile(filePath, (error, data) => {
-    if (error) { text(res, 404, 'Not Found'); return; }
+  fs.stat(filePath, { bigint: true }, (statError, stat) => {
+    if (statError || !stat.isFile()) { text(res, 404, 'Not Found'); return; }
     const extension = path.extname(filePath).toLowerCase();
     const isDocument = extension === '.html';
-    res.writeHead(200, {
-      'Content-Type': MIME_TYPES[extension] || 'application/octet-stream',
-      // 文档与 js/css 都每次重验证(no-cache):源文件带 ?v= 版本号,改动即换 URL,无需
-      // 长缓存;no-cache 保证浏览器总能拿到最新,避免“改了不生效、要手动强刷”的困扰。
-      'Cache-Control': (isDocument || extension === '.js' || extension === '.css') ? 'no-cache' : 'public, max-age=3600',
+    const isDataJson = extension === '.json' && filePath.startsWith(DATA_STATIC_ROOT);
+    const contentType = MIME_TYPES[extension] || 'application/octet-stream';
+    const compressible = isCompressibleContentType(contentType);
+    // 文档与 js/css 都每次重验证(no-cache):源文件带 ?v= 版本号,改动即换 URL,无需
+    // 长缓存;no-cache 保证浏览器总能拿到最新,避免“改了不生效、要手动强刷”的困扰。
+    const cacheControl = (isDocument || extension === '.js' || extension === '.css') ? 'no-cache' : 'public, max-age=3600';
+    const etag = isDataJson ? `W/"${stat.size.toString(16)}-${stat.mtimeNs.toString(16)}"` : '';
+
+    if (etag && etagMatches(req.headers['if-none-match'], etag)) {
+      res.writeHead(304, {
+        'Cache-Control': cacheControl,
+        ETag: etag,
+        Vary: 'Accept-Encoding',
+      });
+      res.end();
+      return;
+    }
+
+    const headers = {
+      'Content-Type': contentType,
+      'Cache-Control': cacheControl,
+      ...(etag ? { ETag: etag } : {}),
+    };
+    if (compressible) appendVary(headers, 'Accept-Encoding');
+
+    if (req.method === 'HEAD') {
+      res.writeHead(200, headers);
+      res.end();
+      return;
+    }
+
+    const wantGzip = compressible && stat.size >= BigInt(GZIP_MIN_BYTES) && acceptsGzip(req);
+    const cached = wantGzip ? staticGzipCache.get(filePath) : null;
+    if (cached && cached.size === stat.size && cached.mtimeNs === stat.mtimeNs) {
+      headers['Content-Encoding'] = 'gzip';
+      headers['Content-Length'] = cached.gzip.length;
+      res.writeHead(200, headers);
+      res.end(cached.gzip);
+      return;
+    }
+
+    fs.readFile(filePath, (readError, data) => {
+      if (readError) { text(res, 404, 'Not Found'); return; }
+      if (!wantGzip) {
+        headers['Content-Length'] = data.length;
+        res.writeHead(200, headers);
+        res.end(data);
+        return;
+      }
+      zlib.gzip(data, { level: 6 }, (gzError, compressed) => {
+        if (res.writableEnded || res.destroyed) return;
+        if (gzError || !compressed || compressed.length >= data.length) {
+          headers['Content-Length'] = data.length;
+          res.writeHead(200, headers);
+          res.end(data);
+          return;
+        }
+        if (data.length <= STATIC_GZIP_MAX_RAW_BYTES) {
+          putStaticGzipCache(filePath, { size: stat.size, mtimeNs: stat.mtimeNs, gzip: compressed });
+        }
+        headers['Content-Encoding'] = 'gzip';
+        headers['Content-Length'] = compressed.length;
+        res.writeHead(200, headers);
+        res.end(compressed);
+      });
     });
-    if (req.method === 'HEAD') res.end(); else res.end(data);
   });
 }
 
@@ -1736,7 +1885,8 @@ async function handle(req, res) {
     if (req.method === 'GET') { json(res, 200, { conflicts: storage.mirrorConflicts(session.user.id) }); return; }
     if (req.method === 'DELETE') {
       if (!requireCsrf(req, res, session)) return;
-      storage.dismissMirrorConflict(session.user.id, parsed.searchParams.get('id') || '');
+      if (parsed.searchParams.get('all') === '1') storage.dismissAllMirrorConflicts(session.user.id);
+      else storage.dismissMirrorConflict(session.user.id, parsed.searchParams.get('id') || '');
       json(res, 200, { ok: true }); return;
     }
   }
@@ -1760,10 +1910,22 @@ async function handle(req, res) {
         json(res, 400, { error: '同步版本无效' }); return;
       }
     }
-    const options = { passive: Boolean(known) && req.headers['x-wordpaper-passive'] === '1', knownUpdatedAt: stamps };
+    let requestedKeys = null;
+    const rawKeys = parsed.searchParams.get('keys');
+    if (rawKeys !== null) {
+      requestedKeys = rawKeys.split(',').map(k => k.trim()).filter(Boolean);
+      if (!requestedKeys.length || requestedKeys.length > STATE_NAMESPACES.size || requestedKeys.some(k => !STATE_NAMESPACES.has(k))) {
+        json(res, 400, { error: '未知数据类型' }); return;
+      }
+    }
+    const options = {
+      passive: Boolean(known) && req.headers['x-wordpaper-passive'] === '1',
+      knownUpdatedAt: stamps,
+      ...(requestedKeys ? { keys: requestedKeys } : {}),
+    };
     const snapshot = paired ? await upstream.mirroredState(known, options) : storage.getState(session.user.id, known, options);
     await expandBackground(session.user.id, snapshot);
-    json(res, 200, { user: session.user, ...snapshot, ...(known ? { partial: true } : {}),
+    json(res, 200, { user: session.user, ...snapshot, ...(known || requestedKeys ? { partial: true } : {}),
       ...(paired ? { upstream: upstream.status(), pending: upstream.pendingCount(), conflictCount: storage.mirrorConflicts(session.user.id, true) } : {}) });
     return;
   }
@@ -1782,14 +1944,14 @@ async function handle(req, res) {
     if (mirroring()) {
       const mirrored = await upstream.pushState(namespace, body.value, body.expectedRevision);
       const upstreamStatus = upstream.status();
-      if (mirrored.kind === 'conflict') { json(res, 409, { conflict: true, revision: mirrored.revision, value: mirrored.value, upstream: upstreamStatus, ...(mirrored.archived ? { archived: true } : {}) }); return; }
-      json(res, 200, { conflict: false, revision: mirrored.revision, updatedAt: Date.now(), queued: mirrored.kind === 'queued', pending: upstream.pendingCount(), upstream: upstreamStatus, ...(Object.hasOwn(mirrored, 'value') ? { value: mirrored.value } : {}) });
+      if (mirrored.kind === 'conflict') { json(res, 409, { conflict: true, revision: mirrored.revision, ...(Number.isSafeInteger(mirrored.updatedAt) ? { updatedAt: mirrored.updatedAt } : {}), value: mirrored.value, upstream: upstreamStatus, ...(mirrored.archived ? { archived: true } : {}) }); return; }
+      json(res, 200, { conflict: false, revision: mirrored.revision, updatedAt: mirrored.updatedAt ?? Date.now(), queued: mirrored.kind === 'queued', pending: upstream.pendingCount(), upstream: upstreamStatus, ...(Object.hasOwn(mirrored, 'value') ? { value: mirrored.value } : {}) });
       return;
     }
     if (namespace === 'settings' && backgroundObjects) {
       const current = storage.getSettingsRow(session.user.id);
       if (current && current.revision !== body.expectedRevision) {
-        json(res, 409, { conflict: true, revision: current.revision, value: await backgroundObjects.expand(session.user.id, current.value) });
+        json(res, 409, { conflict: true, revision: current.revision, updatedAt: current.updatedAt || 0, value: await backgroundObjects.expand(session.user.id, current.value) });
         return;
       }
       body.value = await backgroundObjects.write(session.user.id, body.value, current?.value);
@@ -2045,12 +2207,11 @@ function normalizeImportedReview(payload) {
     const lines = [HEAD.join(',')];
     rows.forEach(r => lines.push(COLS.map(c => c === 'mastered' ? (r[c] ? '是' : '否') : r[c]).map(esc).join(',')));
     const csv = '\ufeff' + lines.join('\r\n') + '\r\n';
-    res.writeHead(200, {
+    sendBody(res, 200, {
       'Content-Type': 'text/csv; charset=utf-8',
       'Content-Disposition': `attachment; filename="wordpaper-progress-${stamp}.csv"`,
       'Cache-Control': 'no-store',
-    });
-    res.end(csv);
+    }, csv);
     return;
   }
 

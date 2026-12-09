@@ -151,17 +151,45 @@
     emit('wordpaper:upstream-status');
   }
 
+  async function dismissAllConflicts() {
+    if (mirrored) {
+      const response = await fetch('/api/sync/conflicts?all=1', {
+        method: 'DELETE', headers: { 'X-CSRF-Token': csrfToken },
+      });
+      if (!response.ok) throw new Error('冲突副本未移除');
+      mirrorConflictCount = 0;
+    }
+    if (userPrefix) {
+      const prefix = userPrefix + 'conflict:';
+      const toRemove = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const id = localStorage.key(i);
+        if (id?.startsWith(prefix)) toRemove.push(id);
+      }
+      toRemove.forEach(function (id) { localStorage.removeItem(id); });
+    }
+    emit('wordpaper:upstream-status');
+  }
+
   function connectionAvailable(available) {
     if (available === serviceAvailable) return;
     serviceAvailable = available;
     emit('wordpaper:upstream-status');
   }
 
-  function stateRequest(passive = false) {
-    return fetch('/api/state', { cache: 'no-store', signal: AbortSignal.timeout(45000),
-      headers: { 'X-WordPaper-Revisions': JSON.stringify(revisions),
+  function stateRequest(passive = false, keys = null) {
+    const filterKeys = Array.isArray(keys) && keys.length ? keys : null;
+    const url = filterKeys ? '/api/state?keys=' + encodeURIComponent(filterKeys.join(',')) : '/api/state';
+    const revPayload = filterKeys
+      ? Object.fromEntries(filterKeys.filter(k => Object.prototype.hasOwnProperty.call(revisions, k)).map(k => [k, revisions[k]]))
+      : revisions;
+    const stampPayload = filterKeys
+      ? Object.fromEntries(filterKeys.filter(k => Number.isSafeInteger(mirrorStamps[k])).map(k => [k, mirrorStamps[k]]))
+      : mirrorStamps;
+    return fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(45000),
+      headers: { 'X-WordPaper-Revisions': JSON.stringify(revPayload),
         ...(passive ? { 'X-WordPaper-Passive': '1' } : {}),
-        ...(mirrored ? { 'X-WordPaper-Updated-At': JSON.stringify(mirrorStamps) } : {}) } });
+        ...(mirrored ? { 'X-WordPaper-Updated-At': JSON.stringify(stampPayload) } : {}) } });
   }
 
   function validState(remote) {
@@ -172,7 +200,9 @@
 
   function localSet(storageKey, value) {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(value));
+      const serialized = JSON.stringify(value);
+      if (localStorage.getItem(storageKey) === serialized) return true;
+      localStorage.setItem(storageKey, serialized);
       return true;
     } catch (error) {
       emit('wordpaper:storage-warning', { message: '浏览器本地缓存空间不足；数据仍会尝试保存到账号。', error: String(error && error.message || error) });
@@ -192,21 +222,32 @@
     if (userPrefix) localSet(userPrefix + 'syncPending', pending);
   }
 
+  const SYNC_DEBOUNCE_MS = {
+    review: 450,
+    learningActivity: 450,
+    settings: 350,
+  };
+
   function scheduleSync(key, delay) {
     clearTimeout(timers.get(key));
+    const waitMs = delay == null ? (SYNC_DEBOUNCE_MS[key] || 100) : delay;
     timers.set(key, setTimeout(function () {
+      timers.delete(key);
       if (typeof document !== 'undefined' && document.documentElement?.classList.contains('theme-snapshot')) {
         scheduleSync(key, 120);
         return;
       }
       syncKey(key);
-    }, delay == null ? 100 : delay));
+    }, waitMs));
   }
 
   async function syncKey(key) {
     if (syncing.has(key)) return syncing.get(key);
+    clearTimeout(timers.get(key));
+    timers.delete(key);
     if (!pending[key] || !csrfToken) return true;
     const snapshot = { ...pending[key] };
+    const writeSeq = writes[key] || 0;
     const serialized = JSON.stringify(snapshot.value);
     emit('wordpaper:sync-status', { state: 'saving' });
 
@@ -236,11 +277,22 @@
           return true;
         }
         const latest = pending[key];
-        if (!body.archived && Object.hasOwn(latest, 'baseValue')) {
-          const merged = window.StateMerge.merge(key, latest.baseValue, latest.value, body.value);
+        const canMerge = Boolean(latest) && !body.archived &&
+          (Object.hasOwn(latest, 'baseValue') || !['settings', 'reminders', 'customWords'].includes(key));
+        if (canMerge) {
+          const meta = {
+            localUpdatedAt: Number(latest.savedAt) || Date.now(),
+            remoteUpdatedAt: Number(body.updatedAt) || 0,
+          };
+          const merged = window.StateMerge.merge(key, Object.hasOwn(latest, 'baseValue') ? latest.baseValue : null, latest.value, body.value, meta);
           if (!merged.conflict) {
             cache[key] = merged.value;
-            pending[key] = { value: merged.value, baseValue: confirmed[key], expectedRevision: revisions[key] };
+            pending[key] = {
+              value: merged.value,
+              baseValue: confirmed[key],
+              expectedRevision: revisions[key],
+              savedAt: Number(latest.savedAt) || Date.now(),
+            };
             localSet(userPrefix + key, merged.value); persistPending();
             emit('wordpaper:state-applied', { keys: [key] });
             scheduleSync(key, 100);
@@ -266,15 +318,20 @@
       if (!response.ok || !Number.isSafeInteger(body.revision) || body.revision <= 0) throw new Error(body.error || '保存失败');
       revisions[key] = Number(body.revision) || snapshot.expectedRevision + 1;
       const latest = pending[key];
-      confirmed[key] = Object.hasOwn(body, 'value') ? structuredClone(body.value) : JSON.parse(serialized);
+      const hasServerValue = Object.hasOwn(body, 'value');
+      const sameSinceSend = (writes[key] || 0) === writeSeq;
+      confirmed[key] = hasServerValue ? structuredClone(body.value) : JSON.parse(serialized);
       if (key === 'learningActivity' && body.value) {
         cache[key] = window.LearningActivity.merge(body.value, latest?.value);
         localSet(userPrefix + key, cache[key]);
-        if (latest && JSON.stringify(latest.value) !== serialized) latest.value = cache[key];
+        if (latest && !sameSinceSend && JSON.stringify(latest.value) !== serialized) latest.value = cache[key];
       }
-      if (latest && JSON.stringify(latest.value) === serialized && latest.expectedRevision === snapshot.expectedRevision) {
+      const unchangedInFlight = latest && latest.expectedRevision === snapshot.expectedRevision &&
+        (sameSinceSend || JSON.stringify(latest.value) === serialized);
+      if (unchangedInFlight) {
         delete pending[key];
-        if (Object.hasOwn(body, 'value') && key !== 'learningActivity') {
+        if (mirrored && Number.isSafeInteger(body.updatedAt)) mirrorStamps[key] = body.updatedAt;
+        if (hasServerValue && key !== 'learningActivity') {
           cache[key] = body.value; localSet(userPrefix + key, body.value);
           emit('wordpaper:state-applied', { keys: [key] });
         }
@@ -282,7 +339,7 @@
         // Rebase a browser edit made while the previous PUT was in flight.
         // If the device also merged changes, retry against the old revision
         // so the regular 409 recovery path can preserve competing edits.
-        if (key !== 'learningActivity' && Object.hasOwn(body, 'value') && JSON.stringify(body.value) !== serialized) {
+        if (key !== 'learningActivity' && hasServerValue && JSON.stringify(body.value) !== serialized) {
           latest.baseValue = JSON.parse(serialized);
         } else {
           latest.expectedRevision = revisions[key];
@@ -309,6 +366,10 @@
     flushLocal();
     const keys = Object.keys(pending);
     if (!keys.length) return true;
+    keys.forEach(function (key) {
+      clearTimeout(timers.get(key));
+      timers.delete(key);
+    });
     const results = await Promise.all(keys.map(syncKey));
     return results.every(Boolean) && Object.keys(pending).length === 0;
   }
@@ -321,7 +382,7 @@
     if (pending[key] && !await syncKey(key)) return false;
     const baseline = revisions[key], stamp = mirrorStamps[key], lastWrite = writes[key];
     try {
-      const response = await stateRequest();
+      const response = await stateRequest(false, [key]);
       if (!response.ok) { connectionAvailable(false); return false; }
       const remote = await response.json();
       if (!currentUser || revisions[key] !== baseline || mirrorStamps[key] !== stamp || writes[key] !== lastWrite || !remote.user || remote.user.id !== currentUser.id || pending[key] || syncing.has(key)) return false;
@@ -329,15 +390,24 @@
       connectionAvailable(true);
       updateMirror(remote);
       if (remote.partial && !Object.hasOwn(remote.state, key)) return true;
-      if (!mirrored && (Number(remote.revisions && remote.revisions[key]) || 0) < (Number(revisions[key]) || 0)) return false;
+      const remoteRev = Number(remote.revisions && remote.revisions[key]) || 0;
+      const remoteStamp = mirrored ? remote.updatedAt?.[key] : undefined;
+      if (!mirrored && remoteRev < (Number(revisions[key]) || 0)) return false;
+      const sameMeta = remoteRev === (Number(revisions[key]) || 0) &&
+        (!mirrored || (Number.isSafeInteger(remoteStamp) && remoteStamp === mirrorStamps[key]));
+      if (sameMeta && Object.prototype.hasOwnProperty.call(cache, key)) return true;
       const value = remote.state[key];
-      const changed = !sameJSON(value, cache[key]);
-      if (mirrored) mirrorStamps[key] = remote.updatedAt?.[key];
-      cache[key] = value;
-      confirmed[key] = structuredClone(cache[key]);
-      revisions[key] = Number(remote.revisions && remote.revisions[key]) || 0;
-      localSet(userPrefix + key, cache[key]);
-      if (changed) emit('wordpaper:state-applied', { keys: [key] });
+      const changed = !Object.prototype.hasOwnProperty.call(cache, key) || !sameJSON(value, cache[key]);
+      if (mirrored && Number.isSafeInteger(remoteStamp)) mirrorStamps[key] = remoteStamp;
+      revisions[key] = remoteRev;
+      if (changed) {
+        cache[key] = value;
+        confirmed[key] = structuredClone(value);
+        localSet(userPrefix + key, value);
+        emit('wordpaper:state-applied', { keys: [key] });
+      } else if (!Object.prototype.hasOwnProperty.call(confirmed, key)) {
+        confirmed[key] = structuredClone(value);
+      }
       return true;
     } catch { connectionAvailable(false); return false; }
   }
@@ -362,12 +432,21 @@
       STATE_KEYS.forEach(key => {
         if (remote.partial && !Object.hasOwn(remote.state, key)) return;
         const revision = Number(remote.revisions?.[key]) || 0;
+        const remoteStamp = mirrored ? remote.updatedAt?.[key] : undefined;
         if (inFlight.has(key) || writes[key] !== localWrites[key] || revisions[key] !== baseline[key] || mirrorStamps[key] !== stamps[key]) return;
         if (pending[key] || syncing.has(key) || (!mirrored && revision < (Number(revisions[key]) || 0))) return;
+        const sameMeta = revision === (Number(revisions[key]) || 0) &&
+          (!mirrored || (Number.isSafeInteger(remoteStamp) && remoteStamp === mirrorStamps[key]));
+        if (sameMeta && Object.prototype.hasOwnProperty.call(cache, key)) return;
         const value = remote.state?.[key];
-        if (mirrored) mirrorStamps[key] = remote.updatedAt?.[key];
-        if (revision === (Number(revisions[key]) || 0) && sameJSON(value, cache[key])) return;
-        cache[key] = value; confirmed[key] = structuredClone(value); revisions[key] = revision;
+        if (mirrored && Number.isSafeInteger(remoteStamp)) mirrorStamps[key] = remoteStamp;
+        const contentChanged = !Object.prototype.hasOwnProperty.call(cache, key) || !sameJSON(value, cache[key]);
+        revisions[key] = revision;
+        if (!contentChanged) {
+          if (!Object.prototype.hasOwnProperty.call(confirmed, key)) confirmed[key] = structuredClone(value);
+          return;
+        }
+        cache[key] = value; confirmed[key] = structuredClone(value);
         localSet(userPrefix + key, value); changed.push(key);
       });
       return changed;
@@ -417,11 +496,23 @@
     if (userPrefix) localDirty.add(key);
     if (key === 'uiTheme') localSet(NS + 'uiTheme', value); // harmless pre-paint preference, shared only on this browser
     if (currentUser) {
-      if (!pending[key]) pending[key] = { value, expectedRevision: Number(revisions[key]) || 0,
-        ...(['settings', 'reminders', 'customWords', 'review'].includes(key) ? { baseValue: confirmed[key] ?? null } : {}) };
-      else pending[key].value = value;
+      const now = Date.now();
+      if (!pending[key]) {
+        pending[key] = {
+          value,
+          expectedRevision: Number(revisions[key]) || 0,
+          baseValue: Object.prototype.hasOwnProperty.call(confirmed, key) ? confirmed[key] : null,
+          savedAt: now,
+        };
+      } else {
+        pending[key].value = value;
+        pending[key].savedAt = now;
+      }
       pendingDirty = true;
-      if (['review', 'learningActivity', 'customWords', 'reminders'].includes(key)) persistPending();
+      if (['customWords', 'reminders'].includes(key) && !pending.review && !pending.learningActivity && !pending.settings) {
+        pendingDirty = false;
+        persistPending();
+      }
       scheduleSync(key);
     }
     scheduleLocalFlush();
@@ -577,7 +668,7 @@
     flush,
     refreshKey,
     refreshRemote,
-    conflictCopies, dismissConflict,
+    conflictCopies, dismissConflict, dismissAllConflicts,
     hasConflicts() {
       if (mirrorConflictCount) return true;
       if (!currentUser) return false;

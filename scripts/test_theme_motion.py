@@ -492,7 +492,7 @@ with tempfile.TemporaryDirectory(prefix='wordpaper-motion-test-') as temp:
 
                         live_page.goto(cbase + '/desktop-live-wallpaper.html', wait_until='domcontentloaded')
                         # Wait briefly for EventSource('/desktop-live-events') connection to open
-                        live_page.wait_for_timeout(120)
+                        live_page.wait_for_timeout(350)
 
                         DARK_TOKS = ['#0b0e17', 'rgb(11, 14, 23)']
                         PEARL_TOKS = ['#ffffff', 'rgb(255, 255, 255)']

@@ -58,7 +58,7 @@
 
   function freeze(library, dateStr, words) {
     const eng = window.Store.getEngine();
-    eng.frozen = { library, dateStr, words };
+    eng.frozen = { library, dateStr, words, updatedAt: Date.now() };
     window.Store.saveEngine(eng);
   }
 

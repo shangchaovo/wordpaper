@@ -21,6 +21,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
 const os = require('os');
+const zlib = require('zlib');
 const wallpaperFiles = require('./lib/wallpaper_files');
 const learningActivity = require('./js/learning-activity');
 const srsPolicy = require('./js/srs-policy');
@@ -1139,9 +1140,9 @@ function run(argv){
   y = Math.max(screen.origin.y + 4, Math.min(y, screen.origin.y + screen.size.height - H - 4));
   ObjC.registerSubclass({ name: 'DWPatrickWindow', superclass: 'NSPanel', methods: {
     canBecomeKeyWindow: { types: ['bool', []], implementation: function(){ return true; } },
-    'keyDown:': function(e){ patrickKeyEvent(e, true); },
-    'keyUp:': function(e){ patrickKeyEvent(e, false); },
-    'flagsChanged:': function(e){ patrickFlagsChanged(e); },
+    'keyDown:': function(e){ patrickKeyEvent(e, true); wakeMainLoop(); },
+    'keyUp:': function(e){ patrickKeyEvent(e, false); wakeMainLoop(); },
+    'flagsChanged:': function(e){ patrickFlagsChanged(e); wakeMainLoop(); },
   }});
   var win = $.DWPatrickWindow.alloc.initWithContentRectStyleMaskBackingDefer(
     $.NSMakeRect(x, y, W, H), $.NSWindowStyleMaskNonactivatingPanel, $.NSBackingStoreBuffered, false);
@@ -1158,6 +1159,7 @@ function run(argv){
     target: null, targetY: null,
     animSeq: null, animSeqIdx: 0, animSeqFrame: 0, animSeqOnce: false, animLast: 0, animTickMs: 140, animThen: null,
     blinkAt: Date.now() + 1500 + Math.random() * 3000,
+    lookAt: Date.now() + 2500 + Math.random() * 5500,
     idleHoldUntil: 0, walkSpeed: 1.2,
     hover: false, quiz: false,
     speakIndex: -1,     // 点击轮换朗读 6 个词;-1 表示还没读过(首次点读第 0 个)
@@ -1173,8 +1175,13 @@ function run(argv){
   var lastQuizGeom = null;   // 伴侣按内容算的命中区 {w,h,optTop,optH,optCount,btnTop,btnBottom}
   var downState = null;
   var darkSkin = M.dark === true;
+  var _reduceMotionVal = false, _reduceMotionAt = 0;
   function reduceMotion(){
-    try { return !!$.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; } catch (e) { return false; }
+    var now = Date.now();
+    if (now - _reduceMotionAt < 10000) return _reduceMotionVal;
+    _reduceMotionAt = now;
+    try { _reduceMotionVal = !!$.NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion; } catch (e) { _reduceMotionVal = false; }
+    return _reduceMotionVal;
   }
 
   var createIdleClock = ${patrickIdle.createIdleClock.toString()};
@@ -1308,6 +1315,7 @@ function run(argv){
     if (podSubView) podSubView.setNeedsDisplay(true);
     if (novelDockView) novelDockView.setNeedsDisplay(true);
     if (speakView) speakView.setNeedsDisplay(true);
+    lastDrawnSig = '';
     if (grip) grip.setNeedsDisplay(true);
   }
   function fontAt(size, bold){
@@ -1319,19 +1327,33 @@ function run(argv){
    * 旧实现画在 win 的 drawRect 里,但派大星窗口只有 W×H(默认 190×206),
    * 气泡宽可达 340、锚在窗口顶往上延伸 → **几乎全部落在窗口外被裁剪**,
    * 用户看到的"气泡不出现"就是这个。改为独立 borderless 子窗,跟随派大星。 */
-  var bubbleWin = null;
-  function layoutBubbleWin(){
+  var bubbleWin = null, bubbleShown = false, lastBubbleX = NaN, lastBubbleY = NaN;
+  function layoutBubbleWin(force){
     if (!bubbleWin || !bubble) return;
     var f = win.frame;
     var bw = bubbleW || 280, bh = bubbleH || 120;
     var bx = Math.round(f.origin.x + (f.size.width - bw) / 2);
     var by = Math.round(f.origin.y + f.size.height + 6);   // 派大星头顶上方(Cocoa y 向上)
+    if (!force && bx === lastBubbleX && by === lastBubbleY) return;
+    lastBubbleX = bx; lastBubbleY = by;
     bubbleWin.setFrameOrigin($.NSMakePoint(bx, by));
   }
   /* 气泡 = 伴侣渲染的 statusBubble.png(SVG 设计卡,与抽查卡同一套视觉)。
-   * 窗口尺寸随 PNG 像素/2(2x 渲染);PNG 被 mtime 轮询发现更新后自动重绘。 */
+   * 窗口尺寸随 PNG 像素/2(2x 渲染);仅在气泡可见时按需检查 mtime，空闲/播客零磁盘 I/O。 */
   var bubblePng = M.statusBubblePng;
   var bubbleImg = null, bubbleMtime = 0, bubbleW = 0, bubbleH = 0;
+  var bubblePollTimer = null;
+  function pauseBubblePoll(){
+    if (!bubblePollTimer) return;
+    try { bubblePollTimer.fireDate = $.NSDate.distantFuture; } catch (e) {}
+  }
+  function wakeBubblePoll(){
+    if (!bubblePollTimer || podMode.active) return;
+    try {
+      bubblePollTimer.tolerance = 0.4;
+      bubblePollTimer.fireDate = $.NSDate.dateWithTimeIntervalSinceNow(2);
+    } catch (e) {}
+  }
   /* 气泡窗**在启动时就建好**(隐藏),绘制/悬停时只 orderFront + 贴图。
    * 之前是懒创建并在 drawRect 期间 orderFrontRegardless —— AppKit 在绘制期改窗口
    * 状态会直接 SIGTRAP(AppKit _crashOnException),派大星一启动就崩。 */
@@ -1357,16 +1379,34 @@ function run(argv){
     bubbleViewRef = $[BName].alloc.initWithFrame($.NSMakeRect(0, 0, 280, 120));
     bubbleWin.contentView.addSubview(bubbleViewRef);
   })();
+  function hideBubbleWin(){
+    if (bubbleShown && bubbleWin) {
+      bubbleWin.orderOut($());
+    }
+    bubbleShown = false;
+    lastBubbleX = NaN; lastBubbleY = NaN;
+    pauseBubblePoll();
+  }
   function drawBubble(){
-    if (!bubble) { if (bubbleWin) bubbleWin.orderOut($()); return; }
+    if (!bubble) { hideBubbleWin(); return; }
     if (!bubbleWin) return;
-    bubbleWin.orderFrontRegardless;
-    layoutBubbleWin();
+    if (!bubbleShown) {
+      bubbleWin.orderFrontRegardless;
+      bubbleShown = true;
+      lastBubbleX = NaN; lastBubbleY = NaN;
+      wakeBubblePoll();
+    }
+    layoutBubbleWin(false);
   }
   function reloadBubblePng(){
     var img = $.NSImage.alloc.initWithContentsOfFile(bubblePng);
     if (!img || img.isNil()) return;
     bubbleImg = img;
+    try {
+      var at0 = $.NSFileManager.defaultManager.attributesOfItemAtPathError(bubblePng, $());
+      var d0 = at0 && at0.objectForKey($.NSFileModificationDate);
+      if (d0) bubbleMtime = d0.timeIntervalSince1970 || bubbleMtime;
+    } catch (e) {}
     var w2 = img.size.width / 2, h2 = img.size.height / 2;
     var resized = Math.abs(w2 - bubbleW) > 0.5 || Math.abs(h2 - bubbleH) > 0.5;
     bubbleW = w2; bubbleH = h2;
@@ -1376,12 +1416,13 @@ function run(argv){
       if (wasVisible) bubbleWin.orderOut($());   // 改尺寸前先撤,避免绘制期改 frame
       bubbleViewRef.setFrame($.NSMakeRect(0, 0, bubbleW, bubbleH));
       bubbleWin.setFrameDisplay($.NSMakeRect(0, 0, bubbleW, bubbleH), false);
-      if (wasVisible) { bubbleWin.orderFrontRegardless; layoutBubbleWin(); }
+      lastBubbleX = NaN; lastBubbleY = NaN;
+      if (wasVisible) { bubbleWin.orderFrontRegardless; bubbleShown = true; layoutBubbleWin(true); }
+      else bubbleShown = false;
     }
     bubbleViewRef.setNeedsDisplay(true);
   }
-  reloadBubblePng();
-  $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(2, true, function(){
+  function refreshBubblePngIfNeeded(){
     try {
       var at = $.NSFileManager.defaultManager.attributesOfItemAtPathError(bubblePng, $());
       if (!at) return;
@@ -1389,7 +1430,22 @@ function run(argv){
       var mt = d ? d.timeIntervalSince1970 : 0;
       if (mt > bubbleMtime + 0.05) { bubbleMtime = mt; reloadBubblePng(); if (bubble) drawBubble(); }
     } catch (e) {}
+  }
+  function setBubbleState(lines, ms){
+    if (!lines) { bubble = null; return; }
+    refreshBubblePngIfNeeded();
+    bubble = { lines: lines, until: Date.now() + (ms || 6500) };
+    wakeBubblePoll();
+  }
+  reloadBubblePng();
+  bubblePollTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(2, true, function(){
+    if (podMode.active || !bubble || !bubbleWin || !bubbleWin.isVisible) {
+      pauseBubblePoll();
+      return;
+    }
+    refreshBubblePngIfNeeded();
   });
+  pauseBubblePoll();
 
   /* ── 派大星「听播客专属形态」+ 跟随式可拖动双语字幕浮窗 ────────
    * 播客播放时派大星切换到定制的「头戴降噪耳机 + 静坐播客软垫」专属形态：
@@ -1658,6 +1714,7 @@ function run(argv){
           if (podSubView) podSubView.setNeedsDisplay(true);
           grip.setNeedsDisplay(true);
           postUrl('http://127.0.0.1:' + M.port + '/desktop-live-podcast-action.php', JSON.stringify({ action: 'toggle-play' }));
+          wakeCmdPoll(0.15);
           return;
         }
         if (podMode.adBreak && podBtnSkipAdRect && $.NSPointInRect(pt, hitPadRect(podBtnSkipAdRect, 4))) {
@@ -1667,6 +1724,7 @@ function run(argv){
             try { layoutPodSubWinSize(); } catch (err) {}
             if (podSubView) podSubView.setNeedsDisplay(true);
             postUrl('http://127.0.0.1:' + M.port + '/desktop-live-podcast-action.php', JSON.stringify({ action: 'skip-ad' }));
+            wakeCmdPoll(0.15);
           }
           return;
         }
@@ -1870,10 +1928,12 @@ function run(argv){
         podMode.adBreak = false;
         podMode.adSkipping = false;
         podMode.adSkipNotice = '';
+        podMode._highlightsSig = '';
         podBtnSkipAdRect = null;
         if (podSubWin && podSubWin.isVisible) podSubWin.orderOut($());
         if (st.mode === 'podcast') { st.mode = 'idle'; st.idleHoldUntil = Date.now() + 1800; }
-        grip.setNeedsDisplay(true);
+        requestGripDisplay(true);
+        wakeMainLoop();
       }
       return;
     }
@@ -1883,44 +1943,65 @@ function run(argv){
       podMode.cardCollapsed = false;
     }
     podMode.podcastId = nextPodId;
+    var nextPlaying = Boolean(p.playing);
     var nextAdBreak = Boolean(p.adBreak);
     var nextAdSkipping = Boolean(p.adSkipping);
     var nextAdSkipNotice = String(p.adSkipNotice || '');
+    var nextTitle = p.title || '';
+    var nextShowTitle = p.showTitle || '';
+    var nextPrimary = p.primary || '';
     var nextSecondary = (nextAdBreak && nextAdSkipping)
       ? '⚡ 正在精准定位广告终点并无缝衔接…'
       : (p.secondary || '');
-    var changed = !wasActive
-      || podMode.playing !== Boolean(p.playing)
+    var nextHighlights = Array.isArray(p.highlights) ? p.highlights : [];
+    var nextHighlightsSig = nextHighlights.join('|');
+    var nextTimeLabel = p.timeLabel || '';
+    var nextProgress = Number(p.progress) || 0;
+
+    var gripChanged = !wasActive || podMode.playing !== nextPlaying;
+    var layoutChanged = !wasActive
       || podMode.adBreak !== nextAdBreak
       || podMode.adSkipping !== nextAdSkipping
       || podMode.adSkipNotice !== nextAdSkipNotice
-      || podMode.primary !== (p.primary || '')
+      || podMode.primary !== nextPrimary
       || podMode.secondary !== nextSecondary
-      || podMode.timeLabel !== (p.timeLabel || '')
-      || Math.abs((podMode.progress || 0) - (Number(p.progress) || 0)) > 0.002;
+      || (podMode._highlightsSig || '') !== nextHighlightsSig;
+    var subChanged = layoutChanged
+      || podMode.playing !== nextPlaying
+      || podMode.title !== nextTitle
+      || podMode.showTitle !== nextShowTitle
+      || podMode.timeLabel !== nextTimeLabel
+      || Math.abs((podMode.progress || 0) - nextProgress) > 0.002;
+
     podMode.active = true;
-    podMode.playing = Boolean(p.playing);
+    podMode.playing = nextPlaying;
     podMode.adBreak = nextAdBreak;
     podMode.adSkipping = nextAdSkipping;
     podMode.adSkipNotice = nextAdSkipNotice;
     if (!nextAdBreak) podBtnSkipAdRect = null;
-    podMode.title = p.title || '';
-    podMode.showTitle = p.showTitle || '';
-    podMode.primary = p.primary || '';
+    podMode.title = nextTitle;
+    podMode.showTitle = nextShowTitle;
+    podMode.primary = nextPrimary;
     podMode.secondary = nextSecondary;
-    podMode.highlights = Array.isArray(p.highlights) ? p.highlights : [];
-    podMode.timeLabel = p.timeLabel || '';
-    podMode.progress = Number(p.progress) || 0;
+    podMode.highlights = nextHighlights;
+    podMode._highlightsSig = nextHighlightsSig;
+    podMode.timeLabel = nextTimeLabel;
+    podMode.progress = nextProgress;
     if (!wasActive) {
-      // 刚切入播客形态：立刻静止、关闭背词抽查/气泡干扰
+      // 刚切入播客形态：立刻静止、关闭背词抽查/气泡干扰，并将主循环降频至低功耗巡检
       bubble = null; st.target = null; st.animSeq = null; st.frame = FR.idle0;
       if (st.mode !== 'drag') st.mode = 'podcast';
       hideQuizCard(); hideSpeakCard();
-      if (bubbleWin && bubbleWin.isVisible) bubbleWin.orderOut($());
+      hideBubbleWin();
+      if (typeof idleTimerWin !== 'undefined' && idleTimerWin && idleTimerWin.isVisible) idleTimerWin.orderOut($());
+      if (typeof idleNudgeWin !== 'undefined' && idleNudgeWin && idleNudgeWin.isVisible) idleNudgeWin.orderOut($());
+      if (!inMainTick) scheduleNextMainTick(Date.now());
     }
-    if (changed) {
-      try { layoutPodSubWinSize(); } catch (e) {}
+    if (subChanged) {
       if (!podMode.cardCollapsed) {
+        if (layoutChanged) {
+          try { layoutPodSubWinSize(); } catch (e) {}
+        }
         if (podSubWin && !podSubWin.isVisible) {
           syncPodSubWinPosition();
           podSubWin.orderFrontRegardless;
@@ -1929,7 +2010,9 @@ function run(argv){
       } else if (podSubWin && podSubWin.isVisible) {
         podSubWin.orderOut($());
       }
-      grip.setNeedsDisplay(true);
+    }
+    if (gripChanged) {
+      requestGripDisplay(true);
     }
   }
 
@@ -2082,9 +2165,9 @@ function run(argv){
 
   var GripClass = ObjC.registerSubclass({ name: 'DWPatrickGrip', superclass: 'NSView', methods: {
     'acceptsFirstResponder': function(){ return true; },
-    'keyDown:': function(e){ patrickKeyEvent(e, true); },
-    'keyUp:': function(e){ patrickKeyEvent(e, false); },
-    'flagsChanged:': function(e){ patrickFlagsChanged(e); },
+    'keyDown:': function(e){ patrickKeyEvent(e, true); wakeMainLoop(); },
+    'keyUp:': function(e){ patrickKeyEvent(e, false); wakeMainLoop(); },
+    'flagsChanged:': function(e){ patrickFlagsChanged(e); wakeMainLoop(); },
     'mouseDownCanMoveWindow': function(){ return false; },
     'drawRect:': function(rect){
       // 不 fill 背景:窗口 backgroundColor=clear、视图不画底色即保持透明。
@@ -2187,6 +2270,7 @@ function run(argv){
       // 窗口一移动局部坐标就变,会形成负反馈 → 拖动跟不上鼠标(卡片形态同款坑)。
       var m = $.NSEvent.mouseLocation;
       downState = { sx: m.x, sy: m.y, gx: x, gy: y, t: Date.now(), moved: false };
+      wakeMainLoop();
     },
     'mouseDragged:': function(e){
       if (!downState) return;
@@ -2194,7 +2278,7 @@ function run(argv){
       var dx = m.x - downState.sx, dy = m.y - downState.sy;
       if (!downState.moved && Math.abs(dx) + Math.abs(dy) > 4) {
         downState.moved = true;
-        st.mode = 'drag'; bubble = null; st.target = null; st.animSeq = null; st.frame = FR.idle0;
+        st.mode = 'drag'; bubble = null; hideBubbleWin(); st.target = null; st.animSeq = null; st.frame = FR.idle0;
       }
       if (downState.moved) {
         // 拖动只移动窗口,内容不变 —— 用 setFrameOrigin(不触发重绘),setFrame:display:YES
@@ -2206,18 +2290,18 @@ function run(argv){
         syncSpeakWinPosition();
         syncPodSubWinPosition(); // 播客双语字幕卡跟着一起走
         syncNovelDockPosition(); // 小说翻页条跟着一起走
-        if (bubbleWin) layoutBubbleWin();   // 气泡跟随
+        if (bubbleWin && bubbleShown) layoutBubbleWin(false);   // 气泡跟随
       }
     },
     'mouseUp:': function(e){
       if (!downState) return;
       var wasDrag = downState.moved, dt = Date.now() - downState.t;
       downState = null;
-      if (wasDrag) { savePos(); st.mode = podMode.active ? 'podcast' : 'idle'; st.idleHoldUntil = Date.now() + 2200; st.blinkAt = Date.now() + 900; return; }
+      if (wasDrag) { savePos(); st.mode = podMode.active ? 'podcast' : 'idle'; st.idleHoldUntil = Date.now() + 2200; st.blinkAt = Date.now() + 900; if (!podMode.active) wakeMainLoop(); return; }
       if (dt < 600) handleClick();
     },
-    'mouseEntered:': function(e){ st.hover = true; },
-    'mouseExited:': function(e){ st.hover = false; },
+    'mouseEntered:': function(e){ st.hover = true; if (!podMode.active) wakeMainLoop(); },
+    'mouseExited:': function(e){ st.hover = false; if (!podMode.active) wakeMainLoop(); },
   }});
   var grip = $.DWPatrickGrip.alloc.initWithFrame($.NSMakeRect(0, 0, W, H));
   grip.autoresizingMask = $.NSViewWidthSizable | $.NSViewHeightSizable;
@@ -2229,13 +2313,18 @@ function run(argv){
   grip.addTrackingArea(track);
   win.orderFrontRegardless;   // 无焦点窗口必须显式上屏,否则进程活着但窗口永不可见
 
+  var lastSavedPosX = NaN, lastSavedPosY = NaN;
   function savePos(){
+    var rx = Math.round(x), ry = Math.round(y);
+    if (rx === lastSavedPosX && ry === lastSavedPosY) return;
+    lastSavedPosX = rx; lastSavedPosY = ry;
     $.NSString.stringWithString(JSON.stringify({ x: x, y: y })).writeToFileAtomicallyEncodingError(M.posFile, true, $.NSUTF8StringEncoding, $());
   }
   function playSeq(seq, ms, once, then){
     if (!seq) { st.animSeq = null; st.animThen = null; return; }
     st.animSeq = seq; st.animSeqIdx = 0; st.animSeqFrame = seq[0];
     st.animTickMs = ms || 140; st.animLast = Date.now(); st.animSeqOnce = !!once; st.animThen = then || null;
+    wakeMainLoop();
   }
   function postUrl(u, body){
     var req = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString(u));
@@ -2286,8 +2375,9 @@ function run(argv){
     // 悬停 = 一眼看清两类词:新词 + 倒计时中的词
     var lines = statusLines();
     if (!lines) lines = wordBubbleLines(st.speakIndex >= 0 ? st.speakIndex : 0, true);
-    bubble = { lines: lines, until: Date.now() + 8000 };
-    grip.setNeedsDisplay(true);
+    setBubbleState(lines, 8000);
+    requestGripDisplay(true);
+    wakeMainLoop();
   }
   function pullWordStatus(){
     var req = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString(M.statusUrl));
@@ -2301,7 +2391,11 @@ function run(argv){
     });
   }
   pullWordStatus();
-  $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(60, true, function(){ pullWordStatus(); });
+  var wordStatusTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(60, true, function(){
+    if (podMode.active || idleLocked || idleSleeping) return;
+    pullWordStatus();
+  });
+  try { wordStatusTimer.tolerance = 5.0; } catch (e) {}
   /* 点击 = 朗读当前页的**下一个词**(6 个词轮换),而不是永远读第一个。
    * 每次点击:跳跃 + 气泡显示该词 + 语音读 词→释义→例句→例句中译。 */
   /* 双击派大星 → 弹出**非模态**提问窗(不能 runModal:模态会阻塞 50ms 主循环,
@@ -2368,8 +2462,9 @@ function run(argv){
       var q = ObjC.unwrap(askField.stringValue).trim();
       if (!q) return;
       closeAskWin();
-      bubble = { lines: [{ text: '派大星想想…', size: 11 }], until: Date.now() + 20000 };
-      grip.setNeedsDisplay(true);
+      setBubbleState([{ text: '派大星想想…', size: 11 }], 20000);
+      requestGripDisplay(true);
+      wakeMainLoop();
       postUrl('http://127.0.0.1:' + M.port + '/pet-ask.php',
         JSON.stringify({ index: st.speakIndex >= 0 ? st.speakIndex : 0, question: q, clear: true }));
     }
@@ -2399,18 +2494,21 @@ function run(argv){
       }
       podMode.playing = !podMode.playing;
       if (podSubView) podSubView.setNeedsDisplay(true);
-      grip.setNeedsDisplay(true);
+      requestGripDisplay(true);
       postUrl('http://127.0.0.1:' + M.port + '/desktop-live-podcast-action.php', JSON.stringify({ action: 'toggle-play' }));
+      wakeCmdPoll(0.15);
       return;
     }
-    if (st.quiz && !quizWin && typeof revealIdleQuiz === 'function') { revealIdleQuiz(now); return; }
+    if (st.quiz && !quizWin && typeof revealIdleQuiz === 'function') { revealIdleQuiz(now); wakeMainLoop(); return; }
     if (st.quiz && quizWin && cardKind === 'quiz' && lastQuizGeom) {
       if (now - lastClickAt < 240) return;
       lastClickAt = now;
       stopSpeakAudio();
       st.listenTap = now; st.frame = FR.happy0; st.animSeq = null;
       bubble = null; speakPendingUntil = now + 5000;
-      grip.setNeedsDisplay(true);
+      requestGripDisplay(true);
+      wakeMainLoop();
+      wakeCmdPoll(0.15);
       postUrl(M.speakUrl, JSON.stringify({ quizId: lastQuizGeom.id }));
       return;
     }
@@ -2418,7 +2516,8 @@ function run(argv){
     st.mode = 'idle'; st.target = null; st.animSeq = null; st.frame = FR.wave0;
     st.idleHoldUntil = now + 1200;
     showKeyboardHelp(false);
-    grip.setNeedsDisplay(true);
+    requestGripDisplay(true);
+    wakeMainLoop();
   }
   /* 组装某个词的语音气泡行(词 + 音标 / 释义 / 例句)。 */
   function wordBubbleLines(idx, withHint){
@@ -2455,9 +2554,9 @@ function run(argv){
     var QuizName = 'DWQuizGrip' + Date.now();
     ObjC.registerSubclass({ name: QuizName, superclass: 'NSView', methods: {
       'acceptsFirstResponder': function(){ return true; },
-      'keyDown:': function(e){ patrickKeyEvent(e, true); },
-      'keyUp:': function(e){ patrickKeyEvent(e, false); },
-      'flagsChanged:': function(e){ patrickFlagsChanged(e); },
+      'keyDown:': function(e){ patrickKeyEvent(e, true); wakeMainLoop(); },
+      'keyUp:': function(e){ patrickKeyEvent(e, false); wakeMainLoop(); },
+      'flagsChanged:': function(e){ patrickFlagsChanged(e); wakeMainLoop(); },
       'mouseDownCanMoveWindow': function(){ return false; },
       'acceptsFirstMouse:': function(){ return true; },
       'drawRect:': function(rect){
@@ -2638,12 +2737,12 @@ function run(argv){
   }
   ObjC.registerSubclass({ name:'DWPatrickSpeakView', superclass:'NSView', methods:{
     'acceptsFirstResponder': function(){ return true; },
-    'keyDown:': function(e){ patrickKeyEvent(e, true); },
-    'keyUp:': function(e){ patrickKeyEvent(e, false); },
-    'flagsChanged:': function(e){ patrickFlagsChanged(e); },
+    'keyDown:': function(e){ patrickKeyEvent(e, true); wakeMainLoop(); },
+    'keyUp:': function(e){ patrickKeyEvent(e, false); wakeMainLoop(); },
+    'flagsChanged:': function(e){ patrickFlagsChanged(e); wakeMainLoop(); },
     'acceptsFirstMouse:': function(){ return true; },
     'mouseDown:': function(e){
-      focusPatrickWindow(speakWin);
+      focusPatrickWindow(speakWin); wakeMainLoop();
       if(!speakSession || !speakSession.generateButton)return;
       var p=this.convertPointFromView(e.locationInWindow,$()), top=this.bounds.size.height-p.y, b=speakSession.generateButton;
       if(p.x>=b.x && p.x<=b.x+b.w && top>=b.y && top<=b.y+b.h)sendPatrickKey('example-generate');
@@ -2712,12 +2811,18 @@ function run(argv){
     if (!keepMotion) speakMotion.active=false;
   }
   function tickSpeakMotion(now){
-    var m=speakMotion, dt=Math.min(100,Math.max(0,now-(m.last || now))); m.last=now;
+    var m=speakMotion;
+    if (!m.active && m.amount === 0 && m.level < 0.001 && !speakSample.playing && speakMouth.open === 0 && speakMouth.round === 0) {
+      m.last = now;
+      return;
+    }
+    var dt=Math.min(100,Math.max(0,now-(m.last || now))); m.last=now;
     var target=m.active?1:0, speed=dt/(m.active?180:300);
     m.amount += (target-m.amount)*Math.min(1,speed);
     if (!m.active && m.amount<0.01) m.amount=0;
     var level=speakSample.playing ? Math.min(1,Math.pow(10,speakSample.db/30)) : 0;
     m.level+=(level-m.level)*0.35;
+    if (!speakSample.playing && m.level < 0.001) m.level = 0;
     speakMouth=advanceMouth(speakMouth,mouthTarget(speakSample.db,speakSample.cue,speakCues.length>0,speakSample.playing,reduceMotion()),dt);
   }
   function speakingFrame(now){
@@ -2817,10 +2922,15 @@ function run(argv){
       speakWin.animator.alphaValue = 0;
       $.NSAnimationContext.endGrouping;
     }
-    if (speakView) speakView.setNeedsDisplay(true);
+    if (speakView && (speakPhase === 'word' || speakPhase === 'example' || speakPhase !== lastSpeakDrawPhase)) {
+      lastSpeakDrawPhase = speakPhase;
+      speakView.setNeedsDisplay(true);
+    }
   }
+  var lastSpeakDrawPhase = '';
   function handleSpeakCommand(c){
-    if (c.cmd === 'speak-card') { showSpeakCard(c); return; }
+    wakeMainLoop();
+    if (c.cmd === 'speak-card') { lastSpeakDrawPhase = ''; showSpeakCard(c); wakeCmdPoll(0.15); return; }
     if (!speakSession || speakSession.id !== c.id) return;
     if (c.cmd === 'speak-update') {
       var updatedImage = $.NSImage.alloc.initWithContentsOfFile(M.speakPng);
@@ -2856,6 +2966,8 @@ function run(argv){
     animateCardIn(Math.round(af.origin.x), Math.round(af.origin.y));
     quizMtime = 0;
     answerHideAt = Date.now() + 15000;
+    wakeQuizPoll();
+    wakeMainLoop();
   }
   function showQuizCard(){
     if (quizWin) { returnPatrickFocus(quizWin); quizWin.orderOut($()); quizWin = null; }
@@ -2868,6 +2980,8 @@ function run(argv){
     var qf = quizWin.frame;
     animateCardIn(Math.round(qf.origin.x), Math.round(qf.origin.y));
     quizMtime = 0;   // 子窗重建后重置 mtime 基线,保证新 PNG 一定会触发一次重绘
+    wakeQuizPoll();
+    wakeMainLoop();
   }
   function hideQuizCard(){
     returnPatrickFocus(quizWin);
@@ -2875,48 +2989,171 @@ function run(argv){
     quizGripView = null;
     quizScrollView = null;
     quizMtime = 0;
+    pauseQuizPoll();
     if (novelDockWin) syncNovelDockPosition();
   }
-  // quiz.png mtime 轮询:伴侣在出题/作答后重渲 PNG,子窗发现文件变了自动重绘
-  // (作答后的对/错标记卡就是靠这条路径显示的)。PNG 不存在(已撤)→ 关子窗。
+  // quiz.png mtime 轮询:仅在抽查/答案子窗可见时按 0.35s 轮询;子窗隐藏或播客模式时自动休眠(零磁盘 stat / 零唤醒)。
   var quizMtime = 0;
-  $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.35, true, function(){
-    if (!quizWin) return;
+  var quizPollTimer = null;
+  function pauseQuizPoll(){
+    if (!quizPollTimer) return;
+    try { quizPollTimer.fireDate = $.NSDate.distantFuture; } catch (e) {}
+  }
+  function wakeQuizPoll(){
+    if (!quizPollTimer || podMode.active || !quizWin) return;
+    try {
+      quizPollTimer.tolerance = 0.05;
+      quizPollTimer.fireDate = $.NSDate.dateWithTimeIntervalSinceNow(0.35);
+    } catch (e) {}
+  }
+  quizPollTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.35, true, function(){
+    if (!quizWin || podMode.active || !quizWin.isVisible) {
+      pauseQuizPoll();
+      return;
+    }
     try {
       var watchPng = cardKind === 'answer' ? M.answerPng : M.quizPng;
       var at = $.NSFileManager.defaultManager.attributesOfItemAtPathError(watchPng, $());
-      if (!at) { hideQuizCard(); st.quiz = false; if (st.mode === 'quiz') { st.mode = 'idle'; st.idleHoldUntil = Date.now() + 1500; } grip.setNeedsDisplay(true); return; }
+      if (!at) { hideQuizCard(); st.quiz = false; if (st.mode === 'quiz') { st.mode = 'idle'; st.idleHoldUntil = Date.now() + 1500; } requestGripDisplay(true); wakeMainLoop(); return; }
       var d = at.objectForKey($.NSFileModificationDate);
       if (!d) return;
       var mt = d.timeIntervalSince1970 || 0;
       if (mt > quizMtime + 0.05) {
         quizMtime = mt;
-        quizGripView.setNeedsDisplay(true);   // 重绘的是 qgrip 自己,不是 contentView
+        if (quizGripView) quizGripView.setNeedsDisplay(true);   // 重绘的是 qgrip 自己,不是 contentView
       }
     } catch (e) {}
   });
+  pauseQuizPoll();
 
   var shortcutApi = (${patrickShortcuts.createShortcuts.toString()})();
   ${fs.readFileSync(path.join(ROOT, 'lib', 'patrick-keyboard-native.js'), 'utf8')}
 
-  // ---- 主循环 50ms ----
-  $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.05, true, function(){
-    var now = Date.now();
+  // ---- 自适应主循环（动画/交互 50ms，抽查/情绪 150ms，静止空闲/播客静态 500ms，锁屏 750ms）----
+  var MAIN_BASE_SEC = 0.50;
+  var mainTimer = null;
+  var mainLoopInterval = MAIN_BASE_SEC;
+  var lastMainTol = -1;
+  var inMainTick = false;
+  var lastDrawnSig = '';
+  var lastHadDynamicFx = false;
+  var lastIdleAnimDrawAt = 0;
+
+  function requestGripDisplay(force){
+    if (force) lastDrawnSig = '';
+    if (grip) grip.setNeedsDisplay(true);
+  }
+
+  function hasContinuousVisualFx(now){
+    var rm = reduceMotion();
+    if (st.fx || st.clickFx) return true;
+    if (st.shakeUntil && now < st.shakeUntil) return true;
+    if (!rm && st.listenTap && (now - st.listenTap) < 600) return true;
+    if (!rm && typeof idleRevealFxAt !== 'undefined' && idleRevealFxAt && (now - idleRevealFxAt) < 700) return true;
+    if (!rm && speakMotion && speakMotion.amount > 0.01) return true;
+    if (!rm && speakMouth && speakMouth.open >= 0.025) return true;
+    return false;
+  }
+
+  function hasIdleMoodAnimation(){
+    if (reduceMotion() || idleLocked || idleSleeping) return false;
+    if (typeof idleState === 'undefined' || !idleState.eligible) return false;
+    return idleState.phase === 1 || idleState.phase === 2;
+  }
+
+  function syncGripDisplay(now, force){
+    var hasFx = hasContinuousVisualFx(now);
+    var idlePhase = (typeof idleState !== 'undefined' && idleState.eligible) ? idleState.phase : 0;
+    var sig = st.frame + '|' + st.mode + '|' + idlePhase + '|' + (bubble ? 1 : 0) + '|' + (darkSkin ? 1 : 0);
+    var needsDraw = Boolean(force) || hasFx || lastHadDynamicFx || sig !== lastDrawnSig;
+    if (!needsDraw && hasIdleMoodAnimation()) {
+      var stompActive = idlePhase === 2 && st.mode === 'idle' && (now % 9000) < 650;
+      var idleStepMs = stompActive ? 50 : 150;
+      if (now - lastIdleAnimDrawAt >= idleStepMs) {
+        needsDraw = true;
+        lastIdleAnimDrawAt = now;
+      }
+    }
+    lastHadDynamicFx = hasFx;
+    if (needsDraw) {
+      lastDrawnSig = sig;
+      grip.setNeedsDisplay(true);
+    }
+  }
+
+  function computeMainLoopInterval(now){
+    if (podMode.active) return MAIN_BASE_SEC;
+    if (idleLocked || idleSleeping) return 0.75;
+    if (st.mode === 'walk' || st.mode === 'jump' || st.mode === 'keyboard' || st.mode === 'hover'
+      || st.hover || walkKeysActive()
+      || speakWin || speakPlayer || now < speakPendingUntil
+      || hasContinuousVisualFx(now)) {
+      return 0.05;
+    }
+    if (st.animSeq) {
+      var animRem = Math.max(50, (st.animTickMs || 140) - Math.max(0, now - (st.animLast || now)));
+      return Math.min(MAIN_BASE_SEC, animRem / 1000);
+    }
+    if (st.mode === 'drag') return 0.15;
+    if (hasIdleMoodAnimation()) {
+      var stompSoon = idleState.phase === 2 && st.mode === 'idle' && ((now % 9000) < 700 || (now % 9000) > 8850);
+      return stompSoon ? 0.05 : 0.15;
+    }
+    if (quizWin) return 0.15;
+    var nextMs = MAIN_BASE_SEC * 1000;
+    if (st.blinkAt && st.blinkAt > now) nextMs = Math.min(nextMs, st.blinkAt - now);
+    if (st.idleHoldUntil && st.idleHoldUntil > now) nextMs = Math.min(nextMs, st.idleHoldUntil - now);
+    if (st.lookAt && st.lookAt > now) nextMs = Math.min(nextMs, st.lookAt - now);
+    if (bubble && bubble.until > now) nextMs = Math.min(nextMs, bubble.until - now);
+    if (answerHideAt && answerHideAt > now) nextMs = Math.min(nextMs, answerHideAt - now);
+    if (st.quizResultHideAt && st.quizResultHideAt > now) nextMs = Math.min(nextMs, st.quizResultHideAt - now);
+    if (typeof keyboardHelpUntil !== 'undefined' && keyboardHelpUntil && keyboardHelpUntil > now) {
+      nextMs = Math.min(nextMs, keyboardHelpUntil - now);
+    }
+    return Math.max(0.05, Math.min(MAIN_BASE_SEC, nextMs / 1000));
+  }
+
+  function scheduleNextMainTick(now){
+    if (!mainTimer) return;
+    var nextSec = computeMainLoopInterval(now);
+    var nextTol = nextSec <= 0.06 ? 0.005 : nextSec <= 0.20 ? 0.02 : Math.min(0.10, nextSec * 0.2);
+    if (nextTol !== lastMainTol) {
+      lastMainTol = nextTol;
+      try { mainTimer.tolerance = nextTol; } catch (e) {}
+    }
+    mainLoopInterval = nextSec;
+    if (Math.abs(nextSec - MAIN_BASE_SEC) < 0.005) return; // 复用 0.50s 基准节拍，零 ObjC 桥开销
+    try { mainTimer.fireDate = $.NSDate.dateWithTimeIntervalSinceNow(nextSec); } catch (e) {}
+  }
+
+  function wakeMainLoop(){
+    if (inMainTick || !mainTimer) return;
+    if (mainLoopInterval > 0.06) {
+      mainLoopInterval = 0.05;
+      if (lastMainTol !== 0.005) {
+        lastMainTol = 0.005;
+        try { mainTimer.tolerance = 0.005; } catch (e) {}
+      }
+      try { mainTimer.fireDate = $.NSDate.dateWithTimeIntervalSinceNow(0.01); } catch (e) {}
+    }
+  }
+
+  function runMainTick(now){
     if (podMode.active) {
       // 播客专属静态模式：完全保持静态、禁止散步/跳动/抽查/委屈气泡，但保留拖动与字幕跟随
-      if (st.mode !== 'drag') {
+      if (st.mode !== 'drag' && st.mode !== 'podcast') {
         st.mode = 'podcast'; st.target = null; st.animSeq = null; st.frame = FR.idle0; bubble = null;
+        if (typeof idleTimerWin !== 'undefined' && idleTimerWin && idleTimerWin.isVisible) idleTimerWin.orderOut($());
+        if (typeof idleNudgeWin !== 'undefined' && idleNudgeWin && idleNudgeWin.isVisible) idleNudgeWin.orderOut($());
       }
-      if (typeof idleTimerWin !== 'undefined' && idleTimerWin && idleTimerWin.isVisible) idleTimerWin.orderOut($());
-      if (typeof idleNudgeWin !== 'undefined' && idleNudgeWin && idleNudgeWin.isVisible) idleNudgeWin.orderOut($());
       return;
     }
     var walkingByKey = tickPatrickKeyboard(now);
     tickPatrickIdle(now);
     tickSpeakCard(now);
     tickSpeakMotion(now);
-    if (bubble && now > bubble.until) { bubble = null; grip.setNeedsDisplay(true); }
-    if (walkingByKey) { grip.setNeedsDisplay(true); return; }
+    if (bubble && now > bubble.until) { bubble = null; hideBubbleWin(); syncGripDisplay(now, true); }
+    if (walkingByKey) { syncGripDisplay(now); return; }
     // 动画序列推进
     if (st.animSeq) {
       if (now - st.animLast >= st.animTickMs) {
@@ -2930,26 +3167,26 @@ function run(argv){
       }
     }
     if (st.mode === 'drag') {
-      if (speakPlayer || speakMouth.open>0) grip.setNeedsDisplay(true);
+      if (speakPlayer || speakMouth.open > 0 || hasContinuousVisualFx(now)) syncGripDisplay(now);
       return;
     }
     if (st.quiz && !quizWin && st.hover) {
       st.target = null; st.mode = 'hover'; st.frame = FR.wave0;
-      grip.setNeedsDisplay(true); return;
+      syncGripDisplay(now); return;
     }
     // 悬停 → 挥手 + 气泡
     if (st.hover && !st.quiz && !speakWin && now > speakPendingUntil && st.mode !== 'drag' && st.mode !== 'jump') {
       if (st.mode !== 'hover') {
-        st.mode = 'hover'; st.target = null; bubble = null;
+        st.mode = 'hover'; st.target = null; bubble = null; hideBubbleWin();
         playSeq([FR.wave0, FR.wave1, FR.wave0, FR.wave1, FR.wave0], 300, false, null);
         st.hoverBubbleAt = now + 400;
       }
       if (st.hoverBubbleAt && now >= st.hoverBubbleAt) { st.hoverBubbleAt = 0; showHoverBubble(); }
       st.frame = st.animSeq ? st.animSeqFrame : FR.wave0;
-      grip.setNeedsDisplay(true);
+      syncGripDisplay(now);
       return;
     }
-    if (st.mode === 'hover' && !st.hover) { st.mode = 'idle'; st.idleHoldUntil = now + 800; st.animSeq = null; bubble = null; }
+    if (st.mode === 'hover' && !st.hover) { st.mode = 'idle'; st.idleHoldUntil = now + 800; st.animSeq = null; st.frame = FR.idle0; bubble = null; hideBubbleWin(); }
     if (answerHideAt && now >= answerHideAt) { answerHideAt = 0; if (cardKind === 'answer') hideQuizCard(); }
     if (st.quizResultHideAt && now >= st.quizResultHideAt) {   // 结果展示完毕,撤卡恢复散步
       st.quizResultHideAt = 0;
@@ -2959,19 +3196,19 @@ function run(argv){
     if (st.quiz && quizWin) {
       // 有特效时不要覆盖帧(答对=开心脸 / 答错=难过脸);特效结束后才回到思考脸。
       if (!st.fx) st.frame = speakMotion.amount>0.05 ? speakingFrame(now) : now - (st.listenTap || 0) < 650 ? FR.happy0 : FR.think0;
-      grip.setNeedsDisplay(true);
+      syncGripDisplay(now);
       return;
     }
-    if (speakWin || speakMotion.amount>0.01) { st.frame = speakMotion.amount>0.05 ? speakingFrame(now) : FR.idle0; grip.setNeedsDisplay(true); return; }
+    if (speakWin || speakMotion.amount>0.01) { st.frame = speakMotion.amount>0.05 ? speakingFrame(now) : FR.idle0; syncGripDisplay(now); return; }
     if (st.mode === 'jump') {
       var jt = (now - st.jumpStart) / 420;
-      if (jt >= 1) { st.mode = 'idle'; st.idleHoldUntil = now + 1200; y = st.jumpY0; setFrame(); st.frame = FR.idle0; }
+      if (jt >= 1) { st.mode = 'idle'; st.idleHoldUntil = now + 1200; y = st.jumpY0; win.setFrameOrigin($.NSMakePoint(x, y)); st.frame = FR.idle0; }
       else {
         var arc = Math.sin(Math.PI * jt) * 26;
-        y = st.jumpY0 + arc; setFrame();
+        y = st.jumpY0 + arc; win.setFrameOrigin($.NSMakePoint(x, y));
         st.frame = jt < 0.5 ? FR.happy0 : FR.idle0;
       }
-      grip.setNeedsDisplay(true);
+      syncGripDisplay(now);
       return;
     }
     if (st.mode === 'walk') {
@@ -2985,7 +3222,7 @@ function run(argv){
       if (Math.abs(dxT) > 2) st.facing = dxT > 0 ? 1 : -1;
       win.setFrameOrigin($.NSMakePoint(x, y));
       if (quizWin) syncQuizWinPosition();   // 出题时走路,卡片跟随
-      if (bubbleWin) layoutBubbleWin();     // 气泡跟随
+      if (bubbleWin && bubbleShown) layoutBubbleWin(false);     // 气泡跟随
       if (novelDockWin && novelMode.active) syncNovelDockPosition();
       // 行走帧跟着"实际走过的距离"推进(每 22pt 一帧),并按朝向选右/左组
       var travelled = st.walkDist * we;
@@ -2994,61 +3231,107 @@ function run(argv){
       if (wt >= 1) {
         st.mode = 'idle'; st.idleHoldUntil = now + 2500 + Math.random() * 6000;
         st.blinkAt = now + 700 + Math.random() * 2500;
+        st.lookAt = now + 2500 + Math.random() * 5500;
         st.animSeq = null; st.frame = FR.idle0; st.target = null;
       }
-      grip.setNeedsDisplay(true);
+      syncGripDisplay(now);
       return;
     }
     // idle
-    if (now >= st.idleHoldUntil) {
-      if (M.roam && !keyboardPaused && !reduceMotion() && !idleLocked && !idleSleeping && Math.random() < 0.5) {
-        var margin = 24;
-        // screen 可能是兜底矩形,无碍;但唤醒后宽高会变,每圈现取
-        var ms2 = $.NSScreen.mainScreen;
-        if (ms2 && ms2.frame) screen = ms2.frame;
-        var nx = screen.origin.x + margin + Math.random() * Math.max(1, screen.size.width - W - margin * 2);
-        var ny = screen.origin.y + margin + Math.random() * Math.max(1, screen.size.height * 0.55 - H);
-        var wdist = Math.sqrt((nx - x) * (nx - x) + (ny - y) * (ny - y));
-        if (wdist < 12) { st.idleHoldUntil = now + 1800; }
-        else {
-          st.target = nx; st.targetY = ny;
-          st.mode = 'walk';
-          st.walkFromX = x; st.walkFromY = y;
-          st.walkStart = now;
-          // 90–140 pt/s:走路自然,不再是每 tick 跳几十点的瞬移
-          var speed = idleState.phase === 2 ? 100 : idleState.phase === 1 ? 45 : 65;
-          st.walkDur = Math.max(320, (wdist / speed) * 1000);
-          st.walkDist = wdist;
+    if (!idleLocked && !idleSleeping) {
+      if (now >= st.idleHoldUntil) {
+        if (M.roam && !keyboardPaused && !reduceMotion() && Math.random() < 0.5) {
+          var margin = 24;
+          // screen 可能是兜底矩形,无碍;但唤醒后宽高会变,每圈现取
+          var ms2 = $.NSScreen.mainScreen;
+          if (ms2 && ms2.frame) screen = ms2.frame;
+          var nx = screen.origin.x + margin + Math.random() * Math.max(1, screen.size.width - W - margin * 2);
+          var ny = screen.origin.y + margin + Math.random() * Math.max(1, screen.size.height * 0.55 - H);
+          var wdist = Math.sqrt((nx - x) * (nx - x) + (ny - y) * (ny - y));
+          if (wdist < 12) { st.idleHoldUntil = now + 1800; }
+          else {
+            st.target = nx; st.targetY = ny;
+            st.mode = 'walk';
+            st.walkFromX = x; st.walkFromY = y;
+            st.walkStart = now;
+            // 90–140 pt/s:走路自然,不再是每 tick 跳几十点的瞬移
+            var speed = idleState.phase === 2 ? 100 : idleState.phase === 1 ? 45 : 65;
+            st.walkDur = Math.max(320, (wdist / speed) * 1000);
+            st.walkDist = wdist;
+          }
+        } else {
+          st.idleHoldUntil = now + 2500 + Math.random() * 5000;
         }
-      } else {
-        st.idleHoldUntil = now + 2500 + Math.random() * 5000;
       }
-    }
-    if (now >= st.blinkAt && st.mode === 'idle') {
-      if (idleState.phase === 1) {
-        playSeq([FR.sad0, FR.sad1, FR.sad1, FR.sad0], 320, true, null);
-        st.blinkAt = now + 2000 + Math.random() * 1800;
-      } else {
-        var resting = idleState.phase === 2 ? FR.angry0 : FR.idle0;
-        playSeq([resting, idleState.phase ? resting : FR.blink, resting], 90, true, null);
-        st.blinkAt = now + 1800 + Math.random() * 4200;
+      if (now >= st.blinkAt && st.mode === 'idle') {
+        if (idleState.phase === 1) {
+          playSeq([FR.sad0, FR.sad1, FR.sad1, FR.sad0], 320, true, null);
+          st.blinkAt = now + 2000 + Math.random() * 1800;
+        } else {
+          var resting = idleState.phase === 2 ? FR.angry0 : FR.idle0;
+          playSeq([resting, idleState.phase ? resting : FR.blink, resting], 90, true, null);
+          st.blinkAt = now + 1800 + Math.random() * 4200;
+        }
       }
-    }
-    if (!st.animSeq && idleState.phase === 0) {
-      var r = Math.random();
-      if (r < 0.006) playSeq([FR.idle0, FR.lookL, FR.idle0], 280, true, null);
-      else if (r < 0.012) playSeq([FR.idle0, FR.lookR, FR.idle0], 280, true, null);
+      if (!st.animSeq && idleState.phase === 0 && st.mode === 'idle') {
+        if (!st.lookAt) st.lookAt = now + 2500 + Math.random() * 5500;
+        else if (now >= st.lookAt) {
+          playSeq([FR.idle0, Math.random() < 0.5 ? FR.lookL : FR.lookR, FR.idle0], 280, true, null);
+          st.lookAt = now + 3000 + Math.random() * 6000;
+        }
+      }
     }
     var sadIdleFrame = (!reduceMotion() && Math.floor(now / 1100) % 2 === 1) ? FR.sad1 : FR.sad0;
     st.frame = st.animSeq ? st.animSeqFrame : idleState.phase === 2 ? FR.angry0 : idleState.phase === 1 ? sadIdleFrame : st.frame;
-    grip.setNeedsDisplay(true);
-  });
+    syncGripDisplay(now);
+  }
 
-  // 空闲每 0.8s;用户朗读或播客实时同步期间每 0.2s,避免字幕/声音状态落后。请求串行防乱序。
-  var lastCmdSeq = 0, cmdPolling = false, cmdPollAt = 0;
-  $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.2, true, function(){
-    if (cmdPolling || (!speakWin && !podMode.active && Date.now() > speakPendingUntil && Date.now()-cmdPollAt < 800)) return;
-    cmdPolling = true; cmdPollAt = Date.now();
+  mainTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(MAIN_BASE_SEC, true, function(){
+    var now = Date.now();
+    inMainTick = true;
+    try {
+      runMainTick(now);
+    } finally {
+      inMainTick = false;
+      scheduleNextMainTick(Date.now());
+    }
+  });
+  try { mainTimer.fireDate = $.NSDate.dateWithTimeIntervalSinceNow(0.05); } catch (e) {}
+
+  // 自适应命令轮询:空闲 0.85s、播客暂停 0.75s、播客播放 0.30s、朗读 0.25s、锁屏 2.0s;请求串行防乱序。
+  var CMD_BASE_SEC = 0.85;
+  var lastCmdSeq = 0, cmdPolling = false, cmdPollAt = 0, lastQuizGeomSig = '';
+  var cmdPollTimer = null, lastCmdTol = -1;
+  function computeCmdPollInterval(now){
+    if (idleLocked || idleSleeping) return 2.0;
+    if (speakWin || now <= speakPendingUntil) return 0.25;
+    if (podMode.active) return podMode.playing ? 0.30 : 0.75;
+    return CMD_BASE_SEC;
+  }
+  function scheduleNextCmdPoll(now){
+    if (!cmdPollTimer) return;
+    var nextSec = computeCmdPollInterval(now);
+    var nextTol = nextSec <= 0.35 ? 0.04 : Math.min(0.4, nextSec * 0.2);
+    if (nextTol !== lastCmdTol) {
+      lastCmdTol = nextTol;
+      try { cmdPollTimer.tolerance = nextTol; } catch (e) {}
+    }
+    if (Math.abs(nextSec - CMD_BASE_SEC) < 0.005) return;
+    try { cmdPollTimer.fireDate = $.NSDate.dateWithTimeIntervalSinceNow(nextSec); } catch (e) {}
+  }
+  function wakeCmdPoll(delaySec){
+    if (!cmdPollTimer) return;
+    try {
+      var d = typeof delaySec === 'number' ? delaySec : 0.1;
+      if (lastCmdTol !== 0.02) { lastCmdTol = 0.02; cmdPollTimer.tolerance = 0.02; }
+      cmdPollTimer.fireDate = $.NSDate.dateWithTimeIntervalSinceNow(d);
+    } catch (e) {}
+  }
+  cmdPollTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(CMD_BASE_SEC, true, function(){
+    var pollNow = Date.now();
+    scheduleNextCmdPoll(pollNow);
+    if (cmdPolling) return;
+    cmdPolling = true; cmdPollAt = pollNow;
     var req = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/pet-patrick.json?after=' + lastCmdSeq));
     req.setTimeoutInterval(3);
     $.NSURLConnection.sendAsynchronousRequestQueueCompletionHandler(req, $.NSOperationQueue.mainQueue, function(resp, data, err){
@@ -3063,13 +3346,24 @@ function run(argv){
         if (d.shortcuts) keyboardBindings = d.shortcuts;
         lastCmdSeq = Math.max(Number(d.seq) || 0, lastCmdSeq);
         if (d.quizGeom) {
-          lastQuizGeom = d.quizGeom; syncQuizWinSize();
-          if (d.quizGeom.hold) st.quizResultHideAt = 0;
-          if (quizGripView) quizGripView.setNeedsDisplay(true);
+          var qgSig = JSON.stringify(d.quizGeom);
+          lastQuizGeom = d.quizGeom;
+          if (qgSig !== lastQuizGeomSig) {
+            lastQuizGeomSig = qgSig;
+            syncQuizWinSize();
+            if (d.quizGeom.hold) st.quizResultHideAt = 0;
+            if (quizGripView) quizGripView.setNeedsDisplay(true);
+            wakeMainLoop();
+          }
+        } else {
+          lastQuizGeomSig = '';
         }
-        (d.commands || []).forEach(function(c){
+        var cmds = d.commands || [];
+        if (cmds.length) wakeMainLoop();
+        cmds.forEach(function(c){
           if (c.cmd === 'skin') {
             applyDarkSkin(c.dark);
+            bubbleMtime = 0;
             reloadBubblePng();
             return;
           }
@@ -3077,32 +3371,34 @@ function run(argv){
           if (c.cmd === 'bubble') {
             reloadBubblePng();
             bubble = { lines: c.lines, until: Date.now() + (c.ms || 6500) };
-            grip.setNeedsDisplay(true);
+            wakeBubblePoll();
+            requestGripDisplay(true);
           } else if (c.cmd === 'quiz') {
             hideSpeakCard();
             hideQuizCard();
             st.quizResultHideAt = 0;
-            st.quiz = true; st.mode = 'idle'; st.animSeq = null; bubble = null;
+            st.quiz = true; st.mode = 'idle'; st.animSeq = null; bubble = null; hideBubbleWin();
             // A pending question never pins the pet. Hover reveals the existing
             // question, and the shown acknowledgement is sent once per quiz.
             if ((st.hover && !walkKeysActive()) || (c.keyboard && patrickKeyboardFocused())) revealIdleQuiz(Date.now());
-            grip.setNeedsDisplay(true);
+            requestGripDisplay(true);
           } else if (c.cmd === 'quiz-end') {
             hideSpeakCard();
             st.quiz = false; if (st.mode === 'quiz') { st.mode = 'idle'; st.idleHoldUntil = Date.now() + 1500; }
             hideQuizCard();
-            bubble = st.hover && c.lines ? { lines: c.lines, until: Date.now() + (c.ms || 6000) } : null;
-            grip.setNeedsDisplay(true);
+            if (st.hover && c.lines) setBubbleState(c.lines, c.ms || 6000);
+            else { bubble = null; hideBubbleWin(); }
+            requestGripDisplay(true);
           } else if (c.cmd === 'answer-card') {
             // 派大星先转头+开心,再滑出卡片(有"它给你看"的感觉)
             st.facing = 1; st.frame = FR.happy0; st.animSeq = null;
-            grip.setNeedsDisplay(true);
+            requestGripDisplay(true);
             var _ac = Date.now();
             $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.14, true, function(tm){
               tm.invalidate;
               showAnswerCard();
               st.frame = FR.think0;
-              grip.setNeedsDisplay(true);
+              requestGripDisplay(true);
             });
           } else if (c.cmd === 'speak-card' || c.cmd === 'speak-update' || c.cmd === 'speak-phase' || c.cmd === 'speak-audio' || c.cmd === 'speak-end') {
             handleSpeakCommand(c);
@@ -3128,13 +3424,13 @@ function run(argv){
               st.frame = FR.sad0;        // 委屈抽泣
               playSeq([FR.sad0, FR.sad1, FR.sad0, FR.sad1, FR.sad0], 260, true, null);
             }
-            grip.setNeedsDisplay(true);
             // 作答完成:st.quiz 保持 true(派大星留在 think 帧),子窗继续显示——
             // quiz.png 被伴侣重渲后 mtime 轮询会自动重绘出对/错标记卡;
             // ms 毫秒后由 hideResultTimer 撤卡恢复散步。
-            bubble = c.lines ? { lines: c.lines, until: Date.now() + (c.ms || 2600) } : null;
+            if (c.lines) setBubbleState(c.lines, c.ms || 2600);
+            else bubble = null;
             st.quizResultHideAt = c.hold ? 0 : Date.now() + (c.ms || 2600);
-            grip.setNeedsDisplay(true);
+            requestGripDisplay(true);
           } else if (c.cmd === 'combo') {
             var seqNames = Array.isArray(c.frames) && c.frames.length ? c.frames : ['wave0', 'wave1', 'idle0'];
             var seqIdx = seqNames.map(function (k) { return FR[k] != null ? FR[k] : FR.idle0; });
@@ -3153,22 +3449,22 @@ function run(argv){
             } else if (c.effect === 'bounce') {
               st.mode = 'jump'; st.jumpStart = Date.now(); st.jumpY0 = y;
             }
-            if (c.lines) bubble = { lines: c.lines, until: Date.now() + (c.ms || 4200) };
-            grip.setNeedsDisplay(true);
+            if (c.lines) setBubbleState(c.lines, c.ms || 4200);
+            requestGripDisplay(true);
           } else if (c.cmd === 'pose') {
             st.mode = 'idle'; st.idleHoldUntil = Date.now() + (c.ms || 2500);
             st.frame = FR[c.pose] != null ? FR[c.pose] : FR.idle0;
             st.animSeq = null;
-            if (c.lines) bubble = { lines: c.lines, until: Date.now() + (c.ms || 6000) };
-            grip.setNeedsDisplay(true);
+            if (c.lines) setBubbleState(c.lines, c.ms || 6000);
+            requestGripDisplay(true);
           } else if (c.cmd === 'words') {
             M.words = c.words;
             if (c.exampleLines) M.exampleLines = c.exampleLines;
           } else if (c.cmd === 'speak-all') {
             // 伴侣侧已经把 6 个词逐个入队;这里只负责展示气泡与动画
-            bubble = { lines: c.lines || [{ text: '正在朗读这一页的 ' + ((M.words && M.words.length) || 0) + ' 个词', size: 11 }], until: Date.now() + (c.ms || 8000) };
+            setBubbleState(c.lines || [{ text: '正在朗读这一页的 ' + ((M.words && M.words.length) || 0) + ' 个词', size: 11 }], c.ms || 8000);
             st.mode = 'jump'; st.jumpStart = Date.now(); st.jumpY0 = y; st.animSeq = null;
-            grip.setNeedsDisplay(true);
+            requestGripDisplay(true);
           } else if (c.cmd === 'jump') {
             st.mode = 'jump'; st.jumpStart = Date.now(); st.jumpY0 = y; st.animSeq = null;
           } else if (c.cmd === 'celebrate') {
@@ -3192,27 +3488,28 @@ function run(argv){
             var jumps = 3, j = 0;
             var jt = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.26, true, function(t2){
               j++;
-              if (j >= jumps) { t2.invalidate; st.mode = 'idle'; st.frame = FR.happy1; grip.setNeedsDisplay(true); return; }
-              st.mode = 'jump'; st.jumpStart = Date.now(); st.jumpY0 = y; st.animSeq = null;
+              if (j >= jumps) { t2.invalidate; st.mode = 'idle'; st.frame = FR.happy1; requestGripDisplay(true); return; }
+              st.mode = 'jump'; st.jumpStart = Date.now(); st.jumpY0 = y; st.animSeq = null; wakeMainLoop();
             });
-            bubble = { lines: c.lines || [{ text: '🎉 太棒了！目标达成！', size: 12, bold: true }], until: Date.now() + (c.ms || 3500) };
-            grip.setNeedsDisplay(true);
+            setBubbleState(c.lines || [{ text: '🎉 太棒了！目标达成！', size: 12, bold: true }], c.ms || 3500);
+            requestGripDisplay(true);
           }
         });
       } catch (e2) {}
     });
   });
+  try { cmdPollTimer.tolerance = 0.15; } catch (e) {}
 
   // 孤儿自毁 + 心跳
   var missTicks = 0;
+  var ownerReq = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/pet-owner.json'));
+  ownerReq.setTimeoutInterval(3);
   function petSelfDestruct(){ saveIdleClock(); idleTimerWin.orderOut($()); idleNudgeWin.orderOut($()); if (bubbleWin) { try { bubbleWin.orderOut($()); } catch {} bubbleWin = null; } hideSpeakCard(); hideQuizCard(); win.orderOut($()); $.exit(0); }
-  $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(2, true, function(){
+  var ownerTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(2, true, function(){
     missTicks++;
     if (M.ownerPid && OWNER_PPID !== String(M.ownerPid)) petSelfDestruct();
     if (missTicks >= 8) petSelfDestruct();
-    var req = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/pet-owner.json'));
-    req.setTimeoutInterval(3);
-    $.NSURLConnection.sendAsynchronousRequestQueueCompletionHandler(req, $.NSOperationQueue.mainQueue, function(resp, data, err){
+    $.NSURLConnection.sendAsynchronousRequestQueueCompletionHandler(ownerReq, $.NSOperationQueue.mainQueue, function(resp, data, err){
       if (data) {
         try {
           var o = JSON.parse($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js);
@@ -3224,7 +3521,19 @@ function run(argv){
       }
     });
   });
-  $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(3, true, function(){ savePos(); saveIdleClock(); });
+  try { ownerTimer.tolerance = 0.5; } catch (e) {}
+  var lastSavedIdleSig = '';
+  var persistTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(5, true, function(){
+    savePos();
+    if (!podMode.active && !idleLocked && !idleSleeping && typeof idleState !== 'undefined') {
+      var idleSig = String(idleState.userKey || '') + ':' + (idleState.studyAt || 0) + ':' + Math.floor((idleState.elapsedMs || 0) / 1000);
+      if (idleSig !== lastSavedIdleSig) {
+        lastSavedIdleSig = idleSig;
+        saveIdleClock();
+      }
+    }
+  });
+  try { persistTimer.tolerance = 1.0; } catch (e) {}
 
   $.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
   $.NSApplication.sharedApplication.run;
@@ -4274,7 +4583,7 @@ function run(argv){
     var at0 = $.NSFileManager.defaultManager.attributesOfItemAtPathError(pngPath, $());
     if (at0) { var d0 = at0.objectForKey($.NSFileModificationDate); if (d0) lastMtime = d0.timeIntervalSince1970 || 0; }
   } catch (e) {}
-  $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.6, true, function(){
+  var petPngTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(0.6, true, function(){
     try {
       var at = $.NSFileManager.defaultManager.attributesOfItemAtPathError(pngPath, $());
       if (!at) return;
@@ -4288,6 +4597,7 @@ function run(argv){
       }
     } catch (e) {}
   });
+  try { petPngTimer.tolerance = 0.15; } catch (e) {}
   var screen = $.NSScreen.mainScreen.frame;
   var pad = 18;
   var x, y;
@@ -4331,13 +4641,17 @@ function run(argv){
     win.contentView.addSubview(grip);
   }
   win.orderFrontRegardless;
-  // 每 3 秒存一次当前位置，下次重启小窗留在你放的地方
+  // 每 5 秒检查一次当前位置，仅坐标/尺寸变化时写盘，空闲零磁盘 I/O
+  var lastSavedCardPos = '';
   function savePos(){
     var f = win.frame;
     var s = JSON.stringify({x: f.origin.x, y: f.origin.y, w: f.size.width, h: f.size.height});
+    if (s === lastSavedCardPos) return;
+    lastSavedCardPos = s;
     $.NSString.stringWithString(s).writeToFileAtomicallyEncodingError(posFile, true, $.NSUTF8StringEncoding, $());
   }
-  $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(3, true, function(){ savePos(); });
+  var petPosTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(5, true, function(){ savePos(); });
+  try { petPosTimer.tolerance = 1.0; } catch (e) {}
   // 孤儿自毁心跳:每 2s 问一次「8771 上的伴侣还是派生我的那个吗」。伴侣已死
   // (失联 ~16s)或端口被新伴侣接管(ownerPid 变了)时,本窗口立即退出 —— 否则
   // 更新/重启后旧窗口残留,和新窗口一起抢同一份渲染文件,屏幕上「来回跳」。
@@ -5090,6 +5404,7 @@ function fmtPodTime(sec) {
   return h ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
 }
 
+let podSummaryHighlightCache = { cuesVer: -1, cueIdx: -1, highlights: [] };
 function podcastSummaryForPatrick() {
   if (!podcastLiveState.active || podcastLiveState.channel !== 'podcast' || !podcastLiveState.patrickMode) {
     return { active: false };
@@ -5100,7 +5415,7 @@ function podcastSummaryForPatrick() {
   const audioLiveTime = Math.max(0, (Number(podcastLiveState.currentTime) || 0) + elapsed);
   const liveTime = Math.max(0, audioLiveTime + (Number(podcastLiveState.timeOffset) || 0));
   const cues = Array.isArray(podcastLiveState.cues) ? podcastLiveState.cues : [];
-  let cue = null;
+  let cue = null, cueIdx = -1;
   if (!podcastLiveState.adBreak && cues.length) {
     let lo = 0, hi = cues.length - 1, ans = 0;
     while (lo <= hi) {
@@ -5108,11 +5423,12 @@ function podcastSummaryForPatrick() {
       if ((cues[mid].startSec || 0) <= liveTime + 0.15) { ans = mid; lo = mid + 1; }
       else hi = mid - 1;
     }
+    cueIdx = ans;
     cue = cues[ans] || null;
   }
   let primary = podcastLiveState.title || '播客播放中';
   let secondary = '';
-  const highlights = [];
+  let highlights = [];
   if (podcastLiveState.adBreak) {
     primary = '📢 动态插播广告中';
     secondary = podcastLiveState.adSkipping
@@ -5134,17 +5450,22 @@ function podcastSummaryForPatrick() {
       primary = cue.text || '';
       secondary = tr || '';
     }
-    const dict = podcastLiveState.vocabDict || {};
-    const seen = new Set();
-    const re = /[A-Za-z][A-Za-z'-]{1,}/g;
-    let m;
-    while ((m = re.exec(String(cue.text || ''))) !== null) {
-      const k = m[0].toLowerCase();
-      if (dict[k] && !seen.has(k)) {
-        seen.add(k);
-        highlights.push(dict[k].word || m[0]);
-        if (highlights.length >= 6) break;
+    if (podSummaryHighlightCache.cuesVer === podcastLiveState.cuesVer && podSummaryHighlightCache.cueIdx === cueIdx) {
+      highlights = podSummaryHighlightCache.highlights;
+    } else {
+      const dict = podcastLiveState.vocabDict || {};
+      const seen = new Set();
+      const re = /[A-Za-z][A-Za-z'-]{1,}/g;
+      let m;
+      while ((m = re.exec(String(cue.text || ''))) !== null) {
+        const k = m[0].toLowerCase();
+        if (dict[k] && !seen.has(k)) {
+          seen.add(k);
+          highlights.push(dict[k].word || m[0]);
+          if (highlights.length >= 6) break;
+        }
       }
+      podSummaryHighlightCache = { cuesVer: podcastLiveState.cuesVer, cueIdx, highlights };
     }
   } else {
     secondary = '当前单集暂无字幕，可在 WordPaper 中一键提取或抓取字幕';
@@ -6174,7 +6495,8 @@ function notePatrickStudy(at, userId) {
 }
 function patrickIdleContext() {
   const now = Date.now();
-  if (patrickIdleCache.value && now - patrickIdleCache.at < 1000) return patrickIdleCache.value;
+  const idleCacheTtl = (podcastLiveState.active && podcastLiveState.channel === 'podcast' && podcastLiveState.patrickMode) ? 10000 : 4000;
+  if (patrickIdleCache.value && patrickIdleCache.at > 0 && now - patrickIdleCache.at < idleCacheTtl) return patrickIdleCache.value;
   const value = { userKey: '', studyAt: 0, eligible: false };
   const db = openSrsDb();
   try {
@@ -7539,11 +7861,56 @@ function serveStatic(req, res, pathname) {
     : segments[0] === 'css' ? ['.css', '.woff', '.woff2', '.png', '.svg']
     : segments[0] === 'js' ? ['.js'] : segments[0] === 'data' ? ['.json'] : ['.html'];
   if (!allowedExt.includes(ext)) { res.writeHead(404); res.end('Not Found'); return; }
+  const contentType = MIME[ext] || 'application/octet-stream';
+  if (!direct) {
+    fs.stat(file, (stErr, stat) => {
+      if (stErr || !stat.isFile()) { res.writeHead(404); res.end('Not Found'); return; }
+      const etag = 'W/"' + stat.size.toString(16) + '-' + Math.floor(stat.mtimeMs).toString(16) + '"';
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache', Vary: 'Accept-Encoding' });
+        res.end();
+        return;
+      }
+      fs.readFile(file, (err, data) => {
+        if (err) { res.writeHead(404); res.end('Not Found'); return; }
+        sendCompressed(req, res, 200, { 'Content-Type': contentType, 'Cache-Control': 'no-cache', ETag: etag }, data);
+      });
+    });
+    return;
+  }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); res.end('Not Found'); return; }
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': direct ? 'no-store' : 'no-cache' });
-    if (req.method === 'HEAD') res.end(); else res.end(data);
+    sendCompressed(req, res, 200, { 'Content-Type': contentType, 'Cache-Control': 'no-store' }, data);
   });
+}
+
+function sendCompressed(req, res, status, headers, body) {
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(String(body || ''), 'utf8');
+  const ct = String(headers['Content-Type'] || headers['content-type'] || '');
+  const compressible = /^(application\/json|application\/javascript|text\/|image\/svg\+xml)/i.test(ct);
+  const acceptsGzip = /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+  const outHeaders = Object.assign({ Vary: 'Accept-Encoding' }, headers);
+  if (req.method === 'HEAD') {
+    res.writeHead(status, outHeaders);
+    res.end();
+    return;
+  }
+  if (compressible && acceptsGzip && buf.length >= 1024) {
+    zlib.gzip(buf, { level: 4 }, (err, gz) => {
+      if (err) {
+        res.writeHead(status, outHeaders);
+        res.end(buf);
+        return;
+      }
+      outHeaders['Content-Encoding'] = 'gzip';
+      outHeaders['Content-Length'] = gz.length;
+      res.writeHead(status, outHeaders);
+      res.end(gz);
+    });
+    return;
+  }
+  res.writeHead(status, outHeaders);
+  res.end(buf);
 }
 
 function readBody(req, cb) {
@@ -8899,8 +9266,8 @@ const server = http.createServer((req, res) => {
   }
   if (url === '/desktop-live-podcast.json') {
     const qp = new URL(req.url, 'http://localhost').searchParams;
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     if (qp.get('ping') === '1') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify({
         ok: true,
         ownerPid: String(process.pid),
@@ -8958,7 +9325,7 @@ const server = http.createServer((req, res) => {
       out.novelData = podcastLiveState.novelData;
       out.wordsData = podcastLiveState.wordsData;
     }
-    return res.end(JSON.stringify(out));
+    return sendCompressed(req, res, 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, JSON.stringify(out));
   }
   if (url === '/desktop-live-podcast-action.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }

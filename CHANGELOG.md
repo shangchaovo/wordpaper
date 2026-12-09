@@ -3,6 +3,23 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.6] - 2026-12-09
+
+### 全链路丝滑性能优化（记忆本 / 同步压缩 / 派大星低功耗）& 多设备同时登录按时间戳自动合并
+
+- **艾宾浩斯记忆本毫秒级乐观作答与 48 词渐进渲染（`js/app.js` / `css/styles.css` / `css/ui-themes.css`）**：
+  - 移除 `answerNotebookWord` 与 `undoNotebookWord` 每次点击前的阻塞式 `Store.flush() + Store.refreshKey(review)` 网络往返，点击「不会 / 模糊 / 背过了 / 撤销」改为同步乐观更新（实测 456 词记忆本单次点击从 1,000–2,500ms 降至 **<1ms**，彻底消除等待转圈光标）；打开记忆本时先即时渲染本地缓存再非阻塞后台刷新，活跃作答期间自动礼让后台 15s 逾期扫描与 3s 远端轮询，并在弹窗关闭与 `pagehide` 时立即落盘同步。
+  - `#memory-notebook-list` 升级为首批 **48 词**渐进分块渲染（`IntersectionObserver` 自动续加载 + 「显示剩余 N 词」兜底）与单一事件委托，配合 `content-visibility: auto` 及移除不透明弹窗的双重 Retina `backdrop-filter` 模糊，打开耗时降至 **~5ms** 且数百词滚动全程满帧。
+- **全链路 HTTP Gzip 压缩、增量状态拉取、词书 `ETag` 缓存与 SQLite WAL 加速（`server.js` / `js/store.js` / `lib/storage.js` / `lib/upstream.js`）**：
+  - `server.js` 与 `companion.js` 新增内置 `zlib.gzip` 响应压缩（`/api/state` 456 词载荷压缩 **-94.1%**，词书 JSON 压缩 **52–70%**）与 `/data/*.json` 弱 `ETag` / `304 Not Modified` 缓存；`GET /api/state` 支持 `?keys=review,...` 命名空间增量过滤；`lib/upstream.js` 请求头携带 `Accept-Encoding: gzip` 自动解压、被动轮询 5s 本地快路径、并发 `flushQueueOnce()` 全队列排空与 SQLite `NORMAL` / 16MB 缓存 / `wal_autocheckpoint = 1000` 调优。
+  - `js/store.js` 对高频大载荷键（`review` / `learningActivity` / `settings`）启用写入合并防抖与延迟 `localStorage` 落盘（`flush()` 与 `pagehide` 立即排空），并修复写入后 `mirrorStamps` 同步丢失导致的重复全量拉取。
+- **桌面小词灵派大星自适应低功耗主循环（`companion.js`）**：
+  - 将无条件 50ms（20Hz）`NSTimer` + 全量 `drawRect:` 升级为单一自适应定时器（`MAIN_BASE_SEC = 0.50s`、锁屏 `0.75s`、播客静态模式零 ObjC 桥接调用、交互/悬浮/行走瞬间唤醒至 50ms 满帧）与视觉签名脏检查 `syncGripDisplay`，静止待机绘制次数下降 **96%**、播客静态模式零冗余重绘；空闲时自动休眠 `quizPollTimer` / `bubblePollTimer`（`NSDate.distantFuture`）并停止无变更 `savePos()` 写盘。
+- **多设备同时登录全 15 命名空间按时间戳自动合并 & 历史冲突自动消化（`js/state-merge.js` / `js/engine.js` / `js/store.js` / `js/app.js` / `lib/storage.js` / `lib/upstream.js` / `server.js`）**：
+  - `petMemoryCursor` 与 `petSyncCursor` 转为按用户隔离的本机 `localStorage` 游标（自动一次性迁移旧值、永不上云），根治双 Mac 伴侣进程互相覆盖导致的 73% 高频冲突与数万次无效写云。
+  - `StateMerge.merge` 扩展覆盖全部 15 命名空间：`review` 支持同词并发按事件时间线合并、**真实用户作答优先于迟到自动逾期降级（Rule A）**、同排期重复 `overdue-demotion` 去重及双端计数累加；`dailyPlan` / `knownWords` / `engine`（`frozen.updatedAt`）/ `settings`（`podcastPrefs` 集合合并 + 同键时间戳 LWW，保留删除-编辑真冲突保护）等全部无冲突收敛；`reconcileMirrorConflicts()` 首次同步自动清理历史噪声冲突并按时间合并找回漏同步学习记录；冲突弹窗新增「全部保留当前版本（清空）」及 CSRF 保护的 `DELETE /api/sync/conflicts?all=1`。
+- **`v2.7.1–v2.7.5` 用户应用内 `CDHash` 无损热更新直达**：保持 `scripts/native_app.m`、`scripts/macos-launcher.sh` 与 `scripts/shazam-align.swift` 零改动，应用内「一键更新」直走 Mode A 包外 `payload/` 热更新，100% 保留已授予的 macOS TCC「完全磁盘访问权限」。
+
 ## [2.7.5] - 2026-12-09
 
 ### 播客动态广告（DAI）无缝自动跳过 & 词书实时捕捉全链路自主可控
