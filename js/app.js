@@ -292,9 +292,16 @@
       if (queuedUITheme && queuedUITheme !== root.dataset.uiTheme) switchUITheme(queuedUITheme);
       else { queuedUITheme = null; settle(); }
     };
-    // A hidden tab or interrupted capture may skip animation, but still applies
-    // the theme. Consume that expected rejection and always release the layer.
-    transition.ready.catch(() => {});
+    // Launch the in-memory live desktop wallpaper update immediately once WebKit
+    // finishes snapshot capture (~30ms) so the desktop cross-fades in parallel with
+    // the main window; disk-heavy saveSettings() and pet-sync.php wait until finished.
+    transition.ready.then(() => {
+      if (themeTransition !== transition) return;
+      if (themeSideEffects.liveDesktop) {
+        themeSideEffects.liveDesktop = false;
+        if (lastSel) scheduleUnifiedLiveDesktop(lastSel, true);
+      }
+    }, () => {});
     transition.finished.then(finish, finish);
   }
 
@@ -2145,6 +2152,54 @@
   let liveCanvasQueuedFast = false;
   let lastDragLivePushAt = 0;
 
+  function currentLiveThemeHeaderPayload(canvas) {
+    const themeKey = (settings && settings.theme) || 'liquid';
+    const t = THEMES[themeKey] || THEMES.cream || {};
+    const hasBgImage = Boolean(settings && settings.bgImage && bgImageEl);
+    let photoBg = null;
+    if (hasBgImage && canvas && canvas.width > 0 && canvas.height > 0) {
+      try {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const sampleAvg = (y) => {
+            const xs = [Math.floor(canvas.width * 0.2), Math.floor(canvas.width * 0.5), Math.floor(canvas.width * 0.8)];
+            let r = 0, g = 0, b = 0;
+            for (const x of xs) {
+              const d = ctx.getImageData(Math.max(0, Math.min(canvas.width - 1, x)), y, 1, 1).data;
+              r += d[0]; g += d[1]; b += d[2];
+            }
+            return `rgb(${Math.round(r / 3)}, ${Math.round(g / 3)}, ${Math.round(b / 3)})`;
+          };
+          photoBg = {
+            top: sampleAvg(1),
+            bottom: sampleAvg(Math.max(0, canvas.height - 2)),
+          };
+        }
+      } catch {}
+    }
+    const activeCh = (window.MediaChannels && window.MediaChannels.getActiveChannel && window.MediaChannels.getActiveChannel()) || 'words';
+    return {
+      channel: activeCh === 'novel' ? 'novel' : 'words',
+      bgPattern: (settings && settings.bgPattern) || 'none',
+      hasBgImage,
+      photoBg,
+      theme: {
+        key: themeKey,
+        name: t.name || '',
+        bg: t.bg || '',
+        bg2: t.bg2 || t.bg || '',
+        ink: t.ink || '',
+        sub: t.sub || '',
+        accent: t.accent || '',
+        accentSoft: t.accentSoft || '',
+        line: t.line || '',
+        patternInk: t.patternInk || '',
+        dark: Boolean(t.dark),
+        liquid: Boolean(t.liquid),
+      },
+    };
+  }
+
   function pushLiveCanvasBinary(fastDrag = false) {
     if (liveCanvasUploading) {
       liveCanvasQueued = true;
@@ -2154,6 +2209,10 @@
     const maxW = fastDrag ? 1440 : 2560;
     const canvas = exportCanvas(maxW);
     if (!canvas) return;
+    let encodedThemeHeader = '';
+    try {
+      encodedThemeHeader = encodeURIComponent(JSON.stringify(currentLiveThemeHeaderPayload(canvas)));
+    } catch {}
     liveCanvasUploading = true;
     liveCanvasQueued = false;
     liveCanvasQueuedFast = false;
@@ -2162,6 +2221,7 @@
       try {
         if (!blob) return;
         const headers = { 'Content-Type': blob.type || 'image/jpeg' };
+        if (encodedThemeHeader) headers['X-WordPaper-Theme'] = encodedThemeHeader;
         try {
           const tok = window.Store && window.Store.csrfToken && window.Store.csrfToken();
           if (tok) headers['X-CSRF-Token'] = tok;

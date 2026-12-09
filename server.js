@@ -1189,6 +1189,7 @@ async function proxyToCompanion(req, res, session) {
   await new Promise(resolve => {
     const headers = { 'X-WordPaper-User-Id': String(session.user.id) };
     if (req.headers['content-type']) headers['Content-Type'] = req.headers['content-type'];
+    if (req.headers['x-wordpaper-theme']) headers['X-WordPaper-Theme'] = String(req.headers['x-wordpaper-theme']).slice(0, 2048);
     if (audioRequest && req.headers.range) headers.Range = req.headers.range;
     if (body.length) headers['Content-Length'] = body.length;
     const reqOpts = {
@@ -1209,6 +1210,12 @@ async function proxyToCompanion(req, res, session) {
       }
       if (response.headers['content-length'] && !sseRequest) {
         responseHeaders['Content-Length'] = response.headers['content-length'];
+      }
+      if (response.headers['x-wordpaper-theme']) {
+        responseHeaders['X-WordPaper-Theme'] = response.headers['x-wordpaper-theme'];
+      }
+      if (response.headers['x-wordpaper-canvas-ver']) {
+        responseHeaders['X-WordPaper-Canvas-Ver'] = response.headers['x-wordpaper-canvas-ver'];
       }
       if (audioRequest) for (const name of ['content-length','content-range','accept-ranges']) {
         if (response.headers[name]) responseHeaders[name] = response.headers[name];

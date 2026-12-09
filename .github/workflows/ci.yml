@@ -52,6 +52,7 @@ jobs:
           npm run test:desktop-browser
           npm run test:review-policy
           npm run test:learning
+          npm run test:motion
 
   postgres-tests:
     runs-on: ubuntu-latest

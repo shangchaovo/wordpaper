@@ -26,10 +26,10 @@
     overflow: hidden;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Helvetica Neue", sans-serif;
     color: var(--ink);
-    background: linear-gradient(135deg, var(--bg) 0%, var(--bg2) 100%);
+    background: var(--page-bg, linear-gradient(to bottom right, var(--bg) 0%, var(--bg2) 100%));
     -webkit-font-smoothing: antialiased;
     user-select: none;
-    transition: background 0.45s ease, color 0.35s ease;
+    transition: color 0.35s ease;
   }
 
   /* Static background layers: photo + ambient glow + pattern (no costly continuous blur re-compositing) */
@@ -88,18 +88,28 @@
     overflow: hidden;
   }
   #view-canvas[hidden] { display: none !important; }
+  .canvas-frame {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    z-index: 1;
+    transition: opacity 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+    will-change: opacity;
+  }
+  .canvas-frame.instant { transition: none !important; }
+  .canvas-frame.on { opacity: 1; }
+  .canvas-frame.under { z-index: 1; }
+  .canvas-frame.top { z-index: 2; }
   .canvas-layer {
     position: absolute;
     inset: 0;
-    width: 100vw;
-    height: 100vh;
+    width: 100%;
+    height: 100%;
     object-fit: contain;
-    opacity: 0;
-    transition: opacity 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+    opacity: 1;
     pointer-events: none;
   }
-  .canvas-layer.instant { transition: none; }
-  .canvas-layer.on { opacity: 1; }
   .canvas-layer:not([src]) { display: none; }
 
   .top-strip {
@@ -419,10 +429,10 @@
   <div id="bg-pattern"></div>
 
   <!-- ========== PIXEL-PERFECT CANVAS LAYER (Words & Novel) ========== -->
-  <section id="view-canvas" hidden>
-    <img id="canvas-img-a" class="canvas-layer" alt="">
-    <img id="canvas-img-b" class="canvas-layer" alt="">
-  </section>
+  <div id="view-canvas" hidden>
+    <div id="canvas-frame-a" class="canvas-frame"><img id="canvas-img-a" class="canvas-layer" alt=""></div>
+    <div id="canvas-frame-b" class="canvas-frame"><img id="canvas-img-b" class="canvas-layer" alt=""></div>
+  </div>
 
   <!-- ========== CHANNEL 1: PODCAST ========== -->
   <section id="view-podcast" class="channel-view">
@@ -555,6 +565,10 @@
     wordsData: null,
     contentVer: 0,
     canvasVer: 0,
+    canvasTheme: null,
+    canvasBgPattern: 'none',
+    canvasHasBgImage: false,
+    canvasPhotoBg: null,
     fontScale: 1,
     layoutOffsetX: 0,
     layoutOffsetY: 0,
@@ -567,11 +581,70 @@
   let lastNovelVer = -1;
   let lastWordsVer = -1;
   let lastCanvasVer = 0;
+  let lastCanvasThemeKey = '';
+  let targetCanvasVer = 0;
+  let targetCanvasThemeKey = '';
+  let canvasReqSeq = 0;
+  let canvasCleanupTimer = 0;
   let lastCanvasSwapAt = 0;
   let activeCanvasSlot = 'a';
   let lastThemeKey = '';
   let lastPhotoKey = '';
   let podTickTimer = null;
+
+  function buildCanvasFrameBackground(theme, meta) {
+    if (meta && meta.hasBgImage && meta.photoBg && meta.photoBg.top && meta.photoBg.bottom) {
+      return `linear-gradient(to bottom, ${meta.photoBg.top} 0%, ${meta.photoBg.bottom} 100%)`;
+    }
+    const t = theme || {};
+    const dark = Boolean(t.dark);
+    if (t.liquid) {
+      const neutral = !dark && (t.bg === '#ffffff' || t.name === '珍珠');
+      if (dark) {
+        const c0 = t.bg || '#0b0e17';
+        const c1 = t.bg2 || '#131a2c';
+        return [
+          'radial-gradient(58vmax 58vmax at 12% 5%, rgba(122, 162, 247, 0.22), transparent 72%)',
+          'radial-gradient(44vmax 44vmax at 91% 12%, rgba(96, 120, 200, 0.16), transparent 72%)',
+          'radial-gradient(46vmax 46vmax at 18% 94%, rgba(70, 92, 160, 0.15), transparent 72%)',
+          `linear-gradient(to bottom right, ${c0} 0%, ${c1} 52%, #0a0d15 100%)`,
+        ].join(', ');
+      }
+      if (neutral) {
+        const c0 = t.bg || '#ffffff';
+        const c2 = t.bg2 || '#f1f1f4';
+        return [
+          'radial-gradient(58vmax 58vmax at 12% 5%, rgba(255, 255, 255, 0.92), transparent 72%)',
+          'radial-gradient(44vmax 44vmax at 91% 12%, rgba(228, 228, 234, 0.34), transparent 72%)',
+          `linear-gradient(to bottom right, ${c0} 0%, #fbfbfd 55%, ${c2} 100%)`,
+        ].join(', ');
+      }
+      return [
+        'radial-gradient(58vmax 58vmax at 12% 5%, rgba(255, 255, 255, 0.92), transparent 72%)',
+        'radial-gradient(44vmax 44vmax at 91% 12%, rgba(183, 219, 239, 0.36), transparent 72%)',
+        'linear-gradient(to bottom right, #fbfdff 0%, #eef5fa 34%, #dfeaf2 72%, #d5e1ea 100%)',
+      ].join(', ');
+    }
+    const bg = t.bg || '#f4f7fb';
+    const bg2 = t.bg2 || bg;
+    return `linear-gradient(to bottom right, ${bg} 0%, ${bg2} 100%)`;
+  }
+
+  function parseFrameThemeHeader(rawHeader) {
+    if (!rawHeader) return null;
+    try {
+      const parsed = JSON.parse(rawHeader.startsWith('{') ? rawHeader : decodeURIComponent(rawHeader));
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function canvasThemeSig(theme, meta) {
+    const t = theme || {};
+    const photo = meta && meta.hasBgImage && meta.photoBg ? `${meta.photoBg.top}|${meta.photoBg.bottom}` : '';
+    return `${t.name || ''}|${t.bg || ''}|${t.bg2 || ''}|${Boolean(t.dark)}|${Boolean(t.liquid)}|${photo}`;
+  }
 
   function escapeHtml(s) {
     return String(s || '')
@@ -607,6 +680,7 @@
       root.style.setProperty('--glass-strong', isDark ? 'rgba(22, 32, 54, 0.90)' : 'rgba(255, 255, 255, 0.90)');
       root.style.setProperty('--glass-border', isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.84)');
       root.style.setProperty('--shadow', isDark ? '0 24px 60px rgba(0, 0, 0, 0.44)' : '0 22px 54px rgba(15, 23, 42, 0.10)');
+      root.style.setProperty('--page-bg', buildCanvasFrameBackground(t, null));
       document.body.dataset.pattern = bgPattern || 'soft';
     }
     const imgKey = bgImage ? String(bgImage).slice(0, 64) + ':' + bgImage.length : '';
@@ -662,6 +736,9 @@
   }
 
   const canvasSlotUrl = { a: '', b: '' };
+  function getCanvasFrame(slot) {
+    return $(slot === 'a' ? '#canvas-frame-a' : '#canvas-frame-b');
+  }
   function setSlotImage(slot, url) {
     const img = $(slot === 'a' ? '#canvas-img-a' : '#canvas-img-b');
     const old = canvasSlotUrl[slot];
@@ -671,43 +748,140 @@
     return img;
   }
   function releaseCanvasSlots() {
+    clearTimeout(canvasCleanupTimer);
+    canvasReqSeq += 1;
     setSlotImage('a', '');
     setSlotImage('b', '');
-    $('#canvas-img-a').classList.remove('on');
-    $('#canvas-img-b').classList.remove('on');
+    ['a', 'b'].forEach(slot => {
+      const frame = getCanvasFrame(slot);
+      frame.classList.add('instant');
+      frame.classList.remove('on', 'under', 'top');
+    });
     lastCanvasVer = 0;
+    lastCanvasThemeKey = '';
+    targetCanvasVer = 0;
+    targetCanvasThemeKey = '';
   }
 
-  // Frames arrive as blobs: only the visible frame (plus one during the cross-fade) stays decoded,
-  // and old frames are released immediately instead of piling up in WebKit's image cache.
-  async function renderCanvasLayer() {
-    const ver = Number(state.canvasVer) || 0;
-    if (ver <= 0 || ver === lastCanvasVer) return;
-    lastCanvasVer = ver;
+  // Frames arrive as blobs: each .canvas-frame atomically binds the full-screen outer
+  // background gradient (for 16:10 / notched MacBook screens) with the 16:9 canvas image
+  // in the exact same GPU compositing layer so outer bands and inner proof cross-fade with 0ms skew.
+  async function renderCanvasLayer(requestedVer, requestedTheme, requestedMeta) {
+    const ver = Number(requestedVer !== undefined ? requestedVer : state.canvasVer) || 0;
+    if (ver <= 0) return;
+    const candidateTheme = requestedTheme || state.canvasTheme || null;
+    const candidateMeta = Object.assign({
+      bgPattern: state.canvasBgPattern || 'none',
+      hasBgImage: Boolean(state.canvasHasBgImage),
+      photoBg: state.canvasPhotoBg || null,
+    }, requestedMeta || {});
+    const candidateKey = canvasThemeSig(candidateTheme, candidateMeta);
+
+    // If the image version is already displayed and only fallback theme metadata arrived,
+    // update the active frame's outer background in place without re-fetching the blob.
+    if (ver === lastCanvasVer && ver === targetCanvasVer) {
+      if (candidateTheme && candidateKey !== lastCanvasThemeKey) {
+        lastCanvasThemeKey = candidateKey;
+        targetCanvasThemeKey = candidateKey;
+        const curFrame = getCanvasFrame(activeCanvasSlot);
+        curFrame.style.background = buildCanvasFrameBackground(candidateTheme, candidateMeta);
+        applyTheme(candidateTheme, candidateMeta.bgPattern, '');
+      }
+      return;
+    }
+    if (ver === targetCanvasVer && candidateKey === targetCanvasThemeKey) return;
+
+    targetCanvasVer = ver;
+    targetCanvasThemeKey = candidateKey;
+    const reqSeq = ++canvasReqSeq;
+
     let blob;
+    let headerMeta = null;
     try {
       const r = await fetch(`/desktop-live-canvas.png?v=${ver}`, { cache: 'no-store' });
-      if (!r.ok) return;
+      if (!r.ok) {
+        if (reqSeq === canvasReqSeq) { targetCanvasVer = lastCanvasVer; targetCanvasThemeKey = lastCanvasThemeKey; }
+        return;
+      }
+      headerMeta = parseFrameThemeHeader(r.headers.get('x-wordpaper-theme'));
       blob = await r.blob();
-    } catch { return; }
-    if (ver < lastCanvasVer) return; // a newer frame is already on its way
+    } catch {
+      if (reqSeq === canvasReqSeq) { targetCanvasVer = lastCanvasVer; targetCanvasThemeKey = lastCanvasThemeKey; }
+      return;
+    }
+    if (reqSeq !== canvasReqSeq) return;
+
+    const effectiveTheme = (headerMeta && headerMeta.theme) || candidateTheme || state.canvasTheme || null;
+    const effectiveMeta = headerMeta ? {
+      bgPattern: headerMeta.bgPattern || candidateMeta.bgPattern || 'none',
+      hasBgImage: Boolean(headerMeta.hasBgImage),
+      photoBg: headerMeta.photoBg || null,
+    } : candidateMeta;
+    const effectiveVer = Number(headerMeta && headerMeta.ver) || ver;
+
     const nextSlot = activeCanvasSlot === 'a' ? 'b' : 'a';
     const prevSlot = activeCanvasSlot;
-    const nextImg = setSlotImage(nextSlot, URL.createObjectURL(blob));
+    const blobUrl = URL.createObjectURL(blob);
+    const nextImg = setSlotImage(nextSlot, blobUrl);
     try { await nextImg.decode(); } catch {}
-    if (ver < lastCanvasVer) return;
-    const prevImg = $(prevSlot === 'a' ? '#canvas-img-a' : '#canvas-img-b');
+    if (reqSeq !== canvasReqSeq) {
+      if (canvasSlotUrl[nextSlot] === blobUrl) setSlotImage(nextSlot, '');
+      return;
+    }
+
+    clearTimeout(canvasCleanupTimer);
+    const nextFrame = getCanvasFrame(nextSlot);
+    const prevFrame = getCanvasFrame(prevSlot);
+    const prevVisible = prevFrame.classList.contains('on') && Boolean(canvasSlotUrl[prevSlot]);
     const now = Date.now();
-    const rapid = (now - lastCanvasSwapAt) < 280;
+    const rapid = !prevVisible || (now - lastCanvasSwapAt) < 140;
     lastCanvasSwapAt = now;
-    nextImg.classList.toggle('instant', rapid);
-    prevImg.classList.toggle('instant', rapid);
-    nextImg.classList.add('on');
-    prevImg.classList.remove('on');
+
+    const frameBg = buildCanvasFrameBackground(effectiveTheme, effectiveMeta);
+    state.canvasVer = Math.max(state.canvasVer, effectiveVer);
+    if (effectiveTheme) {
+      state.canvasTheme = effectiveTheme;
+      state.canvasBgPattern = effectiveMeta.bgPattern;
+      state.canvasHasBgImage = effectiveMeta.hasBgImage;
+      state.canvasPhotoBg = effectiveMeta.photoBg;
+    }
+    lastCanvasVer = effectiveVer;
+    lastCanvasThemeKey = canvasThemeSig(effectiveTheme, effectiveMeta);
+    targetCanvasVer = lastCanvasVer;
+    targetCanvasThemeKey = lastCanvasThemeKey;
+
+    // Prepare nextFrame with its matched outer background before revealing it.
+    nextFrame.style.background = frameBg;
+    if (rapid) {
+      nextFrame.classList.add('instant', 'on', 'top');
+      nextFrame.classList.remove('under');
+      prevFrame.classList.add('instant');
+      prevFrame.classList.remove('on', 'under', 'top');
+      activeCanvasSlot = nextSlot;
+      if (effectiveTheme) applyTheme(effectiveTheme, effectiveMeta.bgPattern, '');
+      setSlotImage(prevSlot, '');
+      return;
+    }
+
+    // Keep prevFrame 100% opaque underneath (z-index: 1) while nextFrame (z-index: 2)
+    // fades 0 -> 1 on top so total alpha stays 1.0 throughout with 0 html/body bleed-through.
+    prevFrame.classList.add('instant', 'on', 'under');
+    prevFrame.classList.remove('top');
+    nextFrame.classList.add('instant', 'top');
+    nextFrame.classList.remove('on', 'under');
+    void nextFrame.offsetWidth;
+    nextFrame.classList.remove('instant');
+    nextFrame.classList.add('on');
     activeCanvasSlot = nextSlot;
-    setTimeout(() => {
-      if (activeCanvasSlot === nextSlot && !prevImg.classList.contains('on')) setSlotImage(prevSlot, '');
-    }, rapid ? 30 : 320);
+    if (effectiveTheme) applyTheme(effectiveTheme, effectiveMeta.bgPattern, '');
+
+    canvasCleanupTimer = setTimeout(() => {
+      if (activeCanvasSlot === nextSlot) {
+        prevFrame.classList.add('instant');
+        prevFrame.classList.remove('on', 'under', 'top');
+        setSlotImage(prevSlot, '');
+      }
+    }, 200);
   }
 
   /* ---- PODCAST RENDER (event/250ms driven, ZERO 60fps rAF!) ---- */
@@ -1047,6 +1221,11 @@
       if (d.wordsData !== undefined) state.wordsData = d.wordsData;
       if (d.contentVer !== undefined) state.contentVer = Number(d.contentVer) || state.contentVer;
       if (d.canvasVer !== undefined) state.canvasVer = Number(d.canvasVer) || 0;
+      if (d.canvasTheme && typeof d.canvasTheme === 'object') state.canvasTheme = d.canvasTheme;
+      else if (d.theme && typeof d.theme === 'object' && !state.canvasTheme) state.canvasTheme = d.theme;
+      if (d.canvasBgPattern !== undefined) state.canvasBgPattern = d.canvasBgPattern || 'none';
+      if (d.canvasHasBgImage !== undefined) state.canvasHasBgImage = Boolean(d.canvasHasBgImage);
+      if (d.canvasPhotoBg !== undefined) state.canvasPhotoBg = d.canvasPhotoBg || null;
       state.fontScale = Number(d.fontScale) || 1;
       state.layoutOffsetX = Number(d.layoutOffsetX) || 0;
       state.layoutOffsetY = Number(d.layoutOffsetY) || 0;
@@ -1054,7 +1233,8 @@
       document.documentElement.style.setProperty('--pod-ox', `${state.layoutOffsetX}vw`);
       document.documentElement.style.setProperty('--pod-oy', `${state.layoutOffsetY}vh`);
 
-      applyTheme(d.theme, d.bgPattern, d.bgImage);
+      const useCanvas = (state.channel === 'words' || state.channel === 'novel') && Number(state.canvasVer) > 0;
+      applyTheme(useCanvas ? (state.canvasTheme || d.theme) : d.theme, d.bgPattern, useCanvas ? '' : d.bgImage);
       switchView(state.channel);
       syncPodTimer();
 
@@ -1062,7 +1242,11 @@
       if (state.channel === 'podcast') {
         renderPodcastFrame(prevKey !== nextKey);
       } else if (Number(state.canvasVer) > 0) {
-        renderCanvasLayer();
+        renderCanvasLayer(state.canvasVer, state.canvasTheme || d.theme, {
+          bgPattern: state.canvasBgPattern || d.bgPattern || 'none',
+          hasBgImage: state.canvasHasBgImage,
+          photoBg: state.canvasPhotoBg,
+        });
       } else if (state.channel === 'novel') {
         renderNovelView();
       } else if (state.channel === 'words') {
@@ -1082,11 +1266,23 @@
     es.addEventListener('live', (ev) => {
       try {
         const d = JSON.parse(ev.data || '{}');
-        if (d && d.channel && d.channel !== 'podcast' && d.canvasVer && state.channel === d.channel) {
+        if (d && (d.channel === 'words' || d.channel === 'novel') && Number(d.canvasVer) > 0) {
+          const channelChanged = state.channel !== d.channel;
+          state.channel = d.channel;
           state.canvasVer = Number(d.canvasVer) || state.canvasVer;
+          if (d.theme && typeof d.theme === 'object') {
+            state.canvasTheme = d.theme;
+            if (d.bgPattern !== undefined) state.canvasBgPattern = d.bgPattern || 'none';
+            if (d.hasBgImage !== undefined) state.canvasHasBgImage = Boolean(d.hasBgImage);
+            if (d.photoBg !== undefined) state.canvasPhotoBg = d.photoBg || null;
+          }
           switchView(state.channel);
-          renderCanvasLayer();
-          return;
+          renderCanvasLayer(state.canvasVer, d.theme || state.canvasTheme, {
+            bgPattern: d.bgPattern !== undefined ? d.bgPattern : state.canvasBgPattern,
+            hasBgImage: d.hasBgImage !== undefined ? Boolean(d.hasBgImage) : state.canvasHasBgImage,
+            photoBg: d.photoBg !== undefined ? d.photoBg : state.canvasPhotoBg,
+          });
+          if (!channelChanged && (d.theme || state.canvasTheme)) return;
         }
       } catch {}
       pollState();

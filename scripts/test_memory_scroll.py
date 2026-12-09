@@ -77,7 +77,7 @@ def main():
                             for width, height in VIEWPORTS:
                                 label = f"{theme} {width}×{height}"
                                 page.set_viewport_size({"width": width, "height": height})
-                                page.evaluate("""() => {
+                                page.evaluate("""async () => {
                                   const library = Store.getSettings().library;
                                   const now = Date.now();
                                   const words = {};
@@ -89,6 +89,7 @@ def main():
                                       learnedCount: 1, reviewCount: i < 88 ? 0 : 8, events: []};
                                   }
                                   Store.saveReview({[library]: {cursor: 0, groups: {}, words}});
+                                  await Store.flush();
                                   const modal = document.querySelector('#memory-modal');
                                   if (window.memoryAnimationListener) {
                                     modal.removeEventListener('animationstart', window.memoryAnimationListener);

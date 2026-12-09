@@ -4897,8 +4897,87 @@ const podcastLiveState = {
   novelData: null,
   wordsData: null,
 };
-const liveCanvasFrame = { buf: null, mime: 'image/png', ver: 0 };
+const liveCanvasFrame = {
+  buf: null,
+  mime: 'image/png',
+  ver: 0,
+  theme: null,
+  themeExplicit: false,
+  bgPattern: 'none',
+  hasBgImage: false,
+  photoBg: null,
+};
 const liveSseClients = new Set();
+
+function safeCssColor(val) {
+  const s = String(val || '').trim();
+  if (/^#[0-9a-fA-F]{3,8}$/.test(s)) return s;
+  if (/^rgba?\(\s*[0-9]{1,3}\s*,\s*[0-9]{1,3}\s*,\s*[0-9]{1,3}(?:\s*,\s*(?:0|1|0?\.[0-9]+))?\s*\)$/.test(s)) return s;
+  return '';
+}
+
+function sanitizeLiveThemeObject(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const bg = safeCssColor(raw.bg);
+  if (!bg) return null;
+  return {
+    key: String(raw.key || '').slice(0, 32),
+    name: String(raw.name || '').slice(0, 32),
+    bg,
+    bg2: safeCssColor(raw.bg2) || bg,
+    ink: safeCssColor(raw.ink),
+    sub: safeCssColor(raw.sub),
+    accent: safeCssColor(raw.accent),
+    accentSoft: safeCssColor(raw.accentSoft),
+    line: safeCssColor(raw.line),
+    patternInk: safeCssColor(raw.patternInk),
+    dark: Boolean(raw.dark),
+    liquid: Boolean(raw.liquid),
+  };
+}
+
+function parseLiveCanvasThemeHeader(rawHeader) {
+  if (!rawHeader) return null;
+  const str = Array.isArray(rawHeader) ? rawHeader[0] : String(rawHeader);
+  if (!str || str.length > 4096) return null;
+  let parsed = null;
+  try {
+    parsed = JSON.parse(str.startsWith('{') ? str : decodeURIComponent(str));
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  const themeCandidate = parsed.theme && typeof parsed.theme === 'object' ? parsed.theme : parsed;
+  const theme = sanitizeLiveThemeObject(themeCandidate);
+  if (!theme) return null;
+  let photoBg = null;
+  if (parsed.photoBg && typeof parsed.photoBg === 'object') {
+    const top = safeCssColor(parsed.photoBg.top);
+    const bottom = safeCssColor(parsed.photoBg.bottom);
+    if (top && bottom) photoBg = { top, bottom };
+  }
+  return {
+    channel: ['words', 'novel'].includes(parsed.channel) ? parsed.channel : '',
+    bgPattern: String(parsed.bgPattern || 'none').slice(0, 24),
+    hasBgImage: Boolean(parsed.hasBgImage),
+    photoBg,
+    theme,
+  };
+}
+
+function encodeLiveCanvasThemeHeader(frame) {
+  try {
+    return encodeURIComponent(JSON.stringify({
+      ver: frame.ver,
+      theme: frame.theme,
+      bgPattern: frame.bgPattern || 'none',
+      hasBgImage: Boolean(frame.hasBgImage),
+      photoBg: frame.photoBg || null,
+    }));
+  } catch {
+    return '';
+  }
+}
 
 function broadcastLiveEvent(eventName, payload) {
   if (!liveSseClients.size) return;
@@ -5038,7 +5117,7 @@ function run(){
     var arr = $.NSScreen.screens;
     var n = arr ? arr.count : 0;
     if (n <= 0) return;
-    var urlObj = $.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/desktop-live-wallpaper.html');
+    var urlObj = $.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/desktop-live-wallpaper.html?v=' + encodeURIComponent(M.ownerPid));
     for (var i = 0; i < n; i++) {
       var scr = arr.objectAtIndex(i).frame;
       var win = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer(
@@ -7373,7 +7452,7 @@ function serveStatic(req, res, pathname) {
   if (!allowedExt.includes(ext)) { res.writeHead(404); res.end('Not Found'); return; }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); res.end('Not Found'); return; }
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': direct ? 'no-store' : 'no-cache' });
     if (req.method === 'HEAD') res.end(); else res.end(data);
   });
 }
@@ -8566,19 +8645,53 @@ const server = http.createServer((req, res) => {
     return readBody(req, body => {
       if (!body || !body.length) { res.writeHead(400); return res.end(JSON.stringify({ ok: false })); }
       const rawCt = String(req.headers['content-type'] || 'image/png');
+      const parsedMeta = parseLiveCanvasThemeHeader(req.headers['x-wordpaper-theme']);
       liveCanvasFrame.buf = body;
       liveCanvasFrame.mime = /^image\/(png|jpeg|webp)/i.test(rawCt) ? rawCt.split(';')[0] : 'image/png';
       liveCanvasFrame.ver += 1;
+      if (parsedMeta && parsedMeta.theme) {
+        liveCanvasFrame.theme = parsedMeta.theme;
+        liveCanvasFrame.themeExplicit = true;
+        liveCanvasFrame.bgPattern = parsedMeta.bgPattern || podcastLiveState.bgPattern || 'none';
+        liveCanvasFrame.hasBgImage = Boolean(parsedMeta.hasBgImage);
+        liveCanvasFrame.photoBg = parsedMeta.photoBg || null;
+        podcastLiveState.theme = parsedMeta.theme;
+        if (parsedMeta.bgPattern) podcastLiveState.bgPattern = parsedMeta.bgPattern;
+        if (parsedMeta.channel) podcastLiveState.channel = parsedMeta.channel;
+      } else {
+        liveCanvasFrame.theme = podcastLiveState.theme || null;
+        liveCanvasFrame.themeExplicit = false;
+        liveCanvasFrame.bgPattern = podcastLiveState.bgPattern || 'none';
+        liveCanvasFrame.hasBgImage = Boolean(podcastLiveState.bgImage);
+        liveCanvasFrame.photoBg = null;
+      }
       podcastLiveState.canvasVer = liveCanvasFrame.ver;
       if (podcastLiveState.active && podcastLiveState.desktopWallpaper) startLiveWallpaperWindow();
-      broadcastLiveEvent('live', { channel: podcastLiveState.channel, canvasVer: liveCanvasFrame.ver });
+      broadcastLiveEvent('live', {
+        channel: podcastLiveState.channel,
+        canvasVer: liveCanvasFrame.ver,
+        theme: liveCanvasFrame.theme,
+        bgPattern: liveCanvasFrame.bgPattern,
+        hasBgImage: liveCanvasFrame.hasBgImage,
+        photoBg: liveCanvasFrame.photoBg,
+      });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, canvasVer: liveCanvasFrame.ver }));
     });
   }
   if (url === '/desktop-live-canvas.png') {
     if (!liveCanvasFrame.buf) { res.writeHead(404); return res.end(); }
-    res.writeHead(200, { 'Content-Type': liveCanvasFrame.mime || 'image/png', 'Cache-Control': 'no-store', 'Content-Length': liveCanvasFrame.buf.length });
+    const headers = {
+      'Content-Type': liveCanvasFrame.mime || 'image/png',
+      'Cache-Control': 'no-store',
+      'Content-Length': liveCanvasFrame.buf.length,
+      'X-WordPaper-Canvas-Ver': String(liveCanvasFrame.ver),
+    };
+    if (liveCanvasFrame.theme) {
+      const encoded = encodeLiveCanvasThemeHeader(liveCanvasFrame);
+      if (encoded) headers['X-WordPaper-Theme'] = encoded;
+    }
+    res.writeHead(200, headers);
     return res.end(liveCanvasFrame.buf);
   }
   // 实时播客桌面壁纸 + 派大星听播客专属态同步通道
@@ -8644,12 +8757,22 @@ const server = http.createServer((req, res) => {
         try { fs.unlinkSync(PET_CLOSED_PATH); } catch {}
         startPet();
       }
+      if (podcastLiveState.channel !== 'podcast' && liveCanvasFrame.ver > 0 && !liveCanvasFrame.themeExplicit && podcastLiveState.theme) {
+        liveCanvasFrame.theme = podcastLiveState.theme;
+        liveCanvasFrame.bgPattern = podcastLiveState.bgPattern || 'none';
+        liveCanvasFrame.hasBgImage = Boolean(podcastLiveState.bgImage);
+      }
+      const sseCanvasMode = podcastLiveState.channel !== 'podcast' && liveCanvasFrame.ver > 0;
       broadcastLiveEvent('live', {
         channel: podcastLiveState.channel,
         playing: podcastLiveState.playing,
         cuesVer: podcastLiveState.cuesVer,
         contentVer: podcastLiveState.contentVer,
         canvasVer: podcastLiveState.canvasVer,
+        theme: sseCanvasMode ? (liveCanvasFrame.theme || podcastLiveState.theme) : podcastLiveState.theme,
+        bgPattern: sseCanvasMode ? (liveCanvasFrame.bgPattern || podcastLiveState.bgPattern) : podcastLiveState.bgPattern,
+        hasBgImage: sseCanvasMode ? liveCanvasFrame.hasBgImage : Boolean(podcastLiveState.bgImage),
+        photoBg: sseCanvasMode ? liveCanvasFrame.photoBg : null,
       });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({
@@ -8704,6 +8827,10 @@ const server = http.createServer((req, res) => {
       cuesVer: podcastLiveState.cuesVer,
       contentVer: podcastLiveState.contentVer,
       canvasVer: podcastLiveState.canvasVer || 0,
+      canvasTheme: liveCanvasFrame.theme || podcastLiveState.theme || null,
+      canvasBgPattern: liveCanvasFrame.bgPattern || podcastLiveState.bgPattern || 'none',
+      canvasHasBgImage: liveCanvasFrame.themeExplicit ? liveCanvasFrame.hasBgImage : Boolean(podcastLiveState.bgImage),
+      canvasPhotoBg: liveCanvasFrame.photoBg || null,
     };
     if (clientVer !== podcastLiveState.cuesVer) {
       out.cues = podcastLiveState.cues;
@@ -8740,12 +8867,22 @@ const server = http.createServer((req, res) => {
       podcastActionSeq += 1;
       podcastActionCmd = act;
       broadcastLiveEvent('podcast-action', { seq: podcastActionSeq, action: act, playing: podcastLiveState.playing });
+      if (podcastLiveState.channel !== 'podcast' && liveCanvasFrame.ver > 0 && !liveCanvasFrame.themeExplicit && podcastLiveState.theme) {
+        liveCanvasFrame.theme = podcastLiveState.theme;
+        liveCanvasFrame.bgPattern = podcastLiveState.bgPattern || 'none';
+        liveCanvasFrame.hasBgImage = Boolean(podcastLiveState.bgImage);
+      }
+      const sseCanvasMode = podcastLiveState.channel !== 'podcast' && liveCanvasFrame.ver > 0;
       broadcastLiveEvent('live', {
         channel: podcastLiveState.channel,
         playing: podcastLiveState.playing,
         cuesVer: podcastLiveState.cuesVer,
         contentVer: podcastLiveState.contentVer,
         canvasVer: podcastLiveState.canvasVer,
+        theme: sseCanvasMode ? (liveCanvasFrame.theme || podcastLiveState.theme) : podcastLiveState.theme,
+        bgPattern: sseCanvasMode ? (liveCanvasFrame.bgPattern || podcastLiveState.bgPattern) : podcastLiveState.bgPattern,
+        hasBgImage: sseCanvasMode ? liveCanvasFrame.hasBgImage : Boolean(podcastLiveState.bgImage),
+        photoBg: sseCanvasMode ? liveCanvasFrame.photoBg : null,
       });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, seq: podcastActionSeq, action: act }));

@@ -82,6 +82,7 @@ jobs:
           node scripts/test_media_channels.js
           node scripts/test_pet_studio.js
           node scripts/test_patrick_reminders.js
+          npm run test:motion
 
       - name: Cache bundled speech runtimes
         uses: actions/cache@v4

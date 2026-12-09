@@ -3,6 +3,15 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.4] - 2026-12-09
+
+### MacBook 16:10 刘海屏实时桌面壁纸外圈与画布双缓冲原子同步修复
+
+- **根治 16:10 屏幕实时壁纸上下外圈滞留旧主题色（SSE 短路修复）**：修复 `companion.js` 在 `/desktop-live-canvas.php` 与 `/desktop-live-podcast.php` 广播 SSE `live` 事件时未携带帧绑定 `theme`，以及 `desktop-live-wallpaper.html` 收到 `canvasVer` 后提前 `return` 跳过主题更新，导致 MacBook Pro（`1800×1169` / `3024×1964` `16:10.4` 刘海屏）上下 `78.25pt` 外圈背景滞后最多 12 秒才变色的问题。
+- **双缓冲 `.canvas-frame` 原子合成层与 1:1 帧主题强绑定**：`desktop-live-wallpaper.html` 将 `#view-canvas` 升级为双缓冲 `.canvas-frame` 容器，把 `100vw×100vh` 全屏外圈渐变（与 `js/render.js` `drawLiquidBackground` 的 `珍珠` / `墨璃` / `玻璃` / 经典配色及自定义背景照片边缘色严格对齐）和 `16:9` `object-fit: contain` 画布合为同一 GPU 合成层，在 `await nextImg.decode()` 后同帧原子交叉淡入（`160ms`，底层保持不透明零透底、零两段式撕裂）；`pushLiveCanvasBinary` 与 `server.js` / `companion.js` 通过 `X-WordPaper-Theme` 将每帧图像与外圈主题严格绑定，彻底消除乱序竞态。
+- **主窗口与实时桌面壁纸同频并行切换**：`js/app.js` 在 `startViewTransition` 的 `transition.ready`（截帧完成瞬间 ~`30ms`）立即无延迟推送内存级实时桌面壁纸帧，使桌面壁纸与主窗口 `220ms` 溶解同频切换，同时继续将写盘 `saveSettings()` 与 4K `pet-sync.php` 延后至 `transition.finished` 之后。
+- **`v2.7.1–v2.7.3` 用户应用内 `CDHash` 无损热更新直达**：保持 `scripts/native_app.m` 与 `scripts/macos-launcher.sh` 不变，应用内「一键更新」直走 Mode A 包外 `payload/` 热更新，100% 保留已授予的 macOS TCC「完全磁盘访问权限」。
+
 ## [2.7.3] - 2026-12-09
 
 ### Retina 界面主题切换（Liquid ↔ 暗夜）原子化同步与丝滑性能优化
