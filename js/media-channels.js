@@ -34,10 +34,26 @@
   let pickerTtmlWatchTimer = null;
   let lastPodcastSyncMeta = null;
   let podcastSyncOffset = 0;     // ttmlTime = audio.currentTime + podcastSyncOffset (auto-computed via Apple ShazamKit!)
+  let podcastAlignedOnce = false;
   let podcastAdBreak = false;
+  let podcastAdSkipping = false;
+  let podcastAdSkipNotice = '';
+  let podcastAdSkipNoticeTimer = null;
+  let upcomingAdBreak = null;    // { podcastId, adStart, adEnd, adDuration, offsetBefore, offsetAfter, resumeTtml }
+  let upcomingAdSkipTimer = null;
+  let podcastAdScanBusy = false;
+  let podcastLastAdScanAt = 0;
+  let podcastLastAdScanPos = -1;
+  let podcastLastAutoSkipFailAt = 0;
+  let podcastLastAutoSkipFailPos = -1;
+  let recentSkippedAdWindows = []; // [{ adStart, adEnd, skippedAt }]
+  let suppressedAdWindows = [];    // [{ adStart, adEnd }] when user manually seeks back into a skipped ad
+  let programmaticSeekUntil = 0;
   let podcastAlignBusy = false;
   let podcastAlignQueued = false;
   let podcastLastAlignAt = 0;
+  let lastPodcastVocabFilterSig = '';
+  let podcastVocabRematchBusy = false;
   let desktopSse = null;
   let desktopSseTimer = 0;
   let companionReady = false;
@@ -99,6 +115,330 @@
       (item.forms || []).forEach(f => { if (f) set[String(f).toLowerCase()] = item; });
     }
     return set;
+  }
+
+  /* ---------------- Podcast Preferences & Real-Time Vocab Filtering ---------------- */
+  const DEFAULT_PODCAST_PREFS = {
+    autoSkipAd: true,
+    showVocabPanel: true,
+    vocabPanelPosition: 'right',
+    vocabFilterStates: ['unlearned', 'learning'],
+    excludeBasicWords: true,
+    ignoredVocabWords: [],
+    pinnedVocabWords: [],
+  };
+
+  function normalizeWordList(arr) {
+    if (!Array.isArray(arr)) return [];
+    return Array.from(new Set(arr.map(w => String(w || '').trim().toLowerCase()).filter(Boolean)));
+  }
+
+  function getPodcastPrefs() {
+    let raw = null;
+    try {
+      raw = (appBridge && appBridge.getPodcastPrefs && appBridge.getPodcastPrefs())
+        || (window.Store && window.Store.getSettings && window.Store.getSettings().podcastPrefs)
+        || null;
+    } catch {}
+    const pp = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+    return {
+      autoSkipAd: pp.autoSkipAd !== undefined ? Boolean(pp.autoSkipAd) : DEFAULT_PODCAST_PREFS.autoSkipAd,
+      showVocabPanel: pp.showVocabPanel !== undefined ? Boolean(pp.showVocabPanel) : DEFAULT_PODCAST_PREFS.showVocabPanel,
+      vocabPanelPosition: ['right', 'left', 'bottom'].includes(pp.vocabPanelPosition)
+        ? pp.vocabPanelPosition
+        : DEFAULT_PODCAST_PREFS.vocabPanelPosition,
+      vocabFilterStates: Array.isArray(pp.vocabFilterStates)
+        ? pp.vocabFilterStates.filter(x => ['unlearned', 'learning', 'mastered'].includes(x))
+        : DEFAULT_PODCAST_PREFS.vocabFilterStates.slice(),
+      excludeBasicWords: pp.excludeBasicWords !== undefined ? Boolean(pp.excludeBasicWords) : DEFAULT_PODCAST_PREFS.excludeBasicWords,
+      ignoredVocabWords: normalizeWordList(pp.ignoredVocabWords),
+      pinnedVocabWords: normalizeWordList(pp.pinnedVocabWords),
+    };
+  }
+
+  function savePodcastPrefs(patch) {
+    if (!patch || typeof patch !== 'object') return;
+    if (appBridge && appBridge.savePodcastPrefs) {
+      appBridge.savePodcastPrefs(patch);
+      return;
+    }
+    try {
+      if (window.Store && window.Store.getSettings && window.Store.saveSettings) {
+        const s = window.Store.getSettings();
+        s.podcastPrefs = Object.assign({}, getPodcastPrefs(), patch);
+        window.Store.saveSettings(s);
+      }
+    } catch {}
+  }
+
+  function buildVocabFilterLabel(prefs) {
+    const p = prefs || getPodcastPrefs();
+    const states = Array.isArray(p.vocabFilterStates) ? p.vocabFilterStates : [];
+    const names = [];
+    if (states.includes('learning')) names.push('正在记忆');
+    if (states.includes('unlearned')) names.push('未背过');
+    if (states.includes('mastered')) names.push('已记住');
+    if (!names.length) {
+      return (p.pinnedVocabWords && p.pinnedVocabWords.length) ? '仅置顶' : '已全过滤';
+    }
+    if (names.length === 3) {
+      return p.excludeBasicWords ? '去基础词' : '';
+    }
+    return names.join('·');
+  }
+
+  function buildLearningStateIndex(libraryId) {
+    const lib = libraryId || currentVocabLibrary();
+    const knownWords = new Set();
+    const learningWords = new Set();
+    const masteredWords = new Set();
+    try {
+      const known = window.Store && window.Store.getKnownWords && window.Store.getKnownWords(lib);
+      if (known && typeof known.forEach === 'function') {
+        known.forEach((key) => {
+          const head = String(key || '').split('\u0000')[0].split('|')[0].trim().toLowerCase();
+          if (head) knownWords.add(head);
+        });
+      }
+    } catch {}
+    try {
+      const rev = window.Review;
+      if (rev && typeof rev.getLib === 'function') {
+        const maxStage = (Array.isArray(rev.INTERVALS_MIN) && rev.INTERVALS_MIN.length) || 8;
+        const L = rev.getLib(lib);
+        const wordsMap = (L && L.words && typeof L.words === 'object') ? L.words : {};
+        Object.keys(wordsMap).forEach((key) => {
+          const rec = wordsMap[key];
+          if (!rec) return;
+          const w = String((rec.word && rec.word.word) || key.split('|')[0] || '').trim().toLowerCase();
+          if (!w) return;
+          const stage = Number(rec.stage) || 0;
+          if (stage >= maxStage) masteredWords.add(w);
+          else learningWords.add(w);
+        });
+      }
+    } catch {}
+    return { knownWords, learningWords, masteredWords };
+  }
+
+  const VOCAB_STATE_RANK = { learning: 0, unlearned: 1, mastered: 2 };
+
+  function compareVocabEntries(a, b) {
+    if (Boolean(a.isPinned) !== Boolean(b.isPinned)) return a.isPinned ? -1 : 1;
+    const ra = VOCAB_STATE_RANK[a.learningState] ?? 1;
+    const rb = VOCAB_STATE_RANK[b.learningState] ?? 1;
+    if (ra !== rb) return ra - rb;
+    const dc = (Number(b.count) || 0) - (Number(a.count) || 0);
+    if (dc !== 0) return dc;
+    return String(a.word || '').localeCompare(String(b.word || ''));
+  }
+
+  function filterVocabMatches(vocabMatch, libraryId, prefs) {
+    const rawMatches = Array.isArray(vocabMatch && vocabMatch.matches) ? vocabMatch.matches : [];
+    const p = prefs || getPodcastPrefs();
+    const pinnedSet = new Set(normalizeWordList(p.pinnedVocabWords));
+    const ignoredSet = new Set(normalizeWordList(p.ignoredVocabWords));
+    const allowedStates = new Set(Array.isArray(p.vocabFilterStates) ? p.vocabFilterStates : DEFAULT_PODCAST_PREFS.vocabFilterStates);
+    const excludeBasic = p.excludeBasicWords !== undefined ? Boolean(p.excludeBasicWords) : true;
+    const idx = buildLearningStateIndex(libraryId || currentVocabLibrary());
+
+    const annotated = [];
+    for (const item of rawMatches) {
+      if (!item || !item.word) continue;
+      const lower = String(item.word).trim().toLowerCase();
+      if (!lower) continue;
+      let learningState = 'unlearned';
+      if (idx.knownWords.has(lower)) learningState = 'mastered';
+      else if (idx.learningWords.has(lower)) learningState = 'learning';
+      else if (idx.masteredWords.has(lower)) learningState = 'mastered';
+
+      const isPinned = pinnedSet.has(lower);
+      const isIgnored = ignoredSet.has(lower);
+      const isBasic = Boolean(item.isBasic);
+      let included = true;
+      if (!isPinned) {
+        if (isIgnored) included = false;
+        else if (excludeBasic && isBasic) included = false;
+        else if (!allowedStates.has(learningState)) included = false;
+      }
+      annotated.push(Object.assign({}, item, {
+        learningState,
+        isBasic,
+        isPinned,
+        isIgnored,
+        included,
+      }));
+    }
+
+    const filtered = annotated.filter(x => x.included).sort(compareVocabEntries);
+    const allSorted = annotated.slice().sort((a, b) => {
+      if (a.included !== b.included) return a.included ? -1 : 1;
+      return compareVocabEntries(a, b);
+    });
+    const totalHits = filtered.reduce((sum, x) => sum + (Number(x.count) || 1), 0);
+    const rawTotalHits = Number(vocabMatch && vocabMatch.totalHits)
+      || annotated.reduce((sum, x) => sum + (Number(x.count) || 1), 0);
+
+    return {
+      totalHits,
+      uniqueCount: filtered.length,
+      rawUniqueCount: annotated.length,
+      rawTotalHits,
+      matches: filtered,
+      allMatches: allSorted,
+    };
+  }
+
+  function getFilteredPodcastVocab(prefs) {
+    return filterVocabMatches(activePodcastVocab, currentVocabLibrary(), prefs || getPodcastPrefs());
+  }
+
+  function computePodcastVocabFilterSig(prefs, filtered) {
+    const p = prefs || getPodcastPrefs();
+    const f = filtered || getFilteredPodcastVocab(p);
+    const lib = currentVocabLibrary();
+    const wordsSig = f.matches.map(m => `${m.word}:${m.learningState}:${m.isPinned ? 1 : 0}`).join(',');
+    return `${activePodcast ? activePodcast.id : ''}|${lib}|${p.showVocabPanel ? 1 : 0}|${p.vocabPanelPosition}|${p.vocabFilterStates.join(',')}|${p.excludeBasicWords ? 1 : 0}|${wordsSig}`;
+  }
+
+  function needsBasicWordAnnotation(vocabMatch) {
+    const list = (vocabMatch && Array.isArray(vocabMatch.matches)) ? vocabMatch.matches : [];
+    return list.length > 0 && list.some(m => m && typeof m.isBasic !== 'boolean');
+  }
+
+  function syncPodcastPrefsUI() {
+    const prefs = getPodcastPrefs();
+    const autoSkipEl = $('#chk-podcast-auto-skip-ad');
+    if (autoSkipEl) autoSkipEl.checked = Boolean(prefs.autoSkipAd);
+    const showVocabEl = $('#chk-podcast-show-vocab');
+    if (showVocabEl) showVocabEl.checked = Boolean(prefs.showVocabPanel);
+    const posEl = $('#sel-podcast-vocab-pos');
+    if (posEl) {
+      posEl.value = prefs.vocabPanelPosition;
+      posEl.disabled = !prefs.showVocabPanel;
+    }
+    const filterBody = $('#podcast-vocab-filter-body');
+    if (filterBody) {
+      filterBody.hidden = !prefs.showVocabPanel;
+      filterBody.style.display = prefs.showVocabPanel ? '' : 'none';
+    }
+    $$('#podcast-vocab-config input[data-vocab-state]').forEach((chk) => {
+      const st = chk.dataset.vocabState;
+      chk.checked = prefs.vocabFilterStates.includes(st);
+    });
+    const basicEl = $('#chk-podcast-exclude-basic');
+    if (basicEl) basicEl.checked = Boolean(prefs.excludeBasicWords);
+  }
+
+  function updatePodcastVocabHitsButton(filtered) {
+    const hitBtn = $('#btn-podcast-vocab-hits');
+    if (!hitBtn) return;
+    const f = filtered || getFilteredPodcastVocab();
+    const rawCount = f.rawUniqueCount || 0;
+    const activeCount = f.uniqueCount || 0;
+    if (rawCount > 0 && activeCount !== rawCount) {
+      hitBtn.textContent = `词书命中 ${activeCount}/${rawCount}`;
+      hitBtn.title = `原命中 ${rawCount} 词，按当前筛选实时捕捉 ${activeCount} 词（点击管理逐词置顶或屏蔽）`;
+    } else {
+      hitBtn.textContent = `词书命中 ${activeCount}`;
+      hitBtn.title = `当前实时捕捉 ${activeCount} 个词书词汇（点击管理逐词置顶或屏蔽）`;
+    }
+  }
+
+  function applyPodcastVocabPrefsChange({ refreshModal = false } = {}) {
+    syncPodcastPrefsUI();
+    const prefs = getPodcastPrefs();
+    const filtered = getFilteredPodcastVocab(prefs);
+    lastPodcastVocabFilterSig = computePodcastVocabFilterSig(prefs, filtered);
+    if (activePodcast) {
+      renderPodcastDeck();
+      if (activeChannel === 'podcast') notifyWallpaperUpdate(false, true);
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+    }
+    const modal = $('#media-vocab-modal');
+    if (refreshModal && modal && !modal.hidden && currentVocabModalData) {
+      renderVocabModalBody();
+    }
+  }
+
+  async function rematchActivePodcastVocab(lib, { silent = true } = {}) {
+    if (!activePodcast || !activePodcastCues.length || podcastVocabRematchBusy) return false;
+    const podId = activePodcast.id;
+    const targetLib = lib || currentVocabLibrary();
+    podcastVocabRematchBusy = true;
+    try {
+      const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/match-vocab`, {
+        method: 'POST',
+        body: { vocabLibrary: targetLib },
+      });
+      if (!activePodcast || activePodcast.id !== podId) return false;
+      if (res && res.podcast) activePodcast = res.podcast;
+      if (res && res.vocabMatch) activePodcastVocab = res.vocabMatch;
+      const listIdx = podcastList.findIndex(x => x && x.id === podId);
+      if (listIdx >= 0 && res && res.podcast) podcastList[listIdx] = res.podcast;
+      if (currentVocabModalData && currentVocabModalData.sourceTitle === activePodcast.title) {
+        currentVocabModalData.vocabMatch = activePodcastVocab;
+      }
+      renderPodcastList();
+      applyPodcastVocabPrefsChange({ refreshModal: true });
+      return true;
+    } catch (err) {
+      if (!silent) toast(err.message || '重新匹配词书失败');
+      return false;
+    } finally {
+      podcastVocabRematchBusy = false;
+    }
+  }
+
+  async function rematchActiveNovelVocab(lib) {
+    if (!activeNovel) return false;
+    const novelId = activeNovel.id;
+    const targetLib = lib || currentVocabLibrary();
+    try {
+      const res = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}/match-vocab`, {
+        method: 'POST',
+        body: { vocabLibrary: targetLib },
+      });
+      if (!activeNovel || activeNovel.id !== novelId) return false;
+      if (res && res.novel) activeNovel = res.novel;
+      if (res && res.vocabMatch) activeNovelVocab = res.vocabMatch;
+      renderNovelShelf();
+      renderNovelDeck();
+      if (activeChannel === 'novel') notifyWallpaperUpdate(false, true);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function onLibraryChanged(lib) {
+    const nextLib = lib || currentVocabLibrary();
+    const tasks = [];
+    if (activePodcast && activePodcastCues.length) {
+      tasks.push(rematchActivePodcastVocab(nextLib, { silent: true }));
+    }
+    if (activeNovel) {
+      tasks.push(rematchActiveNovelVocab(nextLib));
+    }
+    if (tasks.length) await Promise.all(tasks);
+  }
+
+  function onLearningStateChanged() {
+    const modal = $('#media-vocab-modal');
+    const modalOpen = Boolean(modal && !modal.hidden && currentVocabModalData);
+    if (!activePodcast && !modalOpen) return;
+    const prefs = getPodcastPrefs();
+    const filtered = getFilteredPodcastVocab(prefs);
+    const sig = computePodcastVocabFilterSig(prefs, filtered);
+    if (activePodcast && sig !== lastPodcastVocabFilterSig) {
+      lastPodcastVocabFilterSig = sig;
+      renderPodcastDeck();
+      if (activeChannel === 'podcast') notifyWallpaperUpdate(false, true);
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+    }
+    if (modalOpen) {
+      renderVocabModalBody();
+    }
   }
 
   /* Render interactive clickable text with target vocabulary highlighted. */
@@ -231,6 +571,17 @@
     if (activeChannel === 'podcast' && activePodcast) {
       const cue = activePodcastCues[Math.max(0, activeCueIndex)] || activePodcastCues[0] || null;
       const lines = resolveCueDisplay(cue, activePodcast);
+      const prefs = getPodcastPrefs();
+      const filtered = getFilteredPodcastVocab(prefs);
+      const style = (appBridge && appBridge.getWallpaperStyle && appBridge.getWallpaperStyle()) || {};
+      const nearbyTexts = [];
+      if (activePodcastCues.length) {
+        const baseIdx = Math.max(0, activeCueIndex);
+        for (let d = -2; d <= 4; d++) {
+          const c = activePodcastCues[baseIdx + d];
+          if (c && c.text) nearbyTexts.push(c.text);
+        }
+      }
       return {
         page: 'podcast',
         podcast: {
@@ -239,7 +590,16 @@
           timeLabel: cue ? fmtTime(cue.startSec) : '',
           primary: lines.primary || activePodcast.title,
           secondary: lines.secondary || (activePodcastCues.length ? '' : '点击左侧「✨ 抓 Apple 字幕」或「导入字幕」开启同步字幕'),
-          vocabMatches: (activePodcastVocab && activePodcastVocab.matches) || [],
+          currentText: cue ? (cue.text || '') : '',
+          nearbyTexts,
+          vocabMatches: filtered.matches,
+          vocabLibraryLabel: style.vocabLibraryLabel || '词书',
+          showVocabPanel: Boolean(prefs.showVocabPanel),
+          vocabPanelPosition: prefs.vocabPanelPosition,
+          vocabFilterLabel: buildVocabFilterLabel(prefs),
+          adBreak: Boolean(podcastAdBreak),
+          adSkipping: Boolean(podcastAdSkipping),
+          adSkipNotice: String(podcastAdSkipNotice || ''),
         },
         metaLabel: `播客 · ${activePodcast.title}`,
       };
@@ -262,51 +622,143 @@
   }
 
   /* ---------------- Shared Vocab Hit Alert Modal ---------------- */
-  function openVocabModal(sourceTitle, vocabMatch) {
-    const modal = $('#media-vocab-modal');
-    if (!modal) return;
-    currentVocabModalData = { sourceTitle, vocabMatch };
-    const matches = (vocabMatch && vocabMatch.matches) || [];
-    $('#media-vocab-title').textContent = `《${sourceTitle}》词书命中提醒`;
-    $('#media-vocab-summary').textContent = matches.length
-      ? `在当前目标词书中发现 ${vocabMatch.uniqueCount} 个重点单词（共出现 ${vocabMatch.totalHits} 次），已自动在壁纸与派大星字幕中特别高亮标注。`
-      : '暂未在当前目标词书中匹配到词汇（可先翻译成目标学习语言或切换目标词书后再匹配）。';
+  function toggleVocabWordIgnore(word) {
+    const w = String(word || '').trim().toLowerCase();
+    if (!w) return;
+    const prefs = getPodcastPrefs();
+    const isIgnored = prefs.ignoredVocabWords.includes(w);
+    if (isIgnored) {
+      const nextIgnored = prefs.ignoredVocabWords.filter(x => x !== w);
+      savePodcastPrefs({ ignoredVocabWords: nextIgnored });
+      toast(`已恢复捕捉「${word}」`);
+    } else {
+      const nextIgnored = normalizeWordList(prefs.ignoredVocabWords.concat([w]));
+      const nextPinned = prefs.pinnedVocabWords.filter(x => x !== w);
+      savePodcastPrefs({ ignoredVocabWords: nextIgnored, pinnedVocabWords: nextPinned });
+      toast(`已隐藏「${word}」，不再出现在实时捕捉中`);
+    }
+    applyPodcastVocabPrefsChange({ refreshModal: true });
+  }
+
+  function toggleVocabWordPin(word) {
+    const w = String(word || '').trim().toLowerCase();
+    if (!w) return;
+    const prefs = getPodcastPrefs();
+    const isPinned = prefs.pinnedVocabWords.includes(w);
+    if (isPinned) {
+      const nextPinned = prefs.pinnedVocabWords.filter(x => x !== w);
+      savePodcastPrefs({ pinnedVocabWords: nextPinned });
+      toast(`已取消置顶「${word}」`);
+    } else {
+      const nextPinned = normalizeWordList([w].concat(prefs.pinnedVocabWords));
+      const nextIgnored = prefs.ignoredVocabWords.filter(x => x !== w);
+      savePodcastPrefs({ pinnedVocabWords: nextPinned, ignoredVocabWords: nextIgnored });
+      toast(`已置顶「${word}」，将优先显示在实时捕捉中 ⭐`);
+    }
+    applyPodcastVocabPrefsChange({ refreshModal: true });
+  }
+
+  function renderVocabModalBody() {
+    if (!currentVocabModalData) return;
+    const { sourceTitle, vocabMatch } = currentVocabModalData;
+    const prefs = getPodcastPrefs();
+    const filtered = filterVocabMatches(vocabMatch, currentVocabLibrary(), prefs);
+    const activeMatches = filtered.matches || [];
+    const allMatches = filtered.allMatches || [];
+
+    const titleEl = $('#media-vocab-title');
+    if (titleEl) titleEl.textContent = `《${sourceTitle}》词书命中提醒`;
+    const sumEl = $('#media-vocab-summary');
+    if (sumEl) {
+      if (!filtered.rawUniqueCount) {
+        sumEl.textContent = '暂未在当前目标词书中匹配到词汇（可先翻译成目标学习语言或切换目标词书后再匹配）。';
+      } else if (filtered.uniqueCount === filtered.rawUniqueCount) {
+        sumEl.textContent = `在当前目标词书中发现 ${filtered.uniqueCount} 个重点单词（共出现 ${filtered.totalHits} 次），已自动在壁纸与派大星字幕中特别高亮标注。`;
+      } else {
+        const hiddenCount = Math.max(0, filtered.rawUniqueCount - filtered.uniqueCount);
+        sumEl.textContent = `共命中 ${filtered.rawUniqueCount} 个词书单词，当前实时捕捉 ${filtered.uniqueCount} 个（已按筛选过滤 ${hiddenCount} 个；可在下方逐词置顶或隐藏）。`;
+      }
+    }
+
     const list = $('#media-vocab-list');
+    if (!list) return;
+    const prevScroll = list.scrollTop;
     list.innerHTML = '';
     const addAllBtn = $('#btn-media-vocab-add-all');
-    if (addAllBtn) addAllBtn.disabled = !matches.length;
+    if (addAllBtn) addAllBtn.disabled = !activeMatches.length;
 
-    matches.slice(0, 60).forEach(item => {
+    const STATE_BADGE = {
+      learning: { cls: 'st-learning', text: '正在记忆' },
+      unlearned: { cls: 'st-unlearned', text: '未背过' },
+      mastered: { cls: 'st-mastered', text: '已记住' },
+    };
+
+    allMatches.slice(0, 120).forEach(item => {
       const row = document.createElement('div');
-      row.className = 'media-vocab-row';
+      row.className = 'media-vocab-row' + (item.included ? '' : ' is-filtered-out');
+      const st = STATE_BADGE[item.learningState] || STATE_BADGE.unlearned;
+      const tags = [`<span class="media-vocab-tag ${st.cls}">${st.text}</span>`];
+      if (item.isBasic) tags.push('<span class="media-vocab-tag">基础词</span>');
+      if (item.isPinned) tags.push('<span class="media-vocab-tag st-pinned">已置顶</span>');
+      if (item.isIgnored) tags.push('<span class="media-vocab-tag st-ignored">已屏蔽</span>');
+
       const left = document.createElement('div');
       left.style.flex = '1';
+      left.style.minWidth = '0';
       left.innerHTML = `
         <div>
           <span class="media-vocab-word">${escapeHtml(item.word)}</span>
           ${item.phonetic ? `<span class="media-vocab-phon">${escapeHtml(item.phonetic)}</span>` : ''}
           <span class="media-vocab-count">出现 ${item.count} 次</span>
+          <span class="media-vocab-tags">${tags.join('')}</span>
         </div>
         <div class="media-vocab-mean">${escapeHtml((item.pos ? item.pos + ' ' : '') + (item.meaning || ''))}</div>
         ${item.snippet ? `<div class="media-vocab-snip">${escapeHtml(item.snippet)}</div>` : ''}
       `;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn small soft';
+
+      const actions = document.createElement('div');
+      actions.className = 'media-vocab-actions';
+
+      const pinBtn = document.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.className = 'btn small ' + (item.isPinned ? 'soft' : 'ghost');
+      pinBtn.textContent = item.isPinned ? '取消置顶' : '⭐ 优先显示';
+      pinBtn.title = item.isPinned ? '取消优先显示' : '置顶此词并强制显示在实时捕捉中';
+      pinBtn.addEventListener('click', () => toggleVocabWordPin(item.word));
+
+      const hideBtn = document.createElement('button');
+      hideBtn.type = 'button';
+      hideBtn.className = 'btn small ghost';
+      hideBtn.textContent = item.isIgnored ? '恢复捕捉' : '隐藏此词';
+      hideBtn.title = item.isIgnored ? '取消屏蔽，恢复实时捕捉' : '屏蔽此词，不再显示在实时捕捉中';
+      hideBtn.addEventListener('click', () => toggleVocabWordIgnore(item.word));
+
+      const srsBtn = document.createElement('button');
+      srsBtn.type = 'button';
+      srsBtn.className = 'btn small soft';
       const already = appBridge && appBridge.isWordInSrs && appBridge.isWordInSrs(item);
-      btn.textContent = already ? '已在记忆本' : '+ 加入记忆本';
-      btn.disabled = Boolean(already);
-      btn.addEventListener('click', () => {
+      srsBtn.textContent = already ? '已在记忆本' : '+ 加入记忆本';
+      srsBtn.disabled = Boolean(already);
+      srsBtn.addEventListener('click', () => {
         if (appBridge && appBridge.addWordToSrs) {
           appBridge.addWordToSrs(item);
-          btn.textContent = '已在记忆本';
-          btn.disabled = true;
           toast(`已将「${item.word}」加入艾宾浩斯记忆本`);
+          onLearningStateChanged();
         }
       });
-      row.append(left, btn);
+
+      actions.append(pinBtn, hideBtn, srsBtn);
+      row.append(left, actions);
       list.appendChild(row);
     });
+    if (prevScroll > 0) list.scrollTop = prevScroll;
+  }
+
+  function openVocabModal(sourceTitle, vocabMatch) {
+    const modal = $('#media-vocab-modal');
+    if (!modal) return;
+    currentVocabModalData = { sourceTitle, vocabMatch };
+    renderVocabModalBody();
     modal.hidden = false;
   }
 
@@ -862,6 +1314,8 @@
         await apiJson(`/api/media/podcasts/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
         if (activePodcast && activePodcast.id === item.id) {
           activePodcast = null; activePodcastCues = []; activePodcastVocab = null;
+          resetPodcastPlaybackState();
+          updatePodcastSyncBadge();
           const audio = $('#podcast-audio'); if (audio) { audio.pause(); audio.removeAttribute('src'); audio.load(); }
           if (podcastLiveActive) stopPodcastLiveDesktop();
         }
@@ -881,9 +1335,8 @@
       activePodcastVocab = data.vocabMatch;
       activeCueIndex = activePodcastCues.length ? 0 : -1;
       lastPatrickCueKey = '';
-      podcastSyncOffset = 0;
-      podcastAdBreak = false;
-      podcastLastAlignAt = 0;
+      resetPodcastPlaybackState();
+      syncPodcastPrefsUI();
       updatePodcastSyncBadge();
       renderPodcastList();
       renderPodcastDeck();
@@ -906,6 +1359,10 @@
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
       stopAppleTtmlWatcher();
       lastPodcastSyncMeta = null;
+      // Upgrade cached pre-v2.7.5 vocabMatch missing isBasic or stale library silently
+      if (activePodcastCues.length && (activePodcast.vocabLibrary !== currentVocabLibrary() || needsBasicWordAnnotation(activePodcastVocab))) {
+        rematchActivePodcastVocab(currentVocabLibrary(), { silent: true });
+      }
       // No subtitles yet: read Apple Podcasts' own transcript automatically, and keep watching
       // for it (it appears as soon as the episode is opened in Apple Podcasts).
       if (activePodcastCues.length) maybeAutoPretranslate();
@@ -925,15 +1382,22 @@
   function renderPodcastDeck() {
     const deck = $('#podcast-player-deck');
     if (!deck) return;
-    if (!activePodcast) { deck.hidden = true; return; }
+    if (!activePodcast) { deck.hidden = true; updatePodcastAdBar(); return; }
     deck.hidden = false;
+    syncPodcastPrefsUI();
+    updatePodcastAdBar();
     $('#podcast-active-title').textContent = activePodcast.title;
-    const hitBtn = $('#btn-podcast-vocab-hits');
-    if (hitBtn) hitBtn.textContent = `词书命中 ${(activePodcastVocab && activePodcastVocab.uniqueCount) || 0}`;
+    const prefs = getPodcastPrefs();
+    const filteredVocab = getFilteredPodcastVocab(prefs);
+    lastPodcastVocabFilterSig = computePodcastVocabFilterSig(prefs, filteredVocab);
+    updatePodcastVocabHitsButton(filteredVocab);
     $('#sel-podcast-mode').value = activePodcast.displayMode || 'bilingual';
     $('#sel-podcast-lang').value = activePodcast.targetLang || 'zh';
 
     const list = $('#podcast-cue-list');
+    const prevPodId = list.dataset.renderedPodId || '';
+    const prevScrollTop = prevPodId === activePodcast.id ? list.scrollTop : 0;
+    list.dataset.renderedPodId = activePodcast.id;
     list.innerHTML = '';
     if (!activePodcastCues.length) {
       const meta = (lastPodcastSyncMeta && lastPodcastSyncMeta.id === activePodcast.id) ? lastPodcastSyncMeta : null;
@@ -979,7 +1443,7 @@
       $('#btn-podcast-whisper-fallback', list)?.addEventListener('click', () => runOptionalWhisperFallback());
       return;
     }
-    const hitSet = buildHitSet(activePodcastVocab);
+    const hitSet = buildHitSet(filteredVocab);
     activePodcastCues.forEach((cue, idx) => {
       const el = document.createElement('div');
       el.className = 'podcast-cue' + (idx === activeCueIndex ? ' active' : '');
@@ -1010,6 +1474,7 @@
       });
       list.appendChild(el);
     });
+    if (prevScrollTop > 0) list.scrollTop = prevScrollTop;
     karaLastKey = '';
     applyKaraoke();
   }
@@ -1101,6 +1566,8 @@
         word: item.word,
         phonetic: item.phonetic || '',
         meaning: (item.pos ? item.pos + ' ' : '') + (item.meaning || ''),
+        learningState: item.learningState || 'unlearned',
+        isPinned: Boolean(item.isPinned),
       };
       order.push(entry);
       dict[String(item.word).toLowerCase()] = entry;
@@ -1157,6 +1624,8 @@
         else audio.pause();
       }
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+    } else if (d.action === 'skip-ad') {
+      skipCurrentAdBreak({ auto: false });
     } else if (d.action === 'exit') {
       podcastLiveActive = false;
       updateLiveDesktopButtonUI();
@@ -1226,6 +1695,9 @@
     startPodcastActionPoller();
     const audio = $('#podcast-audio');
     const style = (appBridge && appBridge.getWallpaperStyle && appBridge.getWallpaperStyle()) || {};
+    const prefs = getPodcastPrefs();
+    const filteredVocab = getFilteredPodcastVocab(prefs);
+    const vocabFilterLabel = buildVocabFilterLabel(prefs);
     const body = {
       active: true,
       channel: 'podcast',
@@ -1238,6 +1710,11 @@
       currentTime: audio ? (Number(audio.currentTime) || 0) : 0,
       timeOffset: Number(podcastSyncOffset) || 0,
       adBreak: Boolean(podcastAdBreak),
+      adSkipping: Boolean(podcastAdSkipping),
+      adSkipNotice: String(podcastAdSkipNotice || ''),
+      showVocabPanel: Boolean(prefs.showVocabPanel),
+      vocabPanelPosition: prefs.vocabPanelPosition,
+      vocabFilterLabel,
       durationSec: Math.max(Number(audio && audio.duration) || 0, Number(activePodcast.durationSec) || 0),
       playbackRate: audio ? (Number(audio.playbackRate) || 1) : 1,
       displayMode: activePodcast.displayMode || 'bilingual',
@@ -1252,7 +1729,9 @@
       ackActionSeq: lastPodcastActionSeq,
     };
     if (opts.forceFull) {
-      const { vocabDict, vocabOrder } = buildLiveVocabPayload(activePodcastVocab);
+      const { vocabDict, vocabOrder } = (prefs.showVocabPanel && filteredVocab.matches.length)
+        ? buildLiveVocabPayload(filteredVocab)
+        : { vocabDict: {}, vocabOrder: [] };
       body.cues = activePodcastCues;
       body.vocabDict = vocabDict;
       body.vocabOrder = vocabOrder;
@@ -1377,6 +1856,12 @@
         activePodcastCues = res.cues;
         activePodcastVocab = res.vocabMatch;
         activeCueIndex = 0;
+        podcastAlignedOnce = false;
+        podcastAdBreak = false;
+        upcomingAdBreak = null;
+        clearUpcomingAdTrigger();
+        podcastLastAdScanAt = 0;
+        podcastLastAdScanPos = -1;
         renderPodcastList();
         renderPodcastDeck();
         onPodcastTimeUpdate();
@@ -1436,19 +1921,446 @@
     }
   }
 
-  function updatePodcastSyncBadge(labelOverride = '') {
-    const el = $('#podcast-sync-status');
-    if (!el) return;
-    if (labelOverride) {
-      el.textContent = labelOverride;
+  function clearUpcomingAdTrigger() {
+    if (upcomingAdSkipTimer) {
+      clearTimeout(upcomingAdSkipTimer);
+      upcomingAdSkipTimer = null;
+    }
+  }
+
+  function resetPodcastPlaybackState() {
+    clearUpcomingAdTrigger();
+    if (podcastAdSkipNoticeTimer) {
+      clearTimeout(podcastAdSkipNoticeTimer);
+      podcastAdSkipNoticeTimer = null;
+    }
+    podcastSyncOffset = 0;
+    podcastAlignedOnce = false;
+    podcastAdBreak = false;
+    podcastAdSkipping = false;
+    podcastAdSkipNotice = '';
+    upcomingAdBreak = null;
+    podcastAdScanBusy = false;
+    podcastLastAdScanAt = 0;
+    podcastLastAdScanPos = -1;
+    podcastLastAlignAt = 0;
+    podcastLastAutoSkipFailAt = 0;
+    podcastLastAutoSkipFailPos = -1;
+    recentSkippedAdWindows = [];
+    suppressedAdWindows = [];
+    programmaticSeekUntil = 0;
+    lastPodcastVocabFilterSig = '';
+  }
+
+  function isTimeSuppressedForAutoSkip(t) {
+    const sec = Number(t);
+    if (!Number.isFinite(sec)) return false;
+    return suppressedAdWindows.some(w => sec >= w.adStart - 1.5 && sec < w.adEnd - 0.8);
+  }
+
+  function isWindowSuppressedForAutoSkip(adStart, adEnd) {
+    const s = Number(adStart);
+    const e = Number(adEnd);
+    if (!Number.isFinite(s) || !Number.isFinite(e)) return false;
+    return suppressedAdWindows.some(w =>
+      Math.abs(w.adStart - s) < 6 || (s < w.adEnd - 1.0 && e > w.adStart + 1.0)
+    );
+  }
+
+  function recordSkippedAdWindow(adStart, adEnd) {
+    const s = Number(adStart);
+    const e = Number(adEnd);
+    if (!Number.isFinite(s) || !Number.isFinite(e) || (e - s) < 2) return;
+    const idx = recentSkippedAdWindows.findIndex(w => Math.abs(w.adStart - s) < 5 || Math.abs(w.adEnd - e) < 5);
+    const entry = { adStart: s, adEnd: e, skippedAt: Date.now() };
+    if (idx >= 0) recentSkippedAdWindows[idx] = entry;
+    else recentSkippedAdWindows.push(entry);
+  }
+
+  function handleManualPodcastSeek() {
+    const audio = $('#podcast-audio');
+    if (!audio) return;
+    const t = Math.max(0, Number(audio.currentTime) || 0);
+    // If the user manually sought back inside a previously skipped ad window, suppress auto-skip for it
+    for (const win of recentSkippedAdWindows) {
+      if (t >= win.adStart - 1.5 && t < win.adEnd - 1.0) {
+        if (!isWindowSuppressedForAutoSkip(win.adStart, win.adEnd)) {
+          suppressedAdWindows.push({ adStart: win.adStart, adEnd: win.adEnd });
+        }
+      }
+    }
+    if (upcomingAdBreak && (t < upcomingAdBreak.adStart - 90 || t >= upcomingAdBreak.adEnd - 1.0)) {
+      upcomingAdBreak = null;
+      clearUpcomingAdTrigger();
+    }
+    podcastLastAdScanAt = 0;
+    podcastLastAdScanPos = -1;
+    podcastLastAutoSkipFailAt = 0;
+    podcastLastAutoSkipFailPos = -1;
+    updatePodcastAdBar();
+  }
+
+  function showAdSkipNotice(msg) {
+    if (podcastAdSkipNoticeTimer) {
+      clearTimeout(podcastAdSkipNoticeTimer);
+      podcastAdSkipNoticeTimer = null;
+    }
+    podcastAdSkipNotice = String(msg || '');
+    updatePodcastAdBar();
+    if (podcastAdSkipNotice) {
+      podcastAdSkipNoticeTimer = setTimeout(() => {
+        podcastAdSkipNoticeTimer = null;
+        podcastAdSkipNotice = '';
+        updatePodcastAdBar();
+        if (activeChannel === 'podcast') notifyWallpaperUpdate(false);
+        if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+      }, 4500);
+    }
+  }
+
+  function updatePodcastAdBar() {
+    const bar = $('#podcast-ad-bar');
+    const lbl = $('#podcast-ad-label');
+    const btn = $('#btn-podcast-skip-ad');
+    if (!bar) return;
+    if (!activePodcast) {
+      bar.hidden = true;
+      return;
+    }
+    if (podcastAdSkipping) {
+      bar.hidden = false;
+      if (lbl) lbl.textContent = '⚡ 正在精准定位广告终点并无缝衔接…';
+      if (btn) { btn.hidden = false; btn.disabled = true; btn.textContent = '跳过中…'; }
       return;
     }
     if (podcastAdBreak) {
-      el.textContent = '📢 动态广告中';
+      const audio = $('#podcast-audio');
+      const suppressed = audio && isTimeSuppressedForAutoSkip(audio.currentTime);
+      bar.hidden = false;
+      if (lbl) {
+        lbl.textContent = suppressed
+          ? '📢 动态插播广告中 · 已暂停本段自动跳过，可手动跳回正片'
+          : '📢 动态插播广告中 · 可一键跳回正片';
+      }
+      if (btn) { btn.hidden = false; btn.disabled = false; btn.textContent = '⏭ 跳过广告'; }
       return;
     }
-    const off = Number(podcastSyncOffset) || 0;
-    el.textContent = (off >= 0 ? '+' : '') + off.toFixed(1) + 's';
+    if (podcastAdSkipNotice) {
+      bar.hidden = false;
+      if (lbl) lbl.textContent = podcastAdSkipNotice;
+      if (btn) { btn.hidden = true; btn.disabled = false; }
+      return;
+    }
+    bar.hidden = true;
+  }
+
+  function updatePodcastSyncBadge(labelOverride = '') {
+    const el = $('#podcast-sync-status');
+    if (el) {
+      if (labelOverride) {
+        el.textContent = labelOverride;
+      } else if (podcastAdSkipping) {
+        el.textContent = '⚡ 跳过广告中…';
+      } else if (podcastAdBreak) {
+        el.textContent = '📢 动态广告中';
+      } else {
+        const off = Number(podcastSyncOffset) || 0;
+        el.textContent = (off >= 0 ? '+' : '') + off.toFixed(1) + 's';
+      }
+    }
+    updatePodcastAdBar();
+  }
+
+  function rampAudioVolume(audio, fromVol, toVol, durationMs) {
+    return new Promise((resolve) => {
+      if (!audio || durationMs <= 0) {
+        try { if (audio) audio.volume = Math.max(0, Math.min(1, toVol)); } catch {}
+        resolve();
+        return;
+      }
+      const start = Math.max(0, Math.min(1, Number(fromVol)));
+      const end = Math.max(0, Math.min(1, Number(toVol)));
+      const steps = Math.max(2, Math.min(8, Math.round(durationMs / 15)));
+      const stepMs = durationMs / steps;
+      let i = 0;
+      const tick = () => {
+        i += 1;
+        const frac = Math.min(1, i / steps);
+        const v = start + (end - start) * frac;
+        try { audio.volume = Math.max(0, Math.min(1, v)); } catch {}
+        if (i >= steps) resolve();
+        else setTimeout(tick, stepMs);
+      };
+      setTimeout(tick, stepMs);
+    });
+  }
+
+  async function executeSeamlessAdSkip({ adStart, adEnd, offsetAfter, skippedSec, auto = true, preRoll = false }) {
+    const audio = $('#podcast-audio');
+    if (!audio || !activePodcast) return false;
+    const podId = activePodcast.id;
+    const curTime = Math.max(0, Number(audio.currentTime) || 0);
+    const dur = Math.max(Number(audio.duration) || 0, Number(activePodcast.durationSec) || 0);
+    const targetEnd = Math.max(0, Number(adEnd) || 0);
+    const clampedEnd = dur > 1 ? Math.min(dur - 0.5, targetEnd) : targetEnd;
+    if (clampedEnd <= curTime + 0.5) return false;
+
+    const origVol = Number.isFinite(audio.volume) ? Math.max(0, Math.min(1, audio.volume)) : 1;
+    const wasPlaying = !audio.paused && !audio.ended;
+    const recStart = Number.isFinite(Number(adStart)) ? Number(adStart) : curTime;
+    const actualSkipped = (Number.isFinite(Number(skippedSec)) && Number(skippedSec) > 0)
+      ? Number(skippedSec)
+      : Math.max(0, clampedEnd - Math.min(curTime, recStart));
+
+    clearUpcomingAdTrigger();
+    upcomingAdBreak = null;
+    podcastAdSkipping = true;
+    updatePodcastSyncBadge();
+    notifyWallpaperUpdate(false);
+    if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+
+    try {
+      if (wasPlaying && origVol > 0.02) {
+        await rampAudioVolume(audio, origVol, 0.02, 60);
+      }
+      if (!activePodcast || activePodcast.id !== podId) return false;
+
+      programmaticSeekUntil = Date.now() + 1000;
+      await new Promise((resolve) => {
+        let done = false;
+        const finish = () => { if (!done) { done = true; resolve(); } };
+        const timer = setTimeout(finish, 180);
+        const onSeeked = () => { clearTimeout(timer); finish(); };
+        if (typeof audio.addEventListener === 'function') {
+          audio.addEventListener('seeked', onSeeked, { once: true });
+        }
+        try { audio.currentTime = clampedEnd; } catch { clearTimeout(timer); finish(); }
+      });
+      if (!activePodcast || activePodcast.id !== podId) return false;
+
+      if (typeof offsetAfter === 'number' && Number.isFinite(offsetAfter)) {
+        podcastSyncOffset = offsetAfter;
+        podcastAlignedOnce = true;
+      }
+      podcastAdBreak = false;
+      podcastLastAlignAt = Date.now();
+      podcastLastAdScanAt = Date.now() - 15000;
+      podcastLastAdScanPos = clampedEnd;
+      recordSkippedAdWindow(recStart, clampedEnd);
+
+      const ttmlNow = Math.max(0, clampedEnd + (Number(podcastSyncOffset) || 0));
+      if (activePodcastCues.length) {
+        const nextIdx = findPodcastCueIndexAt(ttmlNow);
+        if (nextIdx >= 0) {
+          activeCueIndex = nextIdx;
+          highlightActiveCue(true);
+        }
+      }
+      applyKaraoke();
+      ensureUpcomingPodcastTranslations();
+
+      if (wasPlaying && origVol > 0.02) {
+        await rampAudioVolume(audio, 0.02, origVol, 80);
+      }
+
+      const durLabel = fmtTime(Math.max(1, Math.round(actualSkipped)));
+      const notice = preRoll
+        ? `⚡ 已无缝跳过 ${durLabel} 片头广告`
+        : `⚡ 已无缝跳过 ${durLabel} 动态广告`;
+      showAdSkipNotice(notice);
+      toast(notice);
+      return true;
+    } finally {
+      try { audio.volume = origVol; } catch {}
+      podcastAdSkipping = false;
+      updatePodcastSyncBadge();
+      notifyWallpaperUpdate(false);
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+    }
+  }
+
+  function scheduleUpcomingAdTrigger() {
+    clearUpcomingAdTrigger();
+    if (!upcomingAdBreak || !activePodcast || upcomingAdBreak.podcastId !== activePodcast.id) return;
+    if (podcastAdSkipping || !getPodcastPrefs().autoSkipAd) return;
+    const audio = $('#podcast-audio');
+    if (!audio || audio.paused || audio.ended) return;
+    const curTime = Math.max(0, Number(audio.currentTime) || 0);
+    const remainSec = (upcomingAdBreak.adStart - 0.18) - curTime;
+    if (remainSec <= 0 || remainSec > 4.0) return;
+    const rate = Math.max(0.5, Number(audio.playbackRate) || 1);
+    const delayMs = Math.max(12, Math.round((remainSec / rate) * 1000));
+    const targetPodId = activePodcast.id;
+    upcomingAdSkipTimer = setTimeout(() => {
+      upcomingAdSkipTimer = null;
+      if (!upcomingAdBreak || !activePodcast || activePodcast.id !== targetPodId) return;
+      if (podcastAdSkipping || !getPodcastPrefs().autoSkipAd) return;
+      const el = $('#podcast-audio');
+      if (!el || el.paused || el.ended) return;
+      const nowT = Math.max(0, Number(el.currentTime) || 0);
+      if (nowT >= upcomingAdBreak.adStart - 0.28 && nowT < upcomingAdBreak.adEnd - 1.0) {
+        if (isWindowSuppressedForAutoSkip(upcomingAdBreak.adStart, upcomingAdBreak.adEnd)) {
+          upcomingAdBreak = null;
+          return;
+        }
+        const armed = upcomingAdBreak;
+        upcomingAdBreak = null;
+        executeSeamlessAdSkip({
+          adStart: armed.adStart,
+          adEnd: armed.adEnd,
+          offsetAfter: armed.offsetAfter,
+          skippedSec: armed.adDuration,
+          auto: true,
+          preRoll: armed.adStart < 2,
+        });
+      }
+    }, delayMs);
+  }
+
+  function isAdScanDue(audioTime, now = Date.now()) {
+    if (!podcastLastAdScanAt || podcastLastAdScanPos < 0) return true;
+    if ((now - podcastLastAdScanAt) >= 25000) return true;
+    if (Math.abs((Number(audioTime) || 0) - podcastLastAdScanPos) >= 24) return true;
+    return false;
+  }
+
+  async function scanUpcomingPodcastAd() {
+    if (!activePodcast || !activePodcast.hasAudio || !activePodcast.hasShazamSig) return;
+    if (!podcastAlignedOnce || podcastAdBreak || podcastAdSkipping || podcastAdScanBusy || upcomingAdBreak) return;
+    if (!getPodcastPrefs().autoSkipAd) return;
+    const audio = $('#podcast-audio');
+    if (!audio || audio.paused || audio.ended) return;
+    const podId = activePodcast.id;
+    const audioTime = Math.max(0, Number(audio.currentTime) || 0);
+    const durationSec = Math.max(Number(audio.duration) || 0, Number(activePodcast.durationSec) || 0);
+    if (durationSec > 20 && audioTime + 15 >= durationSec) return;
+
+    podcastAdScanBusy = true;
+    podcastLastAdScanAt = Date.now();
+    podcastLastAdScanPos = audioTime;
+    try {
+      const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/scan-ad`, {
+        method: 'POST',
+        body: {
+          audioTime,
+          durationSec,
+          currentOffset: Number(podcastSyncOffset) || 0,
+          lookaheadSec: 35,
+        },
+      });
+      if (!activePodcast || activePodcast.id !== podId) return;
+      if (podcastAdSkipping || podcastAdBreak || !getPodcastPrefs().autoSkipAd) return;
+      const nowAudioTime = Math.max(0, Number(audio.currentTime) || 0);
+      if (Math.abs(nowAudioTime - audioTime) > 45) return;
+
+      if (res && res.adAhead && Number.isFinite(Number(res.adStart)) && Number.isFinite(Number(res.adEnd))) {
+        const adStart = Number(res.adStart);
+        const adEnd = Number(res.adEnd);
+        const adDuration = Number(res.adDuration) || Math.max(0, adEnd - adStart);
+        if (adEnd > adStart + 2.0 && !isWindowSuppressedForAutoSkip(adStart, adEnd)) {
+          upcomingAdBreak = {
+            podcastId: podId,
+            adStart,
+            adEnd,
+            adDuration,
+            offsetBefore: Number.isFinite(Number(res.offsetBefore)) ? Number(res.offsetBefore) : podcastSyncOffset,
+            offsetAfter: Number.isFinite(Number(res.offsetAfter)) ? Number(res.offsetAfter) : podcastSyncOffset,
+            resumeTtml: Number(res.resumeTtml) || 0,
+          };
+          if (!audio.paused && !audio.ended && nowAudioTime >= adStart - 0.18 && nowAudioTime < adEnd - 1.0) {
+            const armed = upcomingAdBreak;
+            upcomingAdBreak = null;
+            await executeSeamlessAdSkip({
+              adStart: armed.adStart,
+              adEnd: armed.adEnd,
+              offsetAfter: armed.offsetAfter,
+              skippedSec: armed.adDuration,
+              auto: true,
+              preRoll: armed.adStart < 2,
+            });
+          } else {
+            scheduleUpcomingAdTrigger();
+          }
+        }
+      }
+    } catch {
+      // ignore transient lookahead errors
+    } finally {
+      podcastAdScanBusy = false;
+    }
+  }
+
+  async function skipCurrentAdBreak({ auto = false } = {}) {
+    if (!activePodcast || !activePodcast.hasAudio || podcastAdSkipping) return false;
+    const audio = $('#podcast-audio');
+    if (!audio) return false;
+    const podId = activePodcast.id;
+    const curTime = Math.max(0, Number(audio.currentTime) || 0);
+    if (auto && isTimeSuppressedForAutoSkip(curTime)) return false;
+
+    clearUpcomingAdTrigger();
+    upcomingAdBreak = null;
+    podcastAdSkipping = true;
+    updatePodcastSyncBadge();
+    notifyWallpaperUpdate(false);
+    if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+
+    let skippedOk = false;
+    try {
+      const durationSec = Math.max(Number(audio.duration) || 0, Number(activePodcast.durationSec) || 0);
+      const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/skip-ad`, {
+        method: 'POST',
+        body: {
+          audioTime: curTime,
+          durationSec,
+          prevOffset: podcastAlignedOnce ? Number(podcastSyncOffset) : null,
+        },
+      });
+      if (!activePodcast || activePodcast.id !== podId) return false;
+      if (res && res.skipped && Number.isFinite(Number(res.adEnd))) {
+        skippedOk = await executeSeamlessAdSkip({
+          adStart: res.adStart,
+          adEnd: res.adEnd,
+          offsetAfter: res.offsetAfter,
+          skippedSec: res.skippedSec,
+          auto,
+          preRoll: Boolean(res.preRoll),
+        });
+        return skippedOk;
+      }
+      if (res && res.reason === 'not_ad_break' && Number.isFinite(Number(res.offsetAfter))) {
+        podcastSyncOffset = Number(res.offsetAfter);
+        podcastAlignedOnce = true;
+        podcastAdBreak = false;
+      }
+      if (auto) {
+        podcastLastAutoSkipFailAt = Date.now();
+        podcastLastAutoSkipFailPos = curTime;
+      } else {
+        const msg = res && res.reason === 'no_signature'
+          ? '该集暂无 Apple 音频指纹，暂无法自动定位广告终点'
+          : (res && res.reason === 'not_ad_break'
+            ? '当前时段属于正片内容（非动态广告），无需跳过'
+            : '暂未定位到广告终点，可稍后再试或手动拖动进度条');
+        toast(msg);
+      }
+      return false;
+    } catch (err) {
+      if (auto) {
+        podcastLastAutoSkipFailAt = Date.now();
+        podcastLastAutoSkipFailPos = curTime;
+      } else {
+        toast(err.message || '跳过广告失败');
+      }
+      return false;
+    } finally {
+      if (!skippedOk) {
+        podcastAdSkipping = false;
+        updatePodcastSyncBadge();
+        notifyWallpaperUpdate(false);
+        if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
+      }
+    }
   }
 
   function findPodcastCueIndexAt(t) {
@@ -1465,6 +2377,7 @@
 
   async function alignActivePodcast({ force = false, silent = true } = {}) {
     if (!activePodcast || !activePodcast.hasAudio || !activePodcastCues.length) return;
+    if (podcastAdSkipping) return;
     if (podcastAlignBusy) {
       if (force) podcastAlignQueued = true;
       return;
@@ -1482,37 +2395,68 @@
     podcastAlignQueued = false;
     podcastLastAlignAt = now;
     if (!silent) updatePodcastSyncBadge('对齐中…');
+    let shouldAutoSkip = false;
+    let shouldScanAhead = false;
     try {
       const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/align`, {
         method: 'POST',
         body: { audioTime, durationSec },
       });
-      if (!activePodcast || activePodcast.id !== podId) return;
+      if (!activePodcast || activePodcast.id !== podId || podcastAdSkipping) return;
       if (!res || !res.aligned) {
         updatePodcastSyncBadge();
         return;
       }
+      activePodcast.hasShazamSig = true;
       if (res.matched && typeof res.offset === 'number') {
         const prevOff = podcastSyncOffset;
         const wasAd = podcastAdBreak;
         podcastSyncOffset = res.offset;
+        podcastAlignedOnce = true;
         podcastAdBreak = false;
         updatePodcastSyncBadge();
         onPodcastTimeUpdate();
+        if (wasAd) notifyWallpaperUpdate(false);
         if (podcastLiveActive && (wasAd || Math.abs(res.offset - prevOff) > 0.3)) syncPodcastLiveDesktop({ forceFull: false });
+        if (
+          getPodcastPrefs().autoSkipAd &&
+          !audio.paused &&
+          !audio.ended &&
+          !upcomingAdBreak &&
+          isAdScanDue(audio.currentTime)
+        ) {
+          shouldScanAhead = true;
+        }
       } else if (res.adBreak) {
         const wasAd = podcastAdBreak;
         podcastAdBreak = true;
         updatePodcastSyncBadge();
+        if (!wasAd) notifyWallpaperUpdate(false);
         if (podcastLiveActive && !wasAd) syncPodcastLiveDesktop({ forceFull: false });
+        const curT = Math.max(0, Number(audio.currentTime) || 0);
+        const failCooldownOk = (Date.now() - podcastLastAutoSkipFailAt) > 20000
+          || Math.abs(curT - podcastLastAutoSkipFailPos) > 15;
+        if (
+          getPodcastPrefs().autoSkipAd &&
+          !podcastAdSkipping &&
+          failCooldownOk &&
+          !isTimeSuppressedForAutoSkip(curT)
+        ) {
+          shouldAutoSkip = true;
+        }
       }
     } catch {
       updatePodcastSyncBadge();
     } finally {
       podcastAlignBusy = false;
-      if (podcastAlignQueued) {
+      if (shouldAutoSkip) {
+        podcastAlignQueued = false;
+        skipCurrentAdBreak({ auto: true });
+      } else if (podcastAlignQueued) {
         podcastAlignQueued = false;
         alignActivePodcast({ force: true, silent: true });
+      } else if (shouldScanAhead) {
+        scanUpcomingPodcastAd();
       }
     }
   }
@@ -1530,7 +2474,43 @@
   function onPodcastTimeUpdate() {
     const audio = $('#podcast-audio');
     if (!audio) return;
-    const t = Math.max(0, (Number(audio.currentTime) || 0) + (Number(podcastSyncOffset) || 0));
+    const curAudioTime = Math.max(0, Number(audio.currentTime) || 0);
+
+    // 1) Armed seamless ad skip trigger right at adStart - 0.18s
+    if (
+      upcomingAdBreak &&
+      activePodcast &&
+      upcomingAdBreak.podcastId === activePodcast.id &&
+      !podcastAdSkipping &&
+      getPodcastPrefs().autoSkipAd &&
+      !audio.paused &&
+      !audio.ended
+    ) {
+      if (curAudioTime >= upcomingAdBreak.adStart - 0.18 && curAudioTime < upcomingAdBreak.adEnd - 1.0) {
+        if (!isWindowSuppressedForAutoSkip(upcomingAdBreak.adStart, upcomingAdBreak.adEnd)) {
+          const armed = upcomingAdBreak;
+          upcomingAdBreak = null;
+          executeSeamlessAdSkip({
+            adStart: armed.adStart,
+            adEnd: armed.adEnd,
+            offsetAfter: armed.offsetAfter,
+            skippedSec: armed.adDuration,
+            auto: true,
+            preRoll: armed.adStart < 2,
+          });
+          return;
+        }
+        upcomingAdBreak = null;
+        clearUpcomingAdTrigger();
+      } else if (curAudioTime >= upcomingAdBreak.adEnd - 1.0) {
+        upcomingAdBreak = null;
+        clearUpcomingAdTrigger();
+      } else if (upcomingAdBreak.adStart - curAudioTime <= 3.5 && !upcomingAdSkipTimer) {
+        scheduleUpcomingAdTrigger();
+      }
+    }
+
+    const t = Math.max(0, curAudioTime + (Number(podcastSyncOffset) || 0));
     if (activePodcastCues.length && !podcastAdBreak) {
       const found = findPodcastCueIndexAt(t);
       if (found >= 0 && found !== activeCueIndex) {
@@ -1542,11 +2522,25 @@
       }
     }
     applyKaraoke();
-    if (!audio.paused && activePodcastCues.length) {
+    if (!audio.paused && !audio.ended && activePodcastCues.length) {
       const now = Date.now();
       const alignEvery = podcastAdBreak ? 5000 : 22000;
       if ((now - podcastLastAlignAt) >= alignEvery) {
         alignActivePodcast({ force: false, silent: true });
+      }
+      // 2) Proactive DAI lookahead scanner every ~25s when aligned & not in ad break
+      if (
+        activePodcast &&
+        activePodcast.hasShazamSig &&
+        podcastAlignedOnce &&
+        !podcastAdBreak &&
+        !podcastAdSkipping &&
+        !podcastAdScanBusy &&
+        !upcomingAdBreak &&
+        getPodcastPrefs().autoSkipAd &&
+        isAdScanDue(curAudioTime, now)
+      ) {
+        scanUpcomingPodcastAd();
       }
     }
     if (podcastLiveActive && !audio.paused && Date.now() - lastLiveHeartbeatAt > 2500) {
@@ -1735,7 +2729,9 @@
     $('#btn-close-media-vocab')?.addEventListener('click', () => { $('#media-vocab-modal').hidden = true; });
     $('#media-vocab-modal')?.addEventListener('click', e => { if (e.target.id === 'media-vocab-modal') e.target.hidden = true; });
     $('#btn-media-vocab-add-all')?.addEventListener('click', () => {
-      const matches = (currentVocabModalData && currentVocabModalData.vocabMatch && currentVocabModalData.vocabMatch.matches) || [];
+      const vm = currentVocabModalData && currentVocabModalData.vocabMatch;
+      const filtered = filterVocabMatches(vm, currentVocabLibrary(), getPodcastPrefs());
+      const matches = (filtered && filtered.matches) || [];
       let added = 0;
       matches.slice(0, 60).forEach(item => {
         if (appBridge && appBridge.addWordToSrs && !appBridge.isWordInSrs(item)) {
@@ -1743,6 +2739,7 @@
           added += 1;
         }
       });
+      if (added) onLearningStateChanged();
       toast(added ? `已将 ${added} 个目标词书词汇加入艾宾浩斯记忆本 ✓` : '这些词都已经在你的记忆本里了');
       $('#media-vocab-modal').hidden = true;
     });
@@ -1960,20 +2957,76 @@
     $('#chk-podcast-patrick')?.addEventListener('change', () => {
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
     });
+    $('#chk-podcast-auto-skip-ad')?.addEventListener('change', (e) => {
+      const on = Boolean(e.target.checked);
+      savePodcastPrefs({ autoSkipAd: on });
+      if (!on) {
+        upcomingAdBreak = null;
+        clearUpcomingAdTrigger();
+      } else {
+        const audio = $('#podcast-audio');
+        if (podcastAdBreak && !podcastAdSkipping && (!audio || !isTimeSuppressedForAutoSkip(audio.currentTime))) {
+          skipCurrentAdBreak({ auto: true });
+        } else if (activePodcast && activePodcast.hasShazamSig && podcastAlignedOnce && audio && !audio.paused && !audio.ended) {
+          podcastLastAdScanAt = 0;
+          podcastLastAdScanPos = -1;
+          scanUpcomingPodcastAd();
+        }
+      }
+      updatePodcastAdBar();
+      toast(on ? '已开启自动跳过动态广告 ⚡' : '已关闭自动跳过动态广告（遇广告仍可手动跳过）');
+    });
+    $('#btn-podcast-skip-ad')?.addEventListener('click', () => {
+      skipCurrentAdBreak({ auto: false });
+    });
+    $('#chk-podcast-show-vocab')?.addEventListener('change', (e) => {
+      const show = Boolean(e.target.checked);
+      savePodcastPrefs({ showVocabPanel: show });
+      applyPodcastVocabPrefsChange({ refreshModal: true });
+      toast(show ? '已开启词书实时捕捉面板' : '已隐藏词书实时捕捉面板');
+    });
+    $('#sel-podcast-vocab-pos')?.addEventListener('change', (e) => {
+      const pos = ['right', 'left', 'bottom'].includes(e.target.value) ? e.target.value : 'right';
+      savePodcastPrefs({ vocabPanelPosition: pos });
+      applyPodcastVocabPrefsChange({ refreshModal: false });
+    });
+    $$('#podcast-vocab-config input[data-vocab-state]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const states = $$('#podcast-vocab-config input[data-vocab-state]')
+          .filter(el => el.checked)
+          .map(el => el.dataset.vocabState)
+          .filter(x => ['learning', 'unlearned', 'mastered'].includes(x));
+        savePodcastPrefs({ vocabFilterStates: states });
+        applyPodcastVocabPrefsChange({ refreshModal: true });
+      });
+    });
+    $('#chk-podcast-exclude-basic')?.addEventListener('change', (e) => {
+      savePodcastPrefs({ excludeBasicWords: Boolean(e.target.checked) });
+      applyPodcastVocabPrefsChange({ refreshModal: true });
+    });
+
     const podAudioEl = $('#podcast-audio');
     podAudioEl?.addEventListener('timeupdate', onPodcastTimeUpdate);
     podAudioEl?.addEventListener('play', () => {
       syncPodcastLiveDesktop({ forceFull: true, activeOverride: true });
       alignActivePodcast({ force: true, silent: true });
+      scheduleUpcomingAdTrigger();
       ensureUpcomingPodcastTranslations();
     });
     podAudioEl?.addEventListener('pause', () => {
+      clearUpcomingAdTrigger();
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
     });
     podAudioEl?.addEventListener('seeked', () => {
+      const isProgrammatic = Date.now() < programmaticSeekUntil;
+      if (!isProgrammatic) {
+        handleManualPodcastSeek();
+      }
       onPodcastTimeUpdate();
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: false });
-      alignActivePodcast({ force: true, silent: true });
+      if (!isProgrammatic) {
+        alignActivePodcast({ force: true, silent: true });
+      }
       ensureUpcomingPodcastTranslations();
     });
     podAudioEl?.addEventListener('ratechange', () => {
@@ -2489,6 +3542,8 @@
     appBridge = bridge;
     bindEvents();
     bindGlobalDropZone();
+    syncPodcastPrefsUI();
+    updatePodcastAdBar();
     if (bridge && bridge.isCompanionUp && bridge.isCompanionUp()) {
       notifyCompanionState(true);
     }
@@ -2527,5 +3582,8 @@
     turnNovelPage,
     syncLiveTheme,
     notifyCompanionState,
+    onLibraryChanged,
+    onLearningStateChanged,
+    filterVocabMatches,
   };
 })();

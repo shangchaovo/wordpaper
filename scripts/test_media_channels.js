@@ -378,13 +378,1063 @@ async function testApplePodcastsSeamlessTakeover() {
   }
 }
 
+function testBasicWordFilterAndVocabMatcher() {
+  // 1. Elementary spoken words must be flagged as basic for higher English libraries
+  for (const lib of ['ielts', 'toefl', 'gre', 'cet6', 'cet4', 'kaoyan', 'gaozhong']) {
+    for (const w of ['guy', 'guys', 'movie', 'movies', 'test', 'tests', 'mean', 'means', 'meant']) {
+      assert.strictEqual(vocabMatcher.isBasicEnglishWord(w, lib), true, `expected ${w} to be basic in ${lib}`);
+    }
+  }
+  // 2. chuzhong & non-English libraries must NEVER exclude basic words
+  for (const lib of ['chuzhong', 'jlpt_n5', 'jlpt_n4', 'french', 'spanish']) {
+    for (const w of ['guy', 'movie', 'test', 'mean', 'apple']) {
+      assert.strictEqual(vocabMatcher.isBasicEnglishWord(w, lib), false, `expected ${w} NOT basic in ${lib}`);
+    }
+  }
+  // 3. IELTS/GRE headwords must NOT be falsely over-stemmed as basic (e.g. ponder->pond, cater->cat, digest->dig)
+  for (const w of ['ponder', 'cater', 'digest', 'wither', 'muster', 'sheer', 'cower', 'dogged', 'concerted', 'miracle', 'ubiquitous']) {
+    assert.strictEqual(vocabMatcher.isBasicEnglishWord(w, 'ielts'), false, `expected IELTS headword ${w} NOT basic`);
+    assert.strictEqual(vocabMatcher.isBasicEnglishWord(w, 'gre'), false, `expected GRE headword ${w} NOT basic`);
+  }
+
+  // 4. matchVocabulary attaches accurate isBasic boolean respecting libraryId
+  const customLib = [
+    { word: 'guy', phonetic: '/ɡaɪ/', pos: 'n.', meaning: '家伙' },
+    { word: 'movie', phonetic: '/ˈmuːvi/', pos: 'n.', meaning: '电影' },
+    { word: 'test', phonetic: '/test/', pos: 'n.', meaning: '测试' },
+    { word: 'mean', phonetic: '/miːn/', pos: 'v.', meaning: '意味着' },
+    { word: 'ponder', phonetic: '/ˈpɒndə/', pos: 'v.', meaning: '沉思' },
+    { word: 'miracle', phonetic: '/ˈmɪrəkl/', pos: 'n.', meaning: '奇迹' },
+  ];
+  const sample = 'That guy watched a movie before the test which means we should ponder the miracle.';
+
+  const ieltsRes = vocabMatcher.matchVocabulary(sample, customLib, { libraryId: 'ielts' });
+  assert.strictEqual(ieltsRes.uniqueCount, 6);
+  const byWordIelts = Object.fromEntries(ieltsRes.matches.map(m => [m.word, m]));
+  assert.strictEqual(byWordIelts.guy.isBasic, true);
+  assert.strictEqual(byWordIelts.movie.isBasic, true);
+  assert.strictEqual(byWordIelts.test.isBasic, true);
+  assert.strictEqual(byWordIelts.mean.isBasic, true);
+  assert.strictEqual(byWordIelts.ponder.isBasic, false);
+  assert.strictEqual(byWordIelts.miracle.isBasic, false);
+
+  const chuzhongRes = vocabMatcher.matchVocabulary(sample, customLib, { libraryId: 'chuzhong' });
+  assert.strictEqual(chuzhongRes.uniqueCount, 6);
+  for (const m of chuzhongRes.matches) {
+    assert.strictEqual(m.isBasic, false, `chuzhong match ${m.word} must have isBasic=false`);
+  }
+}
+
+async function testShazamAdSkipAlgorithms() {
+  const http = require('http');
+  const shazamAligner = require('../lib/media/shazam-aligner');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-shazam-ad-test-'));
+  const fakeAudio = path.join(tmpDir, 'episode.mp3');
+  const fakeSig = path.join(tmpDir, 'episode.shazamsignature');
+  fs.writeFileSync(fakeAudio, Buffer.alloc(64 * 1024, 0));
+  fs.writeFileSync(fakeSig, Buffer.from('fake-sig'));
+
+  let srv = null;
+  try {
+    function makeTimelineWorker(segments, { requireCleanRatio = 0 } = {}) {
+      let probes = 0;
+      const fn = ({ absSeekSec, dur }) => {
+        probes += 1;
+        const t = Number(absSeekSec);
+        const clipDur = Math.max(1, Number(dur) || 6.0);
+        for (const seg of segments) {
+          if (requireCleanRatio > 0) {
+            const ovStart = Math.max(t, seg.start);
+            const ovEnd = Math.min(t + clipDur, seg.end);
+            const overlap = Math.max(0, ovEnd - ovStart);
+            if (overlap >= clipDur * requireCleanRatio) {
+              return { ok: true, matched: true, ttmlSec: Number((t + seg.offset).toFixed(3)), ms: 4 };
+            }
+          } else if (t >= seg.start && t < seg.end) {
+            return { ok: true, matched: true, ttmlSec: Number((t + seg.offset).toFixed(3)), ms: 4 };
+          }
+        }
+        return { ok: true, matched: false, adBreak: true, ms: 4 };
+      };
+      fn.getCount = () => probes;
+      fn.reset = () => { probes = 0; };
+      return fn;
+    }
+
+    // --- 1. Missing / null / empty currentOffset guard ---
+    shazamAligner._clearAdCache();
+    shazamAligner._setTestQueryWorker(makeTimelineWorker([{ start: 0, end: 1800, offset: 0 }]));
+    for (const badOff of [undefined, null, '', NaN]) {
+      const bad = await shazamAligner.scanUpcomingAd({
+        podcastId: 'pod_guard',
+        sigPath: fakeSig,
+        audioPath: fakeAudio,
+        audioTime: 100,
+        durationSec: 1800,
+        currentOffset: badOff,
+      });
+      assert.strictEqual(bad.ok, false);
+      assert.strictEqual(bad.adAhead, false);
+      assert.strictEqual(bad.reason, 'missing_current_offset');
+    }
+
+    // --- 2. scanUpcomingAd: normal lookahead fast-path (strictly 1 probe!) ---
+    shazamAligner._clearAdCache();
+    const cleanWorker = makeTimelineWorker([{ start: 10, end: 1800, offset: -10 }]);
+    shazamAligner._setTestQueryWorker(cleanWorker);
+    const fastRes = await shazamAligner.scanUpcomingAd({
+      podcastId: 'pod_fast',
+      sigPath: fakeSig,
+      audioPath: fakeAudio,
+      audioTime: 120,
+      durationSec: 1800,
+      currentOffset: -10,
+      lookaheadSec: 35,
+    });
+    assert.strictEqual(fastRes.ok, true);
+    assert.strictEqual(fastRes.adAhead, false);
+    assert.strictEqual(fastRes.offset, -10);
+    assert.strictEqual(cleanWorker.getCount(), 1, 'normal lookahead fast-path must use exactly 1 probe');
+
+    // --- 3. scanUpcomingAd: VBR drift (< 4.5s) at tAhead must NOT falsely trigger a later ad ---
+    shazamAligner._clearAdCache();
+    const vbrDriftWorker = makeTimelineWorker([
+      { start: 0, end: 150, offset: -12.0 }, // 2.0s drift from curOff=-10.0 (< 4.5s)
+      { start: 180, end: 1800, offset: -42.0 }, // real 30s ad is at [150, 180], AFTER tAhead=135!
+    ]);
+    shazamAligner._setTestQueryWorker(vbrDriftWorker);
+    const driftRes = await shazamAligner.scanUpcomingAd({
+      podcastId: 'pod_drift',
+      sigPath: fakeSig,
+      audioPath: fakeAudio,
+      audioTime: 100,
+      durationSec: 1800,
+      currentOffset: -10.0,
+      lookaheadSec: 35,
+    });
+    assert.strictEqual(driftRes.ok, true);
+    assert.strictEqual(driftRes.adAhead, false, '2.0s VBR drift at tAhead must not falsely jump to a later ad');
+    assert.strictEqual(vbrDriftWorker.getCount(), 1);
+
+    // --- 4. scanUpcomingAd: mid-roll ad detection & exact adStart/adEnd/offsetAfter + cache hit ---
+    shazamAligner._clearAdCache();
+    // 10s pre-roll, clean [10, 300) offset=-10, 60s mid-roll ad [300, 360), clean [360, 1800) offset=-70
+    const midRollWorker = makeTimelineWorker([
+      { start: 10, end: 300, offset: -10 },
+      { start: 360, end: 1800, offset: -70 },
+    ]);
+    shazamAligner._setTestQueryWorker(midRollWorker);
+    const midRes = await shazamAligner.scanUpcomingAd({
+      podcastId: 'pod_mid',
+      sigPath: fakeSig,
+      audioPath: fakeAudio,
+      audioTime: 280,
+      durationSec: 1800,
+      currentOffset: -10,
+      lookaheadSec: 35,
+    });
+    assert.strictEqual(midRes.ok, true);
+    assert.strictEqual(midRes.adAhead, true);
+    assert.ok(Math.abs(midRes.adStart - 300) <= 0.5, `expected adStart ~300, got ${midRes.adStart}`);
+    assert.ok(Math.abs(midRes.adEnd - 360) <= 0.5, `expected adEnd ~360, got ${midRes.adEnd}`);
+    assert.ok(Math.abs(midRes.adDuration - 60) <= 0.5, `expected adDuration ~60, got ${midRes.adDuration}`);
+    assert.strictEqual(midRes.offsetBefore, -10);
+    assert.strictEqual(midRes.offsetAfter, -70);
+    assert.ok(Math.abs(midRes.resumeTtml - 290) <= 0.5, `expected resumeTtml ~290, got ${midRes.resumeTtml}`);
+
+    // Second scan inside same lookahead window hits adIntervalCache with 0 worker probes!
+    midRollWorker.reset();
+    const cachedScan = await shazamAligner.scanUpcomingAd({
+      podcastId: 'pod_mid',
+      sigPath: fakeSig,
+      audioPath: fakeAudio,
+      audioTime: 285,
+      durationSec: 1800,
+      currentOffset: -10,
+      lookaheadSec: 35,
+    });
+    assert.strictEqual(cachedScan.adAhead, true);
+    assert.strictEqual(cachedScan.cached, true);
+    assert.strictEqual(midRollWorker.getCount(), 0, 'cached ad interval must require 0 worker probes');
+
+    // --- 5. scanUpcomingAd: short mid-roll ad finishing BEFORE tAhead ---
+    shazamAligner._clearAdCache();
+    const shortAdWorker = makeTimelineWorker([
+      { start: 10, end: 290, offset: -10 },
+      { start: 305, end: 1800, offset: -25 }, // 15s ad [290, 305)
+    ]);
+    shazamAligner._setTestQueryWorker(shortAdWorker);
+    const shortRes = await shazamAligner.scanUpcomingAd({
+      podcastId: 'pod_short',
+      sigPath: fakeSig,
+      audioPath: fakeAudio,
+      audioTime: 280,
+      durationSec: 1800,
+      currentOffset: -10,
+      lookaheadSec: 35,
+    });
+    assert.strictEqual(shortRes.adAhead, true);
+    assert.ok(Math.abs(shortRes.adStart - 290) <= 0.5, `expected short adStart ~290, got ${shortRes.adStart}`);
+    assert.ok(Math.abs(shortRes.adEnd - 305) <= 0.5, `expected short adEnd ~305, got ${shortRes.adEnd}`);
+    assert.strictEqual(shortRes.offsetAfter, -25);
+
+    // --- 6. scanUpcomingAd: false-positive silence/music guardrail (offsetBefore === offsetAfter -> adAhead: false) ---
+    shazamAligner._clearAdCache();
+    const musicGapWorker = makeTimelineWorker([
+      { start: 10, end: 310, offset: -10 },
+      // [310, 325) is 15s of unmatchable music/laughter INSIDE original episode (offset stays -10!)
+      { start: 325, end: 1800, offset: -10 },
+    ]);
+    shazamAligner._setTestQueryWorker(musicGapWorker);
+    const musicRes = await shazamAligner.scanUpcomingAd({
+      podcastId: 'pod_music',
+      sigPath: fakeSig,
+      audioPath: fakeAudio,
+      audioTime: 280,
+      durationSec: 1800,
+      currentOffset: -10,
+      lookaheadSec: 35,
+    });
+    assert.strictEqual(musicRes.ok, true);
+    assert.strictEqual(musicRes.adAhead, false);
+    assert.strictEqual(musicRes.reason, 'not_ad_break');
+    assert.strictEqual(musicRes.offsetAfter, -10);
+
+    // --- 7. scanUpcomingAd: music sting at tAhead followed by a later real ad must NOT emit bogus interval ---
+    shazamAligner._clearAdCache();
+    const stingBeforeAdWorker = makeTimelineWorker([
+      { start: 10, end: 312, offset: -10 },
+      // [312, 320) music sting
+      { start: 320, end: 350, offset: -10 },
+      // [350, 410) real 60s ad
+      { start: 410, end: 1800, offset: -70 },
+    ]);
+    shazamAligner._setTestQueryWorker(stingBeforeAdWorker);
+    const stingRes = await shazamAligner.scanUpcomingAd({
+      podcastId: 'pod_sting',
+      sigPath: fakeSig,
+      audioPath: fakeAudio,
+      audioTime: 280,
+      durationSec: 1800,
+      currentOffset: -10,
+      lookaheadSec: 35,
+    });
+    assert.strictEqual(stingRes.ok, true);
+    assert.strictEqual(stingRes.adAhead, false, 'music sting before a later real ad must fail adEnd confirmation');
+    assert.strictEqual(stingRes.reason, 'unconfirmed_ad_end');
+
+    // --- 8. scanUpcomingAd: ShazamKit 3.8s clip-overlap refinement ---
+    shazamAligner._clearAdCache();
+    const overlapWorker = makeTimelineWorker([
+      { start: 10, end: 300, offset: -10 },
+      { start: 360, end: 1800, offset: -70 },
+    ], { requireCleanRatio: 0.72 });
+    shazamAligner._setTestQueryWorker(overlapWorker);
+    const overlapRes = await shazamAligner.scanUpcomingAd({
+      podcastId: 'pod_overlap',
+      sigPath: fakeSig,
+      audioPath: fakeAudio,
+      audioTime: 280,
+      durationSec: 1800,
+      currentOffset: -10,
+      lookaheadSec: 35,
+    });
+    assert.strictEqual(overlapRes.adAhead, true);
+    assert.ok(overlapRes.adEnd >= 358.5 && overlapRes.adEnd <= 362.5, `expected overlap-refined adEnd near 360, got ${overlapRes.adEnd}`);
+    assert.strictEqual(overlapRes.offsetAfter, -70);
+
+    // --- 9. findAdSkipTarget: pre-roll ad -> adEnd = -offsetAfter ---
+    shazamAligner._clearAdCache();
+    const preRollWorker = makeTimelineWorker([
+      // [0, 45) pre-roll ad, clean show starts at 45s (ttml=0 -> offset=-45)
+      { start: 45, end: 1800, offset: -45 },
+    ]);
+    shazamAligner._setTestQueryWorker(preRollWorker);
+    const preRes = await shazamAligner.findAdSkipTarget({
+      podcastId: 'pod_preroll',
+      sigPath: fakeSig,
+      audioPath: fakeAudio,
+      audioTime: 0,
+      durationSec: 1800,
+      prevOffset: null,
+    });
+    assert.strictEqual(preRes.ok, true);
+    assert.strictEqual(preRes.skipped, true);
+    assert.strictEqual(preRes.preRoll, true);
+    assert.strictEqual(preRes.adStart, 0);
+    assert.strictEqual(preRes.adEnd, 45);
+    assert.strictEqual(preRes.skippedSec, 45);
+    assert.strictEqual(preRes.offsetAfter, -45);
+    assert.strictEqual(preRes.ttmlTime, 0);
+
+    // --- 10. findAdSkipTarget: cold mid-roll ad binary search ---
+    shazamAligner._clearAdCache();
+    const coldMidWorker = makeTimelineWorker([
+      { start: 10, end: 400, offset: -10 },
+      // [400, 495) 95s mid-roll ad
+      { start: 495, end: 1800, offset: -105 },
+    ]);
+    shazamAligner._setTestQueryWorker(coldMidWorker);
+    const coldRes = await shazamAligner.findAdSkipTarget({
+      podcastId: 'pod_cold',
+      sigPath: fakeSig,
+      audioPath: fakeAudio,
+      audioTime: 420,
+      durationSec: 1800,
+      prevOffset: null,
+    });
+    assert.strictEqual(coldRes.ok, true);
+    assert.strictEqual(coldRes.skipped, true);
+    assert.strictEqual(coldRes.preRoll, false);
+    assert.ok(Math.abs(coldRes.adEnd - 495) <= 0.5, `expected cold mid-roll adEnd ~495, got ${coldRes.adEnd}`);
+    assert.strictEqual(coldRes.offsetAfter, -105);
+    assert.ok(Math.abs(coldRes.ttmlTime - 390) <= 0.5, `expected resume ttmlTime ~390, got ${coldRes.ttmlTime}`);
+
+    // --- 11. findAdSkipTarget: non-ad guardrail when prevOffset matches postMatch.offset ---
+    shazamAligner._clearAdCache();
+    const nonAdSkipWorker = makeTimelineWorker([
+      { start: 10, end: 500, offset: -10 },
+      // [500, 515) silence/music in original episode, offset unchanged (-10)
+      { start: 515, end: 1800, offset: -10 },
+    ]);
+    shazamAligner._setTestQueryWorker(nonAdSkipWorker);
+    const nonAdRes = await shazamAligner.findAdSkipTarget({
+      podcastId: 'pod_nonad',
+      sigPath: fakeSig,
+      audioPath: fakeAudio,
+      audioTime: 505,
+      durationSec: 1800,
+      prevOffset: -10,
+    });
+    assert.strictEqual(nonAdRes.ok, true);
+    assert.strictEqual(nonAdRes.skipped, false);
+    assert.strictEqual(nonAdRes.reason, 'not_ad_break');
+    assert.strictEqual(nonAdRes.offsetAfter, -10);
+
+    // --- 12. pinnedUrl cache invalidation when CDN DAI variant changes ---
+    shazamAligner._clearAdCache();
+    // Build a valid 128kbps CBR MPEG1 Layer III buffer (16000 B/s * 600s = 9.6MB virtual Range server)
+    const mp3TotalBytes = 16000 * 600;
+    const mp3FrameHeader = Buffer.from([0xff, 0xfb, 0x90, 0x00]); // MPEG1, Layer III, 128kbps
+    srv = http.createServer((req, res) => {
+      const m = /^bytes=(\d+)-(\d*)$/.exec(String(req.headers.range || ''));
+      const start = m ? parseInt(m[1], 10) : 0;
+      const end = m && m[2] ? Math.min(mp3TotalBytes - 1, parseInt(m[2], 10)) : Math.min(mp3TotalBytes - 1, start + 4095);
+      const len = Math.max(1, end - start + 1);
+      const body = Buffer.alloc(len, 0);
+      if (start === 0 && len >= 4) mp3FrameHeader.copy(body, 0);
+      else if (start <= 4 && len >= 4) mp3FrameHeader.copy(body, 0);
+      res.writeHead(206, {
+        'Content-Type': 'audio/mpeg',
+        'Content-Range': `bytes ${start}-${end}/${mp3TotalBytes}`,
+        'Content-Length': String(len),
+      });
+      res.end(body);
+    });
+    await new Promise(r => srv.listen(0, '127.0.0.1', r));
+    const port = srv.address().port;
+    const origUrl = `http://127.0.0.1:${port}/megaphone-orig.mp3`;
+    const variantA = `http://127.0.0.1:${port}/variant-a.mp3`;
+    const variantB = `http://127.0.0.1:${port}/variant-b.mp3`;
+
+    // Variant A has ad [200, 260) (60s -> offsetAfter=-60)
+    const varAWorker = makeTimelineWorker([
+      { start: 0, end: 200, offset: 0 },
+      { start: 260, end: 600, offset: -60 },
+    ]);
+    shazamAligner._setTestQueryWorker(varAWorker);
+    shazamAligner.rememberPinnedUrl('pod_pin_inv', origUrl, variantA, mp3TotalBytes);
+    const resA = await shazamAligner.scanUpcomingAd({
+      podcastId: 'pod_pin_inv',
+      sigPath: fakeSig,
+      audioUrl: origUrl,
+      audioTime: 180,
+      durationSec: 600,
+      currentOffset: 0,
+      lookaheadSec: 35,
+    });
+    assert.strictEqual(resA.adAhead, true);
+    assert.ok(Math.abs(resA.adEnd - 260) <= 0.6, `variantA expected adEnd ~260, got ${resA.adEnd}`);
+
+    // Now switch pinnedUrl to Variant B which has a DIFFERENT 30s ad [200, 230) (offsetAfter=-30)!
+    const varBWorker = makeTimelineWorker([
+      { start: 0, end: 200, offset: 0 },
+      { start: 230, end: 600, offset: -30 },
+    ]);
+    shazamAligner._setTestQueryWorker(varBWorker);
+    shazamAligner.rememberPinnedUrl('pod_pin_inv', origUrl, variantB, mp3TotalBytes);
+    const resB = await shazamAligner.scanUpcomingAd({
+      podcastId: 'pod_pin_inv',
+      sigPath: fakeSig,
+      audioUrl: origUrl,
+      audioTime: 180,
+      durationSec: 600,
+      currentOffset: 0,
+      lookaheadSec: 35,
+    });
+    assert.strictEqual(resB.adAhead, true);
+    assert.notStrictEqual(resB.cached, true, 'changing pinnedUrl must invalidate previous DAI ad cache');
+    assert.ok(Math.abs(resB.adEnd - 230) <= 0.6, `variantB expected adEnd ~230, got ${resB.adEnd}`);
+    assert.strictEqual(resB.offsetAfter, -30);
+  } finally {
+    shazamAligner._setTestQueryWorker(null);
+    shazamAligner._clearAdCache();
+    if (srv) await new Promise(r => srv.close(r));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function testPodcastAdHttpRoutesAndBackfill() {
+  const http = require('http');
+  const shazamAligner = require('../lib/media/shazam-aligner');
+  const { createMediaRoutes } = require('../lib/media/media-routes');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-ad-routes-test-'));
+  const dataDir = path.join(tmpRoot, 'data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const fakeAudio = path.join(tmpRoot, 'ep.mp3');
+  const fakeSig = path.join(tmpRoot, 'ep.shazamsignature');
+  fs.writeFileSync(fakeAudio, Buffer.alloc(64 * 1024, 0));
+  fs.writeFileSync(fakeSig, Buffer.from('fake-sig'));
+
+  let srv = null;
+  let cloudSrv = null;
+  try {
+    const store = podcastStoreMod.createPodcastStore(dataDir);
+    const doc = store.importPodcast({
+      source: 'local',
+      title: 'DAI Route Test Episode',
+      audioPath: fakeAudio,
+      durationSec: 1800,
+      subtitleText: '1\n00:00:01,000 --> 00:00:05,000\nThat guy watched a movie and pondered a miracle during the test.\n',
+      subtitleFileName: 'ep.srt',
+      vocabLibrary: 'ielts',
+      targetLang: 'zh',
+    });
+    doc.shazamSigPath = fakeSig;
+    store.save(doc);
+
+    // Timeline: [0, 45) pre-roll, [45, 345) clean (offset=-45), [345, 405) mid-roll ad (60s),
+    // [405, 600) clean (offset=-105), [600, 615) non-ad music pause, [615, 1800) clean (offset=-105)
+    shazamAligner._clearAdCache();
+    shazamAligner._setTestQueryWorker(({ absSeekSec }) => {
+      const t = Number(absSeekSec);
+      if (t >= 45 && t < 345) return { ok: true, matched: true, ttmlSec: t - 45, ms: 3 };
+      if (t >= 405 && t < 600) return { ok: true, matched: true, ttmlSec: t - 105, ms: 3 };
+      if (t >= 615 && t < 1800) return { ok: true, matched: true, ttmlSec: t - 105, ms: 3 };
+      return { ok: true, matched: false, adBreak: true, ms: 3 };
+    });
+
+    const makeServer = (mode) => {
+      const handleMedia = createMediaRoutes({
+        dataDir,
+        storage: null,
+        upstream: null,
+        mirroring: () => false,
+        mode,
+        isSameMachineRequest: () => true,
+        requestSession: () => null,
+        requireCsrf: () => true,
+        readBody: (req) => new Promise((resolve) => {
+          const chunks = [];
+          req.on('data', c => chunks.push(c));
+          req.on('end', () => resolve(Buffer.concat(chunks)));
+        }),
+        json: (res, code, obj) => {
+          res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify(obj));
+        },
+      });
+      return http.createServer((req, res) => {
+        const u = new URL(req.url, 'http://127.0.0.1');
+        handleMedia(req, res, u.pathname);
+      });
+    };
+
+    srv = makeServer('local');
+    await new Promise(r => srv.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${srv.address().port}`;
+
+    // 1. POST /scan-ad: normal fast-path
+    const rFast = await fetch(`${base}/api/media/podcasts/${doc.id}/scan-ad`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioTime: 100, durationSec: 1800, currentOffset: -45, lookaheadSec: 35 }),
+    }).then(r => r.json());
+    assert.strictEqual(rFast.ok, true);
+    assert.strictEqual(rFast.adAhead, false);
+
+    // 2. POST /scan-ad: null currentOffset must return missing_current_offset (not coerce to 0!)
+    const rNullOff = await fetch(`${base}/api/media/podcasts/${doc.id}/scan-ad`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioTime: 100, durationSec: 1800, currentOffset: null, lookaheadSec: 35 }),
+    }).then(r => r.json());
+    assert.strictEqual(rNullOff.ok, false);
+    assert.strictEqual(rNullOff.reason, 'missing_current_offset');
+
+    // 3. POST /scan-ad: detects upcoming mid-roll [345, 405)
+    const rMid = await fetch(`${base}/api/media/podcasts/${doc.id}/scan-ad`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioTime: 325, durationSec: 1800, currentOffset: -45, lookaheadSec: 35 }),
+    }).then(r => r.json());
+    assert.strictEqual(rMid.ok, true);
+    assert.strictEqual(rMid.adAhead, true);
+    assert.ok(Math.abs(rMid.adStart - 345) <= 0.5, `HTTP scan-ad expected adStart ~345, got ${rMid.adStart}`);
+    assert.ok(Math.abs(rMid.adEnd - 405) <= 0.5, `HTTP scan-ad expected adEnd ~405, got ${rMid.adEnd}`);
+    assert.strictEqual(rMid.offsetAfter, -105);
+
+    // 4. POST /skip-ad: pre-roll at 0:00 -> adEnd=45
+    const rPre = await fetch(`${base}/api/media/podcasts/${doc.id}/skip-ad`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioTime: 0, durationSec: 1800, prevOffset: null }),
+    }).then(r => r.json());
+    assert.strictEqual(rPre.ok, true);
+    assert.strictEqual(rPre.skipped, true);
+    assert.strictEqual(rPre.preRoll, true);
+    assert.strictEqual(rPre.adEnd, 45);
+    assert.strictEqual(rPre.offsetAfter, -45);
+
+    // 5. POST /skip-ad: non-ad music pause guardrail at [600, 615)
+    const rMusic = await fetch(`${base}/api/media/podcasts/${doc.id}/skip-ad`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioTime: 605, durationSec: 1800, prevOffset: -105 }),
+    }).then(r => r.json());
+    assert.strictEqual(rMusic.ok, true);
+    assert.strictEqual(rMusic.skipped, false);
+    assert.strictEqual(rMusic.reason, 'not_ad_break');
+
+    // 6. POST /scan-ad & /skip-ad: 404 on unknown podcast id
+    const r404a = await fetch(`${base}/api/media/podcasts/nonexistent_pod/scan-ad`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioTime: 10, currentOffset: 0 }),
+    });
+    assert.strictEqual(r404a.status, 404);
+    const r404b = await fetch(`${base}/api/media/podcasts/nonexistent_pod/skip-ad`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioTime: 10 }),
+    });
+    assert.strictEqual(r404b.status, 404);
+
+    // 7. Non-local mode returns not_local cleanly
+    cloudSrv = makeServer('cloud');
+    await new Promise(r => cloudSrv.listen(0, '127.0.0.1', r));
+    const cloudBase = `http://127.0.0.1:${cloudSrv.address().port}`;
+    const rCloudScan = await fetch(`${cloudBase}/api/media/podcasts/${doc.id}/scan-ad`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioTime: 100, currentOffset: 0 }),
+    }).then(r => r.json());
+    assert.strictEqual(rCloudScan.reason, 'not_local');
+    const rCloudSkip = await fetch(`${cloudBase}/api/media/podcasts/${doc.id}/skip-ad`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audioTime: 0 }),
+    }).then(r => r.json());
+    assert.strictEqual(rCloudSkip.reason, 'not_local');
+
+    // 8. Legacy pre-v2.7.5 podcast JSON missing isBasic is backfilled lazily on GET /api/media/podcasts/:id
+    const legacyDoc = store.get(doc.id);
+    for (const m of legacyDoc.vocabMatch.matches) delete m.isBasic;
+    store.save(legacyDoc);
+    const rGet = await fetch(`${base}/api/media/podcasts/${doc.id}`).then(r => r.json());
+    assert.strictEqual(rGet.ok, true);
+    assert.ok(rGet.vocabMatch.matches.length >= 2);
+    for (const m of rGet.vocabMatch.matches) {
+      assert.strictEqual(typeof m.isBasic, 'boolean', `legacy podcast match ${m.word} must backfill isBasic`);
+    }
+    const byW = Object.fromEntries(rGet.vocabMatch.matches.map(m => [m.word.toLowerCase(), m]));
+    if (byW.guy) assert.strictEqual(byW.guy.isBasic, true);
+    if (byW.movie) assert.strictEqual(byW.movie.isBasic, true);
+    if (byW.test) assert.strictEqual(byW.test.isBasic, true);
+    if (byW.miracle) assert.strictEqual(byW.miracle.isBasic, false);
+    if (byW.ponder) assert.strictEqual(byW.ponder.isBasic, false);
+  } finally {
+    shazamAligner._setTestQueryWorker(null);
+    shazamAligner._clearAdCache();
+    if (srv) await new Promise(r => srv.close(r));
+    if (cloudSrv) await new Promise(r => cloudSrv.close(r));
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
+
+function testMediaChannelsVocabFilter() {
+  const vm = require('vm');
+  const code = fs.readFileSync(path.join(__dirname, '..', 'js', 'media-channels.js'), 'utf8');
+  const mockDoc = {
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+    createElement: () => ({ className: '', style: {}, dataset: {}, innerHTML: '', textContent: '', append() {}, appendChild() {}, addEventListener() {} }),
+  };
+  const sandbox = {
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    URL,
+    Date,
+    Math,
+    JSON,
+    Object,
+    Array,
+    Set,
+    Map,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Promise,
+    document: mockDoc,
+    window: null,
+  };
+  sandbox.window = sandbox;
+  sandbox.window.Store = {
+    getSettings: () => ({ library: 'ielts', podcastPrefs: {} }),
+    getKnownWords: (lib) => (lib === 'ielts' ? new Set(['mastered_known\u0000/m/']) : new Set()),
+  };
+  sandbox.window.Review = {
+    INTERVALS_MIN: [5, 30, 720, 1440, 2880, 5760, 10080, 21600],
+    getLib: (lib) => (lib === 'ielts' ? {
+      words: {
+        'learning_hi|/l/': { word: { word: 'learning_hi' }, stage: 2 },
+        'learning_lo|/l/': { word: { word: 'learning_lo' }, stage: 0 },
+        'mastered_srs|/m/': { word: { word: 'mastered_srs' }, stage: 8 },
+      },
+    } : { words: {} }),
+  };
+  vm.runInNewContext(code, sandbox, { filename: 'js/media-channels.js' });
+  assert.ok(sandbox.window.MediaChannels && typeof sandbox.window.MediaChannels.filterVocabMatches === 'function', 'MediaChannels.filterVocabMatches must be exported');
+
+  const vocabMatch = {
+    totalHits: 30,
+    uniqueCount: 7,
+    matches: [
+      { word: 'guy', count: 10, isBasic: true, meaning: '家伙' },
+      { word: 'mastered_known', count: 6, isBasic: false, meaning: '已掌握' },
+      { word: 'mastered_srs', count: 5, isBasic: false, meaning: '记忆完成' },
+      { word: 'unlearned_a', count: 4, isBasic: false, meaning: '未背词A' },
+      { word: 'learning_lo', count: 1, isBasic: false, meaning: '正在背低频' },
+      { word: 'learning_hi', count: 3, isBasic: false, meaning: '正在背高频' },
+      { word: 'unlearned_b', count: 2, isBasic: false, meaning: '未背词B' },
+    ],
+  };
+
+  // 1. Default filter: learning + unlearned, excludeBasicWords=true
+  const res1 = sandbox.window.MediaChannels.filterVocabMatches(vocabMatch, 'ielts', {
+    vocabFilterStates: ['learning', 'unlearned'],
+    excludeBasicWords: true,
+    ignoredVocabWords: [],
+    pinnedVocabWords: [],
+  });
+  assert.deepStrictEqual(
+    Array.from(res1.matches, m => m.word),
+    ['learning_hi', 'learning_lo', 'unlearned_a', 'unlearned_b'],
+    'must classify 3 states, exclude mastered & basic words, and sort learning -> unlearned -> count desc'
+  );
+  assert.strictEqual(res1.rawUniqueCount, 7);
+  assert.strictEqual(res1.uniqueCount, 4);
+
+  // 2. Include mastered + include basic words
+  const res2 = sandbox.window.MediaChannels.filterVocabMatches(vocabMatch, 'ielts', {
+    vocabFilterStates: ['learning', 'unlearned', 'mastered'],
+    excludeBasicWords: false,
+    ignoredVocabWords: ['unlearned_a'],
+    pinnedVocabWords: [],
+  });
+  assert.deepStrictEqual(
+    Array.from(res2.matches, m => m.word),
+    ['learning_hi', 'learning_lo', 'guy', 'unlearned_b', 'mastered_known', 'mastered_srs'],
+    'ignored word must be excluded while basic and mastered words follow state/count sort'
+  );
+
+  // 3. Pinned words force-include even if basic/mastered/ignored and ALWAYS sort first
+  const res3 = sandbox.window.MediaChannels.filterVocabMatches(vocabMatch, 'ielts', {
+    vocabFilterStates: ['learning'],
+    excludeBasicWords: true,
+    ignoredVocabWords: ['learning_lo', 'mastered_known'],
+    pinnedVocabWords: ['mastered_known', 'guy'],
+  });
+  assert.deepStrictEqual(
+    Array.from(res3.matches, m => m.word),
+    ['guy', 'mastered_known', 'learning_hi'],
+    'pinned words must override basic/mastered/ignored filters and sort first'
+  );
+}
+
+function testPodcastPreviewRendererLayouts() {
+  const Render = require('../js/render');
+  function createSpyCtx() {
+    const texts = [];
+    let nanSeen = false;
+    const checkNums = (...nums) => {
+      for (const n of nums) {
+        if (typeof n === 'number' && !Number.isFinite(n)) nanSeen = true;
+      }
+    };
+    const ctx = {
+      save() {}, restore() {}, setTransform(...a) { checkNums(...a); },
+      fillRect(x, y, w, h) { checkNums(x, y, w, h); },
+      strokeRect(x, y, w, h) { checkNums(x, y, w, h); },
+      beginPath() {}, closePath() {}, fill() {}, stroke() {}, clip() {},
+      moveTo(x, y) { checkNums(x, y); }, lineTo(x, y) { checkNums(x, y); },
+      arc(x, y, r, s, e) { checkNums(x, y, r, s, e); },
+      arcTo(x1, y1, x2, y2, r) { checkNums(x1, y1, x2, y2, r); },
+      quadraticCurveTo(a, b, c, d) { checkNums(a, b, c, d); },
+      bezierCurveTo(a, b, c, d, e, f) { checkNums(a, b, c, d, e, f); },
+      measureText(s) { return { width: String(s || '').length * 10 }; },
+      fillText(s, x, y) { checkNums(x, y); texts.push({ text: String(s || ''), x, y }); },
+      createLinearGradient(a, b, c, d) { checkNums(a, b, c, d); return { addColorStop() {} }; },
+      createRadialGradient(a, b, c, d, e, f) { checkNums(a, b, c, d, e, f); return { addColorStop() {} }; },
+      setLineDash() {},
+    };
+    return { ctx, texts, hasNaN: () => nanSeen };
+  }
+
+  const theme = { bg: '#f5f7fb', ink: '#111827', sub: '#6b7280', accent: '#007aff', accentSoft: 'rgba(0,122,255,0.16)', line: '#e5e7eb' };
+  const baseSettings = { layout: 'group', bgPattern: 'none', fontStyle: 'hei', offWords: { x: 0, y: 0 }, offReminders: { x: 0, y: 0 }, custom: {} };
+  const sampleVocab = [
+    { word: 'ponder', phonetic: '/ˈpɒndə/', meaning: 'v. 沉思', forms: ['ponder'] },
+    { word: 'miracle', phonetic: '/ˈmɪrəkl/', meaning: 'n. 奇迹', forms: ['miracle'] },
+    { word: 'ubiquitous', phonetic: '/juːˈbɪkwɪtəs/', meaning: 'adj. 无处不在的', forms: ['ubiquitous'] },
+  ];
+
+  // 1. right layout: vocab panel on right half (x > W/2), subtitle on left half
+  const spyRight = createSpyCtx();
+  Render.draw(spyRight.ctx, {
+    page: 'podcast', width: 1920, height: 1080, theme, settings: baseSettings,
+    podcast: {
+      showTitle: 'TED Business', title: 'Ep 1', timeLabel: '02:10',
+      primary: 'Take a moment to ponder the ubiquitous miracle.',
+      secondary: '花一点时间思考这个无处不在的奇迹。',
+      currentText: 'Take a moment to ponder the ubiquitous miracle.',
+      vocabLibraryLabel: '雅思', vocabFilterLabel: '正在记忆·未背过',
+      showVocabPanel: true, vocabPanelPosition: 'right',
+      vocabMatches: sampleVocab,
+    },
+  });
+  assert.strictEqual(spyRight.hasNaN(), false, 'right layout must emit zero NaN coords');
+  const rightHead = spyRight.texts.find(t => t.text.includes('词书实时捕捉'));
+  assert.ok(rightHead && rightHead.x > 1920 * 0.5, `right vocab panel must render on right half, got x=${rightHead && rightHead.x}`);
+  assert.ok(spyRight.texts.some(t => t.text.includes('正在记忆·未背过')), 'filter label must render');
+
+  // 2. left layout: vocab panel on left half (x < W * 0.35)
+  const spyLeft = createSpyCtx();
+  Render.draw(spyLeft.ctx, {
+    page: 'podcast', width: 1920, height: 1080, theme, settings: baseSettings,
+    podcast: {
+      showTitle: 'TED Business', title: 'Ep 1', timeLabel: '02:10',
+      primary: 'Take a moment to ponder.', secondary: '沉思片刻。',
+      showVocabPanel: true, vocabPanelPosition: 'left',
+      vocabLibraryLabel: '雅思', vocabMatches: sampleVocab,
+    },
+  });
+  assert.strictEqual(spyLeft.hasNaN(), false, 'left layout must emit zero NaN coords');
+  const leftHead = spyLeft.texts.find(t => t.text.includes('词书实时捕捉'));
+  assert.ok(leftHead && leftHead.x < 1920 * 0.35, `left vocab panel must render on left half, got x=${leftHead && leftHead.x}`);
+
+  // 3. bottom layout: vocab strip on bottom half (y > H * 0.5)
+  const spyBottom = createSpyCtx();
+  Render.draw(spyBottom.ctx, {
+    page: 'podcast', width: 1920, height: 1080, theme, settings: baseSettings,
+    podcast: {
+      showTitle: 'TED Business', title: 'Ep 1', timeLabel: '02:10',
+      primary: 'Take a moment to ponder.', secondary: '沉思片刻。',
+      showVocabPanel: true, vocabPanelPosition: 'bottom',
+      vocabLibraryLabel: '雅思', vocabMatches: sampleVocab,
+    },
+  });
+  assert.strictEqual(spyBottom.hasNaN(), false, 'bottom layout must emit zero NaN coords');
+  const bottomHead = spyBottom.texts.find(t => t.text.includes('词书实时捕捉'));
+  assert.ok(bottomHead && bottomHead.y > 1080 * 0.5, `bottom vocab strip must render in lower half, got y=${bottomHead && bottomHead.y}`);
+
+  // 4. hidden panel & empty vocab: must NOT render panel
+  for (const podPatch of [
+    { showVocabPanel: false, vocabMatches: sampleVocab },
+    { showVocabPanel: true, vocabMatches: [] },
+  ]) {
+    const spyOff = createSpyCtx();
+    Render.draw(spyOff.ctx, {
+      page: 'podcast', width: 1920, height: 1080, theme, settings: baseSettings,
+      podcast: Object.assign({ showTitle: 'TED', title: 'Ep', primary: 'Hello world', secondary: '你好' }, podPatch),
+    });
+    assert.strictEqual(spyOff.hasNaN(), false);
+    assert.strictEqual(spyOff.texts.some(t => t.text.includes('词书实时捕捉')), false, 'hidden/empty vocab must NOT draw panel');
+  }
+
+  // 5. adSkipping & adBreak notices
+  const spySkip = createSpyCtx();
+  Render.draw(spySkip.ctx, {
+    page: 'podcast', width: 1920, height: 1080, theme, settings: baseSettings,
+    podcast: { showTitle: 'TED', title: 'Ep', primary: 'ignored', adBreak: true, adSkipping: true, showVocabPanel: false },
+  });
+  assert.ok(spySkip.texts.some(t => t.text.includes('正在无缝跳过动态广告')), 'adSkipping notice must render');
+
+  const spyAd = createSpyCtx();
+  Render.draw(spyAd.ctx, {
+    page: 'podcast', width: 1920, height: 1080, theme, settings: baseSettings,
+    podcast: { showTitle: 'TED', title: 'Ep', primary: 'ignored', adBreak: true, adSkipping: false, showVocabPanel: false },
+  });
+  assert.ok(spyAd.texts.some(t => t.text.includes('动态插播广告中')), 'adBreak notice must render');
+}
+
+async function testCompanionAndLiveWallpaperIntegration() {
+  const net = require('net');
+  const vm = require('vm');
+  const { spawn } = require('child_process');
+  const freePort = () => new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+    s.on('error', reject);
+  });
+
+  // 1. Live HTTP contract against real companion.js process in WORDPAPER_TEST_MODE
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-companion-v275-'));
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'companion.js')], {
+    cwd: path.join(__dirname, '..'),
+    stdio: 'ignore',
+    env: Object.assign({}, process.env, {
+      WORDPAPER_TEST_MODE: '1',
+      WORDPAPER_PORT: String(port),
+      WORDPAPER_COMPANION_DATA_DIR: temp,
+      WORDPAPER_STATE_PATH: path.join(temp, 'state.json'),
+      WORDPAPER_CONFIG_PATH: path.join(temp, 'config.json'),
+      WORDPAPER_CUSTOM_WORDS_PATH: path.join(temp, 'custom-words.json'),
+    }),
+  });
+  try {
+    let ready = false;
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      try {
+        const r = await fetch(`${base}/status.json`);
+        if (r.ok) { ready = true; break; }
+      } catch {}
+      await new Promise(r => setTimeout(r, 120));
+    }
+    assert.strictEqual(ready, true, 'companion.js test server did not become ready');
+
+    // Sync podcast state with v2.7.5 fields
+    const postRes = await fetch(`${base}/desktop-live-podcast.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        active: true,
+        channel: 'podcast',
+        podcastId: 'pod_v275',
+        title: 'Episode 275',
+        showTitle: 'TED Business',
+        playing: true,
+        currentTime: 42.5,
+        timeOffset: -10,
+        adBreak: true,
+        adSkipping: false,
+        adSkipNotice: '',
+        showVocabPanel: false,
+        vocabPanelPosition: 'bottom',
+        vocabFilterLabel: '正在记忆·未背过',
+        cues: [{ startSec: 1, endSec: 5, text: 'Ponder the miracle.', translations: { zh: '思考奇迹。' } }],
+        vocabDict: {},
+        vocabOrder: [],
+      }),
+    }).then(r => r.json());
+    assert.strictEqual(postRes.ok, true);
+
+    const state1 = await fetch(`${base}/desktop-live-podcast.json`).then(r => r.json());
+    assert.strictEqual(state1.ok, true);
+    assert.strictEqual(state1.playing, true);
+    assert.strictEqual(state1.adBreak, true);
+    assert.strictEqual(state1.adSkipping, false);
+    assert.strictEqual(state1.showVocabPanel, false);
+    assert.strictEqual(state1.vocabPanelPosition, 'bottom');
+    assert.strictEqual(state1.vocabFilterLabel, '正在记忆·未背过');
+
+    // Trigger action: skip-ad -> MUST set adSkipping=true, increment seq, set action='skip-ad', and NOT flip playing!
+    const actRes = await fetch(`${base}/desktop-live-podcast-action.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'skip-ad' }),
+    }).then(r => r.json());
+    assert.strictEqual(actRes.ok, true);
+    assert.strictEqual(actRes.action, 'skip-ad');
+    assert.ok(actRes.seq >= 1);
+
+    const state2 = await fetch(`${base}/desktop-live-podcast.json`).then(r => r.json());
+    assert.strictEqual(state2.playing, true, 'skip-ad action must NOT flip playing state');
+    assert.strictEqual(state2.adSkipping, true, 'skip-ad action must immediately mark adSkipping=true');
+
+    const actPoll = await fetch(`${base}/desktop-live-podcast-action.json`).then(r => r.json());
+    assert.strictEqual(actPoll.action, 'skip-ad');
+    assert.strictEqual(actPoll.seq, actRes.seq);
+
+    // Clear adSkipping & emit adSkipNotice + switch vocabPanelPosition to 'left' & showVocabPanel=true
+    await fetch(`${base}/desktop-live-podcast.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        active: true,
+        channel: 'podcast',
+        playing: true,
+        adBreak: false,
+        adSkipping: false,
+        adSkipNotice: '⚡ 已无缝跳过 01:00 动态广告',
+        showVocabPanel: true,
+        vocabPanelPosition: 'left',
+        vocabDict: { ponder: { word: 'ponder', phonetic: '/ˈpɒndə/', meaning: 'v. 沉思' } },
+        vocabOrder: [{ word: 'ponder', phonetic: '/ˈpɒndə/', meaning: 'v. 沉思' }],
+      }),
+    });
+    const state3 = await fetch(`${base}/desktop-live-podcast.json`).then(r => r.json());
+    assert.strictEqual(state3.adBreak, false);
+    assert.strictEqual(state3.adSkipping, false);
+    assert.strictEqual(state3.adSkipNotice, '⚡ 已无缝跳过 01:00 动态广告');
+    assert.strictEqual(state3.showVocabPanel, true);
+    assert.strictEqual(state3.vocabPanelPosition, 'left');
+    assert.ok(state3.cuesVer > state1.cuesVer, 'updating vocabDict/vocabOrder must bump cuesVer');
+  } finally {
+    try { child.kill('SIGTERM'); } catch {}
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+
+  // 2. Verify desktop-live-wallpaper.html DOM layout states + v2.7.4 dual-buffered .canvas-frame intactness
+  const html = fs.readFileSync(path.join(__dirname, '..', 'desktop-live-wallpaper.html'), 'utf8');
+  assert.ok(html.includes('id="canvas-frame-a"') && html.includes('id="canvas-frame-b"'), 'v2.7.4 dual-buffered .canvas-frame DOM must remain intact');
+  assert.ok(html.includes('.vocab-panel[hidden]') && html.includes('pos-right') && html.includes('pos-left') && html.includes('pos-bottom'), 'vocab position CSS classes must be present');
+  const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(html);
+  assert.ok(scriptMatch, 'desktop-live-wallpaper.html inline script must exist');
+
+  const els = new Map();
+  function makeEl(id) {
+    const classes = new Set();
+    const el = {
+      id,
+      hidden: false,
+      textContent: '',
+      innerHTML: '',
+      style: { setProperty() {} },
+      offsetWidth: 0,
+      classList: {
+        add(...cs) { cs.forEach(c => classes.add(c)); },
+        remove(...cs) { cs.forEach(c => classes.delete(c)); },
+        toggle(c, v) { if (v === undefined) { if (classes.has(c)) classes.delete(c); else classes.add(c); } else if (v) classes.add(c); else classes.delete(c); },
+        contains(c) { return classes.has(c); },
+      },
+      querySelectorAll: () => [],
+      querySelector: () => null,
+      addEventListener() {},
+      removeAttribute() {},
+      setAttribute() {},
+    };
+    els.set(id, el);
+    return el;
+  }
+  const ids = [
+    'pod-view', 'novel-view', 'words-view', 'canvas-view', 'canvas-frame-a', 'canvas-frame-b',
+    'canvas-img-a', 'canvas-img-b', 'pod-main-grid', 'pod-vocab-panel', 'pod-vocab-list',
+    'pod-vocab-badge', 'pod-vocab-filter-tag', 'pod-ad-notice', 'pod-show-name', 'pod-ep-title',
+    'pod-state-tag', 'pod-timecode', 'pod-progress-fill', 'prev-line', 'active-card',
+    'active-primary', 'active-secondary', 'next-line-1', 'next-line-2', 'pod-cue-counter',
+    'bg-layer', 'bg-photo', 'bg-pattern',
+  ];
+  ids.forEach(makeEl);
+
+  let mockStatePayload = {
+    ok: true, active: true, channel: 'podcast', playing: true,
+    podcastId: 'pod1', title: 'Ep', showTitle: 'Show',
+    currentTime: 2, timeOffset: 0, durationSec: 100, playbackRate: 1, updatedAt: Date.now(),
+    displayMode: 'bilingual', targetLang: 'zh', vocabLibraryLabel: '雅思',
+    showVocabPanel: true, vocabPanelPosition: 'right', vocabFilterLabel: '正在记忆·未背过',
+    adBreak: false, adSkipping: false, adSkipNotice: '',
+    cuesVer: 1,
+    cues: [{ startSec: 0, endSec: 10, text: 'Ponder the miracle.', translations: { zh: '思考奇迹。' } }],
+    vocabDict: { ponder: { word: 'ponder', phonetic: '/ˈpɒndə/', meaning: 'v. 沉思' } },
+    vocabOrder: [{ word: 'ponder', phonetic: '/ˈpɒndə/', meaning: 'v. 沉思' }],
+  };
+
+  const sandbox = {
+    console,
+    Date, Math, JSON, Object, Array, Set, Map, String, Number, Boolean, RegExp, Promise, URL, URLSearchParams, encodeURIComponent, decodeURIComponent,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    requestAnimationFrame: (fn) => fn(),
+    fetch: async () => ({ ok: true, json: async () => mockStatePayload }),
+    EventSource: function MockES() { this.addEventListener = () => {}; this.close = () => {}; },
+    location: { search: '', origin: 'http://127.0.0.1:17321' },
+    document: {
+      documentElement: { style: { setProperty() {} } },
+      body: makeEl('body'),
+      querySelector: (sel) => {
+        if (sel && sel.startsWith('#')) return els.get(sel.slice(1)) || makeEl(sel.slice(1));
+        return null;
+      },
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+    window: null,
+  };
+  sandbox.window = sandbox;
+  const instrumentedScript = scriptMatch[1].replace(/\}\)\(\);\s*$/, 'window.__testPoll = pollState;\n})();');
+  vm.runInNewContext(instrumentedScript, sandbox, { filename: 'desktop-live-wallpaper.html' });
+
+  // Wait for startup pollState() to settle, then assert Case 1: pos-right + filter tag
+  await new Promise(r => setTimeout(r, 20));
+  await sandbox.__testPoll();
+  assert.strictEqual(els.get('pod-vocab-panel').hidden, false);
+  assert.strictEqual(els.get('pod-main-grid').classList.contains('pos-right'), true);
+  assert.strictEqual(els.get('pod-main-grid').classList.contains('no-vocab'), false);
+  assert.strictEqual(els.get('pod-vocab-filter-tag').textContent, '正在记忆·未背过');
+  assert.strictEqual(els.get('pod-vocab-filter-tag').hidden, false);
+
+  // Case 2: pos-left & pos-bottom
+  mockStatePayload = Object.assign({}, mockStatePayload, { vocabPanelPosition: 'left' });
+  await sandbox.__testPoll();
+  assert.strictEqual(els.get('pod-main-grid').classList.contains('pos-left'), true);
+  assert.strictEqual(els.get('pod-main-grid').classList.contains('pos-right'), false);
+
+  mockStatePayload = Object.assign({}, mockStatePayload, { vocabPanelPosition: 'bottom' });
+  await sandbox.__testPoll();
+  assert.strictEqual(els.get('pod-main-grid').classList.contains('pos-bottom'), true);
+
+  // Case 3: showVocabPanel=false hides panel and adds no-vocab
+  mockStatePayload = Object.assign({}, mockStatePayload, { showVocabPanel: false });
+  await sandbox.__testPoll();
+  assert.strictEqual(els.get('pod-vocab-panel').hidden, true);
+  assert.strictEqual(els.get('pod-main-grid').classList.contains('no-vocab'), true);
+
+  // Case 4: adSkipping state & adSkipNotice pill
+  mockStatePayload = Object.assign({}, mockStatePayload, { adBreak: true, adSkipping: true, adSkipNotice: '' });
+  await sandbox.__testPoll();
+  assert.ok(els.get('active-primary').textContent.includes('正在定位广告终点并无缝跳过'));
+  assert.strictEqual(els.get('pod-state-tag').textContent, '⚡ 正在跳过广告');
+
+  mockStatePayload = Object.assign({}, mockStatePayload, { adBreak: false, adSkipping: false, adSkipNotice: '⚡ 已无缝跳过 01:00 动态广告' });
+  await sandbox.__testPoll();
+  assert.strictEqual(els.get('pod-ad-notice').hidden, false);
+  assert.strictEqual(els.get('pod-ad-notice').textContent, '⚡ 已无缝跳过 01:00 动态广告');
+}
+
 (async () => {
   testVocabMatcher();
+  testBasicWordFilterAndVocabMatcher();
   testNovelStoreAndPagination();
   testPodcastParsers();
   testTranslatorArrayParser();
   testNovelAndPodcastRenderers();
+  testMediaChannelsVocabFilter();
+  testPodcastPreviewRendererLayouts();
   assert.ok(['valid', 'unsigned', 'unknown'].includes(podcastStoreMod.checkBundleSignatureState()), 'checkBundleSignatureState must return a valid enum state');
+  await testShazamAdSkipAlgorithms();
+  await testPodcastAdHttpRoutesAndBackfill();
+  await testCompanionAndLiveWallpaperIntegration();
   await testApplePodcastsSeamlessTakeover();
   console.log('✓ test_media_channels passed');
 })().catch((err) => {

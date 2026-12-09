@@ -3,6 +3,19 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.5] - 2026-12-09
+
+### 播客动态广告（DAI）无缝自动跳过 & 词书实时捕捉全链路自主可控
+
+- **Apple ShazamKit 前瞻式 DAI 广告无缝跳过**：
+  - 后端 `lib/media/shazam-aligner.js` 与 `lib/media/media-routes.js` 新增前瞻扫描 `POST /api/media/podcasts/:id/scan-ad`（正常播放单次探测快路径；检测到偏移落差或广告片段后二分定位精确 `adStart` / `adEnd` / `offsetAfter`）与冷切/片头即刻跳过 `POST /api/media/podcasts/:id/skip-ad`（片头广告直接解析 `adEnd = -offsetAfter`，冷切中插广告二分定位恢复点）；内置数学防误跳红线（必须满足 `adDuration >= 4.5s` 且二次确认广告终点后恢复正文偏移，绝不误跳原片音乐/笑声/停顿），并按 `pinnedUrl` 自动隔离缓存。
+  - 前端 `js/media-channels.js` 接入「自动跳过动态广告」持久化开关（`#chk-podcast-auto-skip-ad`）与广告提示条（`#podcast-ad-bar` / `#btn-podcast-skip-ad`），播放中每 ~25s 自动前瞻并在 `adStart - 0.18s` 执行 60ms 音量淡出 → 精准跳转 `adEnd` → 更新 `podcastSyncOffset` 与逐词卡拉 OK → 80ms 淡入（`finally` 保证原音量无损恢复）；支持手动拖回已跳过广告段自动抑制循环跳过，以及桌面派大星浮窗「⚡ 跳过广告」与实时桌面壁纸状态实时联动。
+- **用户完全掌控「词书实时捕捉」与播客主预览 1:1 对齐**：
+  - 支持一键开关「显示词书实时捕捉」面板、自由切换显示位置（`右侧` / `左侧` / `底部`，桌面实时壁纸分别适配 macOS 右上角 `Macintosh HD` 图标与左侧台前调度安全边距）、按学习状态自由筛选（`正在记忆` / `未背过` / `已记住`）与自动过滤高阶词书中的初中基础高频词（如 `guy` / `movie` / `test` / `mean` 等，`chuzhong` 及非英语词书豁免，且避免误伤 `ponder` / `cater` / `digest` 等雅思/GRE 词头，并自动回填 `v2.7.4` 及之前已导入播客的 `isBasic` 标记）。
+  - 词书命中弹窗升级支持逐词状态徽章与实时 **「⭐ 优先显示 / 取消置顶」**、**「隐藏此词 / 恢复捕捉」** 控制；切词库与记词状态变更通过 `onLibraryChanged` / `onLearningStateChanged` 即时刷新。
+  - `js/render.js`（`renderPodcastPage`）补齐与 `desktop-live-wallpaper.html` 1:1 视觉一致的毛玻璃「词书实时捕捉」面板（完整支持 `right` / `left` / `bottom` / 隐藏状态及广告跳过提示），主窗口预览所见即所得。
+- **`v2.7.1–v2.7.4` 用户应用内 `CDHash` 无损热更新直达**：保持 `scripts/native_app.m`、`scripts/macos-launcher.sh` 与 `scripts/shazam-align.swift` 零改动，应用内「一键更新」直走 Mode A 包外 `payload/` 热更新，100% 保留已授权的 macOS TCC「完全磁盘访问权限」。
+
 ## [2.7.4] - 2026-12-09
 
 ### MacBook 16:10 刘海屏实时桌面壁纸外圈与画布双缓冲原子同步修复

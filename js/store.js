@@ -74,6 +74,15 @@
       footer: '',
       pos: {},                 // { title:{x,y,scale}, footer:{x,y,scale} } fractions 0..1
     },
+    podcastPrefs: {            // Apple Podcasts DAI skip & real-time vocab capture controls
+      autoSkipAd: true,
+      showVocabPanel: true,
+      vocabPanelPosition: 'right', // 'right' | 'left' | 'bottom'
+      vocabFilterStates: ['unlearned', 'learning'],
+      excludeBasicWords: true,
+      ignoredVocabWords: [],
+      pinnedVocabWords: [],
+    },
   };
 
   function parseJSON(raw, fallback) {
@@ -610,6 +619,24 @@
       merged.offReminders = Object.assign({}, DEFAULT_SETTINGS.offReminders, s.offReminders || {});
       merged.bgImagePos = Object.assign({}, DEFAULT_SETTINGS.bgImagePos, s.bgImagePos || {});
       merged.bgImageZoom = Math.max(1, Number(s.bgImageZoom) || DEFAULT_SETTINGS.bgImageZoom);
+      const rawPp = (s.podcastPrefs && typeof s.podcastPrefs === 'object' && !Array.isArray(s.podcastPrefs)) ? s.podcastPrefs : {};
+      merged.podcastPrefs = {
+        autoSkipAd: rawPp.autoSkipAd !== undefined ? Boolean(rawPp.autoSkipAd) : DEFAULT_SETTINGS.podcastPrefs.autoSkipAd,
+        showVocabPanel: rawPp.showVocabPanel !== undefined ? Boolean(rawPp.showVocabPanel) : DEFAULT_SETTINGS.podcastPrefs.showVocabPanel,
+        vocabPanelPosition: ['right', 'left', 'bottom'].includes(rawPp.vocabPanelPosition)
+          ? rawPp.vocabPanelPosition
+          : DEFAULT_SETTINGS.podcastPrefs.vocabPanelPosition,
+        vocabFilterStates: Array.isArray(rawPp.vocabFilterStates)
+          ? rawPp.vocabFilterStates.filter(x => ['unlearned', 'learning', 'mastered'].includes(x))
+          : DEFAULT_SETTINGS.podcastPrefs.vocabFilterStates.slice(),
+        excludeBasicWords: rawPp.excludeBasicWords !== undefined ? Boolean(rawPp.excludeBasicWords) : DEFAULT_SETTINGS.podcastPrefs.excludeBasicWords,
+        ignoredVocabWords: Array.isArray(rawPp.ignoredVocabWords)
+          ? Array.from(new Set(rawPp.ignoredVocabWords.map(w => String(w || '').trim().toLowerCase()).filter(Boolean)))
+          : [],
+        pinnedVocabWords: Array.isArray(rawPp.pinnedVocabWords)
+          ? Array.from(new Set(rawPp.pinnedVocabWords.map(w => String(w || '').trim().toLowerCase()).filter(Boolean)))
+          : [],
+      };
       const mirroredTheme = read('uiTheme', null);
       merged.uiTheme = ['liquid', 'darkliquid'].includes(mirroredTheme)
         ? mirroredTheme

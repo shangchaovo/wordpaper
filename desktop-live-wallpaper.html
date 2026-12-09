@@ -169,11 +169,104 @@
     align-items: center;
     min-height: 0;
   }
+  #pod-main-grid.pos-right:not(.no-vocab) {
+    grid-template-columns: minmax(0, 1.58fr) minmax(270px, 0.60fr);
+    padding-right: clamp(32px, 5vw, 88px);
+  }
+  #pod-main-grid.pos-right:not(.no-vocab) #pod-vocab-panel {
+    margin-top: clamp(22px, 4vh, 52px);
+    align-self: center;
+    max-height: 58vh;
+  }
+  #pod-main-grid.pos-left:not(.no-vocab) {
+    grid-template-columns: minmax(270px, 0.60fr) minmax(0, 1.58fr);
+    padding-left: clamp(56px, 7.5vw, 128px);
+  }
+  #pod-main-grid.pos-left:not(.no-vocab) #pod-vocab-panel {
+    order: -1;
+  }
+  #pod-main-grid.pos-bottom:not(.no-vocab) {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 20px;
+    align-items: center;
+    align-content: center;
+    max-width: 1260px;
+    margin: 0 auto;
+    width: 100%;
+  }
+  #pod-main-grid.pos-bottom:not(.no-vocab) .lyrics-column {
+    max-width: 1060px;
+    width: 100%;
+    margin: 0 auto;
+    gap: 12px;
+  }
+  #pod-main-grid.pos-bottom:not(.no-vocab) .active-card {
+    padding: 24px 32px;
+  }
+  #pod-main-grid.pos-bottom:not(.no-vocab) #next-line-2 {
+    display: none;
+  }
+  #pod-main-grid.pos-bottom:not(.no-vocab) #pod-vocab-panel {
+    width: 100%;
+    max-height: none;
+    padding: 14px 18px 16px;
+    gap: 10px;
+    border-radius: 22px;
+  }
+  #pod-main-grid.pos-bottom:not(.no-vocab) #pod-vocab-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 10px;
+  }
+  #pod-main-grid.pos-bottom:not(.no-vocab) .vocab-card {
+    padding: 10px 13px;
+    min-width: 0;
+  }
+  #pod-main-grid.pos-bottom:not(.no-vocab) .vocab-word,
+  #pod-main-grid.pos-bottom:not(.no-vocab) .vocab-phonetic {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #pod-main-grid.pos-bottom:not(.no-vocab) .vocab-word { font-size: 15.5px; }
+  #pod-main-grid.pos-bottom:not(.no-vocab) .vocab-phonetic { font-size: 11px; }
   .main-grid.no-vocab {
     grid-template-columns: 1fr;
     max-width: 1120px;
     margin: 0 auto;
     width: 100%;
+    padding: 0;
+  }
+  .ad-skip-notice {
+    position: absolute;
+    top: 112px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 6;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 16px;
+    border-radius: 999px;
+    background: var(--glass-strong);
+    border: 1px solid var(--accent);
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12), 0 0 0 3px var(--accent-soft);
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    max-width: 72vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    animation: noticePop 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ad-skip-notice[hidden] { display: none !important; }
+  @keyframes noticePop {
+    0% { opacity: 0; transform: translate(-50%, -6px) scale(0.96); }
+    100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
   }
 
   /* ---------- PODCAST VIEW ---------- */
@@ -265,16 +358,38 @@
     max-height: 62vh;
     overflow: hidden;
   }
+  .vocab-panel[hidden] { display: none !important; }
   .vocab-panel-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 10px;
     font-size: 13px; font-weight: 700; letter-spacing: 0.04em;
     color: var(--accent);
   }
+  .vocab-head-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .vocab-panel-head span.filter-tag {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2.5px 8px;
+    border-radius: 999px;
+    background: var(--line);
+    color: var(--sub);
+    white-space: nowrap;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .vocab-panel-head span.filter-tag[hidden] { display: none !important; }
   .vocab-panel-head span.badge {
     font-size: 11px; padding: 3px 9px; border-radius: 999px;
     background: var(--accent-soft); color: var(--accent);
+    white-space: nowrap;
   }
   .vocab-list { display: flex; flex-direction: column; gap: 9px; overflow: hidden; }
   .vocab-card {
@@ -449,7 +564,8 @@
         <span id="pod-timecode">00:00 / 00:00</span>
       </div>
     </header>
-    <div id="pod-main-grid" class="main-grid">
+    <div id="pod-ad-notice" class="ad-skip-notice" hidden></div>
+    <div id="pod-main-grid" class="main-grid pos-right">
       <div class="lyrics-column">
         <div id="prev-line" class="cue-context"></div>
         <div id="active-card" class="active-card">
@@ -462,7 +578,10 @@
       <aside id="pod-vocab-panel" class="vocab-panel" hidden>
         <div class="vocab-panel-head">
           <span>词书实时捕捉</span>
-          <span id="pod-vocab-badge" class="badge">IELTS</span>
+          <div class="vocab-head-badges">
+            <span id="pod-vocab-filter-tag" class="filter-tag" hidden></span>
+            <span id="pod-vocab-badge" class="badge">IELTS</span>
+          </div>
         </div>
         <div id="pod-vocab-list" class="vocab-list"></div>
       </aside>
@@ -551,12 +670,17 @@
     currentTime: 0,
     timeOffset: 0,
     adBreak: false,
+    adSkipping: false,
+    adSkipNotice: '',
     durationSec: 0,
     playbackRate: 1,
     updatedAt: 0,
     displayMode: 'bilingual',
     targetLang: 'zh',
     vocabLibraryLabel: '词书',
+    showVocabPanel: true,
+    vocabPanelPosition: 'right',
+    vocabFilterLabel: '',
     cuesVer: 0,
     cues: [],
     vocabDict: {},
@@ -906,18 +1030,32 @@
     return ans;
   }
 
+  function normalizeVocabPos(pos) {
+    return (pos === 'left' || pos === 'bottom' || pos === 'right') ? pos : 'right';
+  }
+
   function renderPodVocabFocus(cueIdx) {
     const panel = $('#pod-vocab-panel');
     const grid = $('#pod-main-grid');
     const list = $('#pod-vocab-list');
     const cues = state.cues || [];
     const dict = state.vocabDict || {};
-    if (!Object.keys(dict).length) {
+    const pos = normalizeVocabPos(state.vocabPanelPosition);
+    grid.classList.remove('pos-right', 'pos-left', 'pos-bottom');
+    grid.classList.add(`pos-${pos}`);
+    if (state.showVocabPanel === false || !Object.keys(dict).length) {
       panel.hidden = true; grid.classList.add('no-vocab'); return;
     }
     panel.hidden = false; grid.classList.remove('no-vocab');
     $('#pod-vocab-badge').textContent = state.vocabLibraryLabel || '词书';
+    const filterTag = $('#pod-vocab-filter-tag');
+    if (filterTag) {
+      const fl = String(state.vocabFilterLabel || '').trim();
+      filterTag.textContent = fl;
+      filterTag.hidden = !fl;
+    }
 
+    const maxCards = pos === 'bottom' ? 5 : 6;
     const picked = [], seen = new Set();
     const pushFrom = (idx, isNow) => {
       const c = cues[idx]; if (!c) return;
@@ -925,20 +1063,20 @@
         const k = item.word.toLowerCase();
         if (seen.has(k)) continue;
         seen.add(k); picked.push({ ...item, isNow });
-        if (picked.length >= 6) return;
+        if (picked.length >= maxCards) return;
       }
     };
     pushFrom(cueIdx, true);
-    for (let d = 1; d <= 12 && picked.length < 6; d++) {
+    for (let d = 1; d <= 12 && picked.length < maxCards; d++) {
       pushFrom(cueIdx + d, false);
-      if (picked.length < 6) pushFrom(cueIdx - d, false);
+      if (picked.length < maxCards) pushFrom(cueIdx - d, false);
     }
-    if (picked.length < 6 && Array.isArray(state.vocabOrder)) {
+    if (picked.length < maxCards && Array.isArray(state.vocabOrder)) {
       for (const item of state.vocabOrder) {
         const k = String(item.word || '').toLowerCase();
         if (!k || seen.has(k)) continue;
         seen.add(k); picked.push({ ...item, isNow: false });
-        if (picked.length >= 6) break;
+        if (picked.length >= maxCards) break;
       }
     }
     list.innerHTML = picked.map(it => `
@@ -957,7 +1095,20 @@
     document.body.classList.toggle('is-playing', Boolean(state.playing));
     $('#pod-show-name').textContent = state.showTitle || 'WordPaper · 实时播客壁纸';
     $('#pod-ep-title').textContent = state.title || '等待播客播放…';
-    $('#pod-state-tag').textContent = state.playing ? 'LIVE · 实时同步' : '已暂停';
+    $('#pod-state-tag').textContent = state.adSkipping
+      ? '⚡ 正在跳过广告'
+      : (state.adBreak ? '📢 动态广告中' : (state.playing ? 'LIVE · 实时同步' : '已暂停'));
+    const noticeEl = $('#pod-ad-notice');
+    if (noticeEl) {
+      const noticeText = String(state.adSkipNotice || '').trim();
+      if (noticeText) {
+        if (noticeEl.textContent !== noticeText) noticeEl.textContent = noticeText;
+        noticeEl.hidden = false;
+      } else {
+        noticeEl.hidden = true;
+        noticeEl.textContent = '';
+      }
+    }
 
     const elapsed = state.playing && state.updatedAt
       ? Math.max(0, (Date.now() - state.updatedAt) / 1000) * (Number(state.playbackRate) || 1)
@@ -979,15 +1130,25 @@
       $('#pod-progress-fill').style.width = pctStr;
     }
 
-    if (state.adBreak && cues.length) {
-      if (force || lastRenderedCueIdx !== -3) {
-        lastRenderedCueIdx = -3;
+    if (state.adSkipping || (state.adBreak && cues.length)) {
+      const adModeKey = state.adSkipping ? -4 : -3;
+      if (force || lastRenderedCueIdx !== adModeKey) {
+        lastRenderedCueIdx = adModeKey;
         $('#prev-line').textContent = '';
-        $('#active-primary').textContent = '📢 动态插播广告中';
-        $('#active-secondary').textContent = 'Apple ShazamKit 检测到动态广告片段，广告结束后自动精准同步下一句官方字幕';
+        const primaryEl = $('#active-primary');
+        primaryEl.classList.remove('kara');
+        primaryEl.textContent = state.adSkipping ? '⚡ 正在定位广告终点并无缝跳过…' : '📢 动态插播广告中';
+        $('#active-secondary').textContent = state.adSkipping
+          ? 'Apple ShazamKit 正在精准定位广告终点并自动衔接正文官方字幕'
+          : 'Apple ShazamKit 检测到动态广告片段，广告结束后自动精准同步下一句官方字幕';
         $('#next-line-1').textContent = '';
         $('#next-line-2').textContent = '';
-        $('#pod-cue-counter').textContent = '动态广告插播中 · 正在监听正文恢复…';
+        $('#pod-cue-counter').textContent = state.adSkipping
+          ? '正在无缝跳过动态广告…'
+          : '动态广告插播中 · 正在监听正文恢复…';
+        karaCueIdx = -1;
+        karaKey = '';
+        renderPodVocabFocus(findCueIndexAt(liveTime));
       }
       return;
     }
@@ -1067,7 +1228,7 @@
   function tickKaraoke() {
     clearTimeout(karaTimer);
     karaTimer = null;
-    if (state.channel !== 'podcast' || state.adBreak || karaCueIdx < 0) return;
+    if (state.channel !== 'podcast' || state.adBreak || state.adSkipping || karaCueIdx < 0) return;
     const cue = (state.cues || [])[karaCueIdx];
     if (!cue || !cue.words || !cue.words.length) return;
     const words = cue.words;
@@ -1196,7 +1357,7 @@
       if (!r.ok) return;
       const d = await r.json();
       if (!d || !d.ok) return;
-      const prevKey = `${state.channel}|${state.displayMode}|${state.targetLang}|${state.cuesVer}|${state.playing}|${state.timeOffset}|${state.adBreak}`;
+      const prevKey = `${state.channel}|${state.displayMode}|${state.targetLang}|${state.cuesVer}|${state.playing}|${state.timeOffset}|${state.adBreak}|${state.adSkipping}|${state.adSkipNotice}|${state.showVocabPanel}|${state.vocabPanelPosition}|${state.vocabFilterLabel}`;
       state.channel = d.channel || 'podcast';
       state.active = Boolean(d.active);
       state.playing = Boolean(d.playing);
@@ -1205,12 +1366,17 @@
       state.currentTime = Number(d.currentTime) || 0;
       state.timeOffset = Number(d.timeOffset) || 0;
       state.adBreak = Boolean(d.adBreak);
+      state.adSkipping = Boolean(d.adSkipping);
+      state.adSkipNotice = String(d.adSkipNotice || '');
       state.durationSec = Number(d.durationSec) || 0;
       state.playbackRate = Number(d.playbackRate) || 1;
       state.updatedAt = Number(d.updatedAt) || Date.now();
       state.displayMode = d.displayMode || 'bilingual';
       state.targetLang = d.targetLang || 'zh';
       state.vocabLibraryLabel = d.vocabLibraryLabel || '词书';
+      state.showVocabPanel = d.showVocabPanel !== false;
+      state.vocabPanelPosition = normalizeVocabPos(d.vocabPanelPosition);
+      state.vocabFilterLabel = String(d.vocabFilterLabel || '');
       if (Array.isArray(d.cues)) {
         state.cues = d.cues;
         state.cuesVer = Number(d.cuesVer) || state.cuesVer;
@@ -1238,7 +1404,7 @@
       switchView(state.channel);
       syncPodTimer();
 
-      const nextKey = `${state.channel}|${state.displayMode}|${state.targetLang}|${state.cuesVer}|${state.playing}|${state.timeOffset}|${state.adBreak}`;
+      const nextKey = `${state.channel}|${state.displayMode}|${state.targetLang}|${state.cuesVer}|${state.playing}|${state.timeOffset}|${state.adBreak}|${state.adSkipping}|${state.adSkipNotice}|${state.showVocabPanel}|${state.vocabPanelPosition}|${state.vocabFilterLabel}`;
       if (state.channel === 'podcast') {
         renderPodcastFrame(prevKey !== nextKey);
       } else if (Number(state.canvasVer) > 0) {
@@ -1283,6 +1449,23 @@
             photoBg: d.photoBg !== undefined ? d.photoBg : state.canvasPhotoBg,
           });
           if (!channelChanged && (d.theme || state.canvasTheme)) return;
+        }
+        if (d && d.channel === 'podcast') {
+          let podDirty = false;
+          if (d.playing !== undefined && state.playing !== Boolean(d.playing)) { state.playing = Boolean(d.playing); podDirty = true; }
+          if (d.adBreak !== undefined && state.adBreak !== Boolean(d.adBreak)) { state.adBreak = Boolean(d.adBreak); podDirty = true; }
+          if (d.adSkipping !== undefined && state.adSkipping !== Boolean(d.adSkipping)) { state.adSkipping = Boolean(d.adSkipping); podDirty = true; }
+          if (d.adSkipNotice !== undefined && state.adSkipNotice !== String(d.adSkipNotice || '')) { state.adSkipNotice = String(d.adSkipNotice || ''); podDirty = true; }
+          if (d.showVocabPanel !== undefined && state.showVocabPanel !== Boolean(d.showVocabPanel)) { state.showVocabPanel = Boolean(d.showVocabPanel); podDirty = true; }
+          if (d.vocabPanelPosition !== undefined) {
+            const nextPos = normalizeVocabPos(d.vocabPanelPosition);
+            if (state.vocabPanelPosition !== nextPos) { state.vocabPanelPosition = nextPos; podDirty = true; }
+          }
+          if (d.vocabFilterLabel !== undefined && state.vocabFilterLabel !== String(d.vocabFilterLabel || '')) { state.vocabFilterLabel = String(d.vocabFilterLabel || ''); podDirty = true; }
+          if (podDirty && state.channel === 'podcast') {
+            syncPodTimer();
+            renderPodcastFrame(true);
+          }
         }
       } catch {}
       pollState();

@@ -934,68 +934,734 @@
   }
 
   /* ---------- PODCAST QUOTE / SUBTITLE CARD PAGE ---------- */
-  function renderPodcastPage(ctx, W, H, theme, podcast, settings) {
-    var margin = Math.round(W * 0.08);
-    var F = fontStack(settings);
-    drawBackground(ctx, W, H, theme, settings);
-    drawCustomBlocks(ctx, W, H, theme, settings, margin);
+  function isThemeDark(theme) {
+    if (!theme) return false;
+    if (theme.dark) return true;
+    var bg = String(theme.bg || '').trim();
+    var m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(bg);
+    if (!m) return false;
+    var hex = m[1];
+    if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+    var r = parseInt(hex.slice(0, 2), 16);
+    var g = parseInt(hex.slice(2, 4), 16);
+    var b = parseInt(hex.slice(4, 6), 16);
+    return (0.299 * r + 0.587 * g + 0.114 * b) < 110;
+  }
 
-    var p = podcast || {};
-    var vocabSet = buildVocabLookupSet(p.vocabMatches || []);
-    var cardW = Math.round(W - margin * 2);
-    var cardH = Math.round(H * 0.56);
-    var cardX = margin + Math.round(((settings.offWords && settings.offWords.x) || 0) * W);
-    var cardY = Math.round((H - cardH) / 2) + Math.round(((settings.offWords && settings.offWords.y) || 0) * H);
+  function finiteNum(v, fallback) {
+    var n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  }
 
+  function truncateText(ctx, text, maxWidth) {
+    var str = String(text || '').trim();
+    if (!str || !(maxWidth > 0)) return '';
+    if (ctx.measureText(str).width <= maxWidth) return str;
+    var ell = '…';
+    var ellW = ctx.measureText(ell).width;
+    if (ellW >= maxWidth) return ell;
+    var lo = 0, hi = str.length;
+    while (lo < hi) {
+      var mid = (lo + hi + 1) >> 1;
+      if (ctx.measureText(str.slice(0, mid)).width + ellW <= maxWidth) lo = mid;
+      else hi = mid - 1;
+    }
+    return (lo > 0 ? str.slice(0, lo).trimEnd() : str.slice(0, 1)) + ell;
+  }
+
+  function wrapClampedLines(ctx, text, maxWidth, maxLines) {
+    var limit = Math.max(1, maxLines | 0);
+    var raw = wrapStyledText(ctx, text, maxWidth);
+    if (raw.length <= limit) return raw;
+    var out = raw.slice(0, limit);
+    var tail = raw[limit] || '';
+    var sep = /^[\u3000-\u9fff\uf900-\ufaff]/.test(tail) ? '' : ' ';
+    out[limit - 1] = truncateText(ctx, out[limit - 1] + sep + tail, maxWidth);
+    return out;
+  }
+
+  function drawGlassSurface(ctx, x, y, w, h, r, opts) {
+    if (!(w > 0 && h > 0)) return;
+    var o = opts || {};
     ctx.save();
-    ctx.fillStyle = theme.dark ? 'rgba(14, 20, 36, 0.76)' : 'rgba(255, 255, 255, 0.78)';
-    ctx.strokeStyle = theme.dark ? 'rgba(170, 198, 255, 0.24)' : 'rgba(18, 30, 52, 0.10)';
-    ctx.lineWidth = Math.max(1.5, W * 0.0012);
-    rr(ctx, cardX, cardY, cardW, cardH, Math.round(W * 0.02));
+    if (o.shadowColor && o.shadowBlur > 0) {
+      ctx.shadowColor = o.shadowColor;
+      ctx.shadowBlur = px(ctx, o.shadowBlur);
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = px(ctx, o.shadowOffsetY || 0);
+    }
+    ctx.fillStyle = o.fill || 'rgba(255,255,255,0.82)';
+    rr(ctx, x, y, w, h, r);
     ctx.fill();
-    ctx.stroke();
     ctx.restore();
 
-    var padX = Math.round(cardW * 0.06);
-    var innerX = cardX + padX;
-    var innerW = cardW - padX * 2;
-    var y = cardY + Math.round(cardH * 0.11);
-    var metaFs = Math.max(18, Math.round(W * 0.015));
-    ctx.textBaseline = 'top';
-    ctx.font = '600 ' + metaFs + 'px ' + F;
-    ctx.fillStyle = theme.accent;
-    ctx.fillText('🎙️ ' + (p.showTitle || '播客') + ' · ' + (p.title || ''), innerX, y, innerW * 0.82);
-    if (p.timeLabel) {
-      var tw = ctx.measureText(p.timeLabel).width;
-      ctx.fillStyle = subInk(theme, settings);
-      ctx.fillText(p.timeLabel, innerX + innerW - tw, y);
+    if (o.outerRingColor && o.outerRingWidth > 0) {
+      var pad = Math.max(1, o.outerRingWidth * 0.5);
+      ctx.save();
+      ctx.strokeStyle = o.outerRingColor;
+      ctx.lineWidth = o.outerRingWidth;
+      rr(ctx, x - pad, y - pad, w + pad * 2, h + pad * 2, r + pad);
+      ctx.stroke();
+      ctx.restore();
     }
-    y += Math.round(metaFs * 2.2);
 
-    var pageHits = Object.create(null);
-    var mainFs = Math.round(W * 0.027);
-    ctx.font = '700 ' + mainFs + 'px ' + F;
-    var mainLines = wrapStyledText(ctx, p.primary || '正在播放播客…', innerW).slice(0, 4);
-    mainLines.forEach(function (line) {
-      drawHighlightedLine(ctx, line, innerX, y, mainFs, 700, F, ink(theme, settings), theme.accent, theme.accentSoft, vocabSet, pageHits);
-      y += Math.round(mainFs * 1.52);
-    });
-    if (p.secondary) {
-      y += Math.round(mainFs * 0.45);
-      var subFs = Math.round(W * 0.020);
-      ctx.font = '400 ' + subFs + 'px ' + F;
-      var subLines = wrapStyledText(ctx, p.secondary, innerW).slice(0, 3);
-      subLines.forEach(function (line) {
-        drawHighlightedLine(ctx, line, innerX, y, subFs, 400, F, subInk(theme, settings), theme.accent, theme.accentSoft, vocabSet, pageHits);
-        y += Math.round(subFs * 1.48);
+    if (o.stroke && o.lineWidth > 0) {
+      ctx.save();
+      ctx.strokeStyle = o.stroke;
+      ctx.lineWidth = o.lineWidth;
+      rr(ctx, x, y, w, h, r);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawPill(ctx, text, x, y, fs, weight, F, bgColor, textColor, borderColor, maxW) {
+    var label = String(text || '').trim();
+    if (!label) return { x: x, y: y, w: 0, h: 0 };
+    var padX = Math.max(8, Math.round(fs * 0.62));
+    var ph = Math.max(18, Math.round(fs * 1.62));
+    ctx.font = (weight || 600) + ' ' + fs + 'px ' + F;
+    var capW = (maxW && maxW > padX * 2) ? maxW : 0;
+    if (capW) label = truncateText(ctx, label, capW - padX * 2);
+    var tw = ctx.measureText(label).width;
+    var pw = Math.ceil(tw + padX * 2);
+    if (capW && pw > capW) pw = Math.floor(capW);
+    ctx.save();
+    ctx.fillStyle = bgColor;
+    rr(ctx, x, y, pw, ph, ph / 2);
+    ctx.fill();
+    if (borderColor) {
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = Math.max(1, fs * 0.06);
+      ctx.stroke();
+    }
+    ctx.fillStyle = textColor;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x + padX, y + ph / 2 + 0.5, Math.max(8, pw - padX * 2));
+    ctx.restore();
+    return { x: x, y: y, w: pw, h: ph };
+  }
+
+  function normalizeVocabList(rawList) {
+    var out = [];
+    var seen = Object.create(null);
+    if (!Array.isArray(rawList)) return out;
+    for (var i = 0; i < rawList.length; i++) {
+      var it = rawList[i];
+      if (!it) continue;
+      var word = typeof it === 'string' ? it.trim() : String(it.word || '').trim();
+      if (!word) continue;
+      var key = word.toLowerCase();
+      if (seen[key]) continue;
+      seen[key] = true;
+      if (typeof it === 'string') {
+        out.push({ word: word, phonetic: '', meaning: '', forms: [word], isNow: false });
+      } else {
+        out.push({
+          word: word,
+          phonetic: String(it.phonetic || '').trim(),
+          meaning: String(it.meaning || '').trim(),
+          forms: Array.isArray(it.forms) ? it.forms : null,
+          isNow: Boolean(it.isNow),
+          pinned: Boolean(it.pinned),
+          state: it.state || '',
+        });
+      }
+    }
+    return out;
+  }
+
+  function extractVocabMatchesInText(text, vocabSet) {
+    var found = [];
+    var seen = Object.create(null);
+    var str = String(text || '');
+    if (!str || !vocabSet) return found;
+    var re = /[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]*/g;
+    var m;
+    while ((m = re.exec(str)) !== null) {
+      var hit = vocabSet[m[0].toLowerCase()];
+      if (!hit || !hit.word) continue;
+      var k = String(hit.word).toLowerCase();
+      if (seen[k]) continue;
+      seen[k] = true;
+      found.push(hit);
+    }
+    return found;
+  }
+
+  function pickPodcastPanelVocab(p, vocabList, vocabSet, limit) {
+    var maxItems = Math.max(1, limit | 0);
+    var picked = [];
+    var seen = Object.create(null);
+
+    function pushItem(item, isNow) {
+      if (!item || !item.word || picked.length >= maxItems) return;
+      var k = String(item.word).toLowerCase();
+      if (seen[k]) return;
+      seen[k] = true;
+      picked.push({
+        word: item.word,
+        phonetic: String(item.phonetic || '').trim(),
+        meaning: String(item.meaning || '').trim(),
+        isNow: Boolean(isNow),
+        pinned: Boolean(item.pinned),
+        state: item.state || '',
       });
     }
-    var hits = Object.values(pageHits).slice(0, 4);
-    if (hits.length) {
-      var fy = cardY + cardH - Math.round(cardH * 0.13);
-      ctx.font = '600 ' + Math.round(metaFs * 0.95) + 'px ' + F;
-      ctx.fillStyle = theme.accent;
-      ctx.fillText('★ 词书命中：' + hits.map(function (h) { return h.word + ' ' + (h.meaning || '').slice(0, 12); }).join(' · '), innerX, fy, innerW);
+
+    function pushFromText(txt, isNow) {
+      if (!txt || picked.length >= maxItems) return;
+      var hits = extractVocabMatchesInText(txt, vocabSet);
+      for (var i = 0; i < hits.length && picked.length < maxItems; i++) {
+        pushItem(hits[i], isNow);
+      }
+    }
+
+    // 1. Prefer words appearing in the current cue first (marked isNow = true)
+    if (!p.adBreak && !p.adSkipping) {
+      var curTexts = [];
+      if (p.currentText) curTexts.push(p.currentText);
+      if (p.primary && p.primary !== p.currentText) curTexts.push(p.primary);
+      if (p.secondary) curTexts.push(p.secondary);
+      for (var ci = 0; ci < curTexts.length && picked.length < maxItems; ci++) {
+        pushFromText(curTexts[ci], true);
+      }
+      if (picked.length < maxItems && curTexts.length) {
+        var joinedCur = curTexts.join(' ');
+        for (var vi = 0; vi < vocabList.length && picked.length < maxItems; vi++) {
+          var vw = vocabList[vi].word;
+          if (/[^\x00-\x7f]/.test(vw) && joinedCur.indexOf(vw) !== -1) {
+            pushItem(vocabList[vi], true);
+          }
+        }
+      }
+    }
+
+    // 2. Then nearby cues if provided (mirroring desktop-live-wallpaper.html)
+    if (picked.length < maxItems && Array.isArray(p.nearbyTexts)) {
+      for (var ni = 0; ni < p.nearbyTexts.length && picked.length < maxItems; ni++) {
+        pushFromText(p.nearbyTexts[ni], false);
+      }
+    }
+    if (picked.length < maxItems && Array.isArray(p.cues) && p.cues.length) {
+      var cIdx = Number.isFinite(Number(p.cueIndex)) ? (Number(p.cueIndex) | 0) : 0;
+      for (var d = 1; d <= 12 && picked.length < maxItems; d++) {
+        if (p.cues[cIdx + d] && p.cues[cIdx + d].text) pushFromText(p.cues[cIdx + d].text, false);
+        if (picked.length < maxItems && p.cues[cIdx - d] && p.cues[cIdx - d].text) pushFromText(p.cues[cIdx - d].text, false);
+      }
+    }
+
+    // 3. Fill remaining slots from filtered vocabMatches order
+    for (var fi = 0; fi < vocabList.length && picked.length < maxItems; fi++) {
+      pushItem(vocabList[fi], vocabList[fi].isNow);
+    }
+    return picked;
+  }
+
+  function drawVocabPanelHeader(ctx, innerX, headMidY, innerW, headFs, U, F, p, dark, accent, accentSoft, secondaryInk) {
+    ctx.textBaseline = 'middle';
+    ctx.font = '700 ' + headFs + 'px ' + F;
+    ctx.fillStyle = accent;
+    var panelTitle = '词书实时捕捉';
+    ctx.fillText(panelTitle, innerX, headMidY);
+    var titleW = ctx.measureText(panelTitle).width;
+
+    var badgeFs = Math.max(12, Math.round(U * 0.0098));
+    var badgePadX = Math.max(8, Math.round(badgeFs * 0.62));
+    var badgeH = Math.max(18, Math.round(badgeFs * 1.62));
+    var badgeY = Math.round(headMidY - badgeH / 2);
+    var minGap = Math.round(headFs * 0.55);
+    var availBadgeW = Math.max(0, innerW - titleW - minGap);
+    var libLabel = String(p.vocabLibraryLabel || '词书').trim() || '词书';
+    var filterLabel = String(p.vocabFilterLabel || '').trim();
+    var rightCursor = innerX + innerW;
+
+    if (availBadgeW >= badgeFs * 2.2) {
+      ctx.font = '700 ' + badgeFs + 'px ' + F;
+      var libMaxW = filterLabel ? Math.max(Math.round(availBadgeW * 0.42), badgeFs * 3.5) : availBadgeW;
+      libMaxW = Math.min(availBadgeW, libMaxW);
+      var libText = truncateText(ctx, libLabel, Math.max(16, libMaxW - badgePadX * 2));
+      var libW = Math.min(availBadgeW, Math.ceil(ctx.measureText(libText).width + badgePadX * 2));
+      var libX = rightCursor - libW;
+      drawPill(ctx, libText, libX, badgeY, badgeFs, 700, F, accentSoft, accent, null, libW);
+      rightCursor = libX - Math.round(badgeFs * 0.42);
+
+      var remBadgeW = rightCursor - (innerX + titleW + minGap);
+      if (filterLabel && remBadgeW >= badgeFs * 2.8) {
+        ctx.font = '600 ' + badgeFs + 'px ' + F;
+        var flText = truncateText(ctx, filterLabel, Math.max(16, remBadgeW - badgePadX * 2));
+        var flW = Math.min(remBadgeW, Math.ceil(ctx.measureText(flText).width + badgePadX * 2));
+        var flX = rightCursor - flW;
+        var flBg = dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(18, 30, 52, 0.06)';
+        var flBorder = dark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(18, 30, 52, 0.10)';
+        drawPill(ctx, flText, flX, badgeY, badgeFs, 600, F, flBg, secondaryInk, flBorder, flW);
+      }
+    }
+    ctx.textBaseline = 'top';
+  }
+
+  function drawVocabWordCard(ctx, cx, cy, cw, ch, item, opts) {
+    var r = opts.cardR;
+    var isNow = Boolean(item.isNow);
+    drawGlassSurface(ctx, cx, cy, cw, ch, r, {
+      fill: opts.cardFill,
+      stroke: isNow ? opts.accent : opts.cardBorder,
+      lineWidth: isNow ? Math.max(1.5, opts.U * 0.0012) : Math.max(1, opts.U * 0.0008),
+      outerRingColor: isNow ? opts.accentSoft : null,
+      outerRingWidth: isNow ? Math.max(2.5, opts.U * 0.0022) : 0,
+    });
+
+    var ix = cx + opts.cardPadX;
+    var iy = cy + opts.cardPadY;
+    var iw = Math.max(24, cw - opts.cardPadX * 2);
+    var wordFs = opts.wordFs;
+    var phonFs = opts.phonFs;
+    var meanFs = opts.meanFs;
+    var monoF = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
+
+    ctx.textBaseline = 'top';
+    ctx.font = '700 ' + wordFs + 'px ' + opts.F;
+    var wordText = item.word || '';
+    var phonText = item.phonetic || '';
+    var phonW = 0;
+    if (phonText) {
+      ctx.font = '400 ' + phonFs + 'px ' + monoF;
+      phonW = ctx.measureText(phonText).width;
+    }
+
+    ctx.font = '700 ' + wordFs + 'px ' + opts.F;
+    var rawWordW = ctx.measureText(wordText).width;
+    var rowGap = Math.round(wordFs * 0.45);
+    var phonInline = Boolean(phonText && rawWordW + rowGap + Math.min(phonW, iw * 0.48) <= iw);
+    var wordMaxW = phonInline ? Math.max(Math.round(iw * 0.45), iw - Math.min(phonW, Math.round(iw * 0.48)) - rowGap) : iw;
+    var drawnWord = truncateText(ctx, wordText, wordMaxW);
+    var drawnWordW = ctx.measureText(drawnWord).width;
+    ctx.fillStyle = isNow ? opts.accent : opts.primaryInk;
+    ctx.fillText(drawnWord, ix, iy);
+
+    var curY = iy + Math.round(wordFs * 1.24);
+    if (phonText && phonInline) {
+      var availPhonW = iw - drawnWordW - rowGap;
+      if (availPhonW >= phonFs * 2.2) {
+        ctx.font = '400 ' + phonFs + 'px ' + monoF;
+        var pStr = truncateText(ctx, phonText, availPhonW);
+        var pTw = ctx.measureText(pStr).width;
+        ctx.fillStyle = opts.secondaryInk;
+        ctx.fillText(pStr, ix + iw - pTw, iy + Math.round((wordFs - phonFs) * 0.72));
+      }
+    } else if (phonText && opts.allowStackedPhonetic) {
+      ctx.font = '400 ' + phonFs + 'px ' + monoF;
+      var pStack = truncateText(ctx, phonText, iw);
+      ctx.fillStyle = opts.secondaryInk;
+      ctx.fillText(pStack, ix, curY);
+      curY += Math.round(phonFs * 1.32);
+    }
+
+    curY += Math.round(wordFs * 0.22);
+    var meanLh = opts.meanLh || Math.round(meanFs * 1.34);
+    var availMeanH = Math.max(meanLh, (cy + ch - opts.cardPadY) - curY);
+    var maxLines = opts.meaningLines ? opts.meaningLines.length : Math.max(1, Math.min(opts.maxMeanLines || 2, Math.floor(availMeanH / meanLh)));
+    ctx.font = '400 ' + meanFs + 'px ' + opts.F;
+    var lines = opts.meaningLines || wrapClampedLines(ctx, item.meaning || '目标词书核心词', iw, maxLines);
+    ctx.fillStyle = opts.secondaryInk;
+    for (var li = 0; li < lines.length; li++) {
+      if (curY + meanFs > cy + ch - Math.round(opts.cardPadY * 0.5)) break;
+      ctx.fillText(lines[li], ix, curY);
+      curY += meanLh;
+    }
+  }
+
+  function renderPodcastPage(ctx, W, H, theme, podcast, settings) {
+    W = Math.max(1, finiteNum(W, 1920));
+    H = Math.max(1, finiteNum(H, 1080));
+    var s = settings || {};
+    var t = theme || {
+      bg: '#f8fbff', bg2: '#dce7f0', ink: '#223242', sub: '#6a7f92',
+      accent: '#3d7cf0', accentSoft: 'rgba(61,124,240,0.16)', line: 'rgba(30,45,61,0.11)',
+    };
+    var p = podcast || {};
+    var margin = Math.round(W * 0.08);
+    var F = fontStack(s);
+    drawBackground(ctx, W, H, t, s);
+    drawCustomBlocks(ctx, W, H, t, s, margin);
+
+    var dark = isThemeDark(t);
+    var accent = t.accent || '#3d7cf0';
+    var accentSoft = t.accentSoft || (dark ? 'rgba(122,162,247,0.18)' : 'rgba(61,124,240,0.15)');
+    var primaryInk = ink(t, s) || (dark ? '#f2f5fc' : '#223242');
+    var secondaryInk = subInk(t, s) || (dark ? '#93a0bd' : '#6a7f92');
+    var lineCol = t.line || (dark ? 'rgba(242, 245, 252, 0.14)' : 'rgba(30, 45, 61, 0.11)');
+
+    var glassPanelFill = dark ? 'rgba(20, 29, 48, 0.78)' : 'rgba(255, 255, 255, 0.74)';
+    var glassStrongFill = dark ? 'rgba(22, 32, 54, 0.90)' : 'rgba(255, 255, 255, 0.88)';
+    var glassBorder = dark ? 'rgba(170, 198, 255, 0.22)' : 'rgba(18, 30, 52, 0.11)';
+    var glassShadow = dark ? 'rgba(0, 0, 0, 0.42)' : 'rgba(15, 23, 42, 0.10)';
+
+    var U = Math.min(W, H * (16 / 9));
+    var offX = Math.round(finiteNum(s.offWords && s.offWords.x, 0) * W);
+    var offY = Math.round(finiteNum(s.offWords && s.offWords.y, 0) * H);
+
+    var prefs = (s.podcastPrefs && typeof s.podcastPrefs === 'object') ? s.podcastPrefs : {};
+    var showVocabPanel = typeof p.showVocabPanel === 'boolean'
+      ? p.showVocabPanel
+      : (prefs.showVocabPanel !== false);
+    var rawPos = (typeof p.vocabPanelPosition === 'string' && p.vocabPanelPosition)
+      ? p.vocabPanelPosition
+      : prefs.vocabPanelPosition;
+    var vocabPos = (rawPos === 'left' || rawPos === 'bottom' || rawPos === 'right') ? rawPos : 'right';
+
+    var vocabList = normalizeVocabList(p.vocabMatches);
+    var vocabSet = buildVocabLookupSet(vocabList);
+    var hasVocabPanel = Boolean(showVocabPanel && vocabList.length > 0);
+    var isSideLayout = Boolean(hasVocabPanel && (vocabPos === 'right' || vocabPos === 'left'));
+    var isBottomLayout = Boolean(hasVocabPanel && vocabPos === 'bottom');
+
+    // Compute stage geometry (main subtitle card + optional vocab panel)
+    var cardX, cardY, cardW, cardH;
+    var panelX = 0, panelY = 0, panelW = 0, panelH = 0;
+    var sideCards = null;
+    var panelPadX = 0, panelPadY = 0, panelHeadH = 0, panelHeadGap = 0, panelCardGap = 0;
+    var sideCardStyle = null;
+
+    if (!hasVocabPanel) {
+      cardW = Math.round(W - margin * 2);
+      cardH = Math.round(H * 0.56);
+      cardX = margin + offX;
+      cardY = Math.round((H - cardH) / 2) + offY;
+    } else if (isSideLayout) {
+      var safeTop = Math.round(H * 0.13);
+      var safeBottom = Math.round(H * 0.11);
+      var safeBandH = Math.max(120, H - safeTop - safeBottom);
+      var gap = Math.round(W * 0.020);
+      cardW = Math.round(W * 0.605);
+      panelW = Math.round(W * 0.295);
+      var nearMargin = Math.round(W * 0.032);
+      var farSafeMargin = Math.max(nearMargin, W - nearMargin - cardW - gap - panelW);
+      if (vocabPos === 'right') {
+        cardX = nearMargin + offX;
+        panelX = cardX + cardW + gap;
+      } else {
+        panelX = farSafeMargin + offX;
+        cardX = panelX + panelW + gap;
+      }
+      cardH = Math.round(H * 0.56);
+      cardY = Math.round(safeTop + (safeBandH - cardH) / 2) + offY;
+
+      // Pre-measure vertical vocab panel cards so 5-6 cards fit cleanly inside safeBandH
+      panelPadX = Math.round(panelW * 0.052);
+      panelPadY = Math.round(H * 0.021);
+      var sideHeadFs = Math.max(14, Math.round(U * 0.0122));
+      panelHeadH = Math.round(sideHeadFs * 1.65);
+      panelHeadGap = Math.round(H * 0.014);
+      panelCardGap = Math.round(H * 0.010);
+      var cardPadX = Math.round(panelW * 0.042);
+      var cardPadY = Math.max(8, Math.round(H * 0.0105));
+      var wordFs = Math.max(15, Math.round(U * 0.0138));
+      var phonFs = Math.max(11, Math.round(U * 0.0094));
+      var meanFs = Math.max(12, Math.round(U * 0.0102));
+      var meanLh = Math.round(meanFs * 1.34);
+      var wordRowH = Math.round(wordFs * 1.24);
+      var meanGap = Math.round(wordFs * 0.22);
+      var panelInnerW = Math.max(40, panelW - panelPadX * 2);
+      var cardInnerW = Math.max(30, panelInnerW - cardPadX * 2);
+      var availListH = Math.max(80, safeBandH - panelPadY * 2 - panelHeadH - panelHeadGap);
+
+      var pickedSide = pickPodcastPanelVocab(p, vocabList, vocabSet, 6);
+      ctx.font = '400 ' + meanFs + 'px ' + F;
+      sideCards = pickedSide.map(function (item) {
+        var mLines = wrapClampedLines(ctx, item.meaning || '目标词书核心词', cardInnerW, 2);
+        var ch = cardPadY * 2 + wordRowH + meanGap + mLines.length * meanLh;
+        return { item: item, meaningLines: mLines, h: ch };
+      });
+      function sumSideHeight(list) {
+        var total = 0;
+        for (var i = 0; i < list.length; i++) {
+          total += list[i].h + (i > 0 ? panelCardGap : 0);
+        }
+        return total;
+      }
+      while (sideCards.length > 1 && sumSideHeight(sideCards) > availListH) {
+        sideCards.pop();
+      }
+      if (sideCards.length === 1 && sideCards[0].h > availListH) {
+        ctx.font = '400 ' + meanFs + 'px ' + F;
+        sideCards[0].meaningLines = wrapClampedLines(ctx, sideCards[0].item.meaning || '目标词书核心词', cardInnerW, 1);
+        sideCards[0].h = Math.min(availListH, cardPadY * 2 + wordRowH + meanGap + meanLh);
+      }
+      panelH = Math.min(safeBandH, panelPadY * 2 + panelHeadH + panelHeadGap + sumSideHeight(sideCards));
+      panelY = Math.round(safeTop + (safeBandH - panelH) / 2) + offY;
+      sideCardStyle = {
+        headFs: sideHeadFs, cardPadX: cardPadX, cardPadY: cardPadY,
+        wordFs: wordFs, phonFs: phonFs, meanFs: meanFs, meanLh: meanLh,
+        cardR: Math.round(U * 0.0095),
+      };
+    } else {
+      // bottom: subtitle card centered in upper ~56% height, horizontal vocab strip below
+      var sideM = Math.round(W * 0.068);
+      cardW = Math.round(W - sideM * 2);
+      panelW = cardW;
+      var topM = Math.round(H * 0.085);
+      cardH = Math.round(H * 0.475);
+      var vGap = Math.round(H * 0.026);
+      panelH = Math.round(H * 0.285);
+      cardX = sideM + offX;
+      cardY = topM + offY;
+      panelX = sideM + offX;
+      panelY = cardY + cardH + vGap;
+    }
+
+    // ---- Draw Main Subtitle Card ----
+    var cardR = Math.round(U * 0.016);
+    drawGlassSurface(ctx, cardX, cardY, cardW, cardH, cardR, {
+      fill: glassStrongFill,
+      stroke: glassBorder,
+      lineWidth: Math.max(1.5, U * 0.0011),
+      shadowColor: glassShadow,
+      shadowBlur: U * 0.022,
+      shadowOffsetY: U * 0.008,
+    });
+
+    // Left accent bar (mirrors desktop-live-wallpaper.html .active-card::before)
+    var isAdSkipping = Boolean(p.adSkipping);
+    var isAdBreak = Boolean(p.adBreak);
+    var adAmber = '#f59e0b';
+    var adAmberSoft = dark ? 'rgba(245, 158, 11, 0.20)' : 'rgba(245, 158, 11, 0.14)';
+    var barW = Math.max(4, Math.round(U * 0.0032));
+    var barInset = Math.max(14, Math.round(cardR * 0.85));
+    ctx.save();
+    ctx.fillStyle = (isAdSkipping || isAdBreak) ? adAmber : accent;
+    rr(ctx, cardX + Math.max(1, Math.round(barW * 0.25)), cardY + barInset, barW, Math.max(16, cardH - barInset * 2), barW / 2);
+    ctx.fill();
+    ctx.restore();
+
+    var padX = Math.round(cardW * (isSideLayout ? 0.056 : 0.058));
+    var padY = Math.round(cardH * (isBottomLayout ? 0.092 : 0.105));
+    var innerX = cardX + padX;
+    var innerW = Math.max(40, cardW - padX * 2);
+    var y = cardY + padY;
+    var metaFs = Math.max(15, Math.round(U * (isSideLayout ? 0.0138 : 0.015)));
+    ctx.textBaseline = 'top';
+
+    // Header right: timeLabel + optional transient adSkipNotice pill
+    var headerRightUsed = 0;
+    if (p.timeLabel) {
+      ctx.font = '600 ' + metaFs + 'px ' + F;
+      var timeStr = String(p.timeLabel);
+      var tw = ctx.measureText(timeStr).width;
+      ctx.fillStyle = secondaryInk;
+      ctx.fillText(timeStr, innerX + innerW - tw, y);
+      headerRightUsed = tw + Math.round(metaFs * 0.8);
+    }
+    if (!isAdSkipping && !isAdBreak && p.adSkipNotice) {
+      var nFs = Math.max(12, Math.round(metaFs * 0.78));
+      var nPadX = Math.max(8, Math.round(nFs * 0.62));
+      var nMaxW = Math.round(innerW * 0.42);
+      ctx.font = '600 ' + nFs + 'px ' + F;
+      var nLabel = truncateText(ctx, String(p.adSkipNotice), Math.max(20, nMaxW - nPadX * 2));
+      var nW = Math.min(nMaxW, Math.ceil(ctx.measureText(nLabel).width + nPadX * 2));
+      var nH = Math.max(18, Math.round(nFs * 1.62));
+      var nX = innerX + innerW - headerRightUsed - nW;
+      if (nX > innerX + innerW * 0.36) {
+        drawPill(ctx, nLabel, nX, Math.round(y + (metaFs - nH) / 2), nFs, 600, F, accentSoft, accent, null, nW);
+        headerRightUsed += nW + Math.round(metaFs * 0.7);
+      }
+    }
+
+    // Header left: showTitle · title
+    ctx.font = '600 ' + metaFs + 'px ' + F;
+    ctx.fillStyle = accent;
+    var headerTitle = '🎙️ ' + (p.showTitle || '播客') + (p.title ? ' · ' + p.title : '');
+    var maxHeaderLeftW = Math.max(40, innerW - headerRightUsed);
+    ctx.fillText(truncateText(ctx, headerTitle, maxHeaderLeftW), innerX, y);
+    y += Math.round(metaFs * 2.05);
+
+    var footerReserve = Math.round(metaFs * 1.9);
+    var bodyBottom = cardY + cardH - padY - footerReserve;
+    var availBodyH = Math.max(40, bodyBottom - y);
+    var fontScale = Math.max(0.75, Math.min(1.35, finiteNum(s.fontScale, 1)));
+    var pageHits = Object.create(null);
+
+    if (isAdSkipping || isAdBreak) {
+      var noticePillFs = Math.max(13, Math.round(U * 0.0112));
+      var pillLabel = isAdSkipping ? '⚡ 自动跳过动态广告' : '📢 动态插播广告';
+      var pillRes = drawPill(ctx, pillLabel, innerX, y, noticePillFs, 700, F, adAmberSoft, adAmber, dark ? 'rgba(245,158,11,0.34)' : 'rgba(245,158,11,0.28)', innerW);
+      y += pillRes.h + Math.round(metaFs * 0.85);
+
+      var adHeadFs = Math.max(18, Math.round(U * (isSideLayout ? 0.023 : 0.026)));
+      var adSubFs = Math.max(14, Math.round(U * (isSideLayout ? 0.0155 : 0.0175)));
+      var adHeadline = isAdSkipping ? '⚡ 正在无缝跳过动态广告…' : '📢 动态插播广告中';
+      var adSub = isAdSkipping
+        ? '正在精准定位广告终点并无缝衔接下一句官方字幕'
+        : '检测到动态广告片段，广告结束后将自动精准同步官方字幕';
+
+      ctx.textBaseline = 'top';
+      ctx.font = '700 ' + adHeadFs + 'px ' + F;
+      ctx.fillStyle = primaryInk;
+      var adLines = wrapStyledText(ctx, adHeadline, innerW).slice(0, 2);
+      for (var ai = 0; ai < adLines.length; ai++) {
+        ctx.fillText(adLines[ai], innerX, y);
+        y += Math.round(adHeadFs * 1.44);
+      }
+      y += Math.round(adHeadFs * 0.25);
+      ctx.font = '400 ' + adSubFs + 'px ' + F;
+      ctx.fillStyle = secondaryInk;
+      var adSubLines = wrapStyledText(ctx, adSub, innerW).slice(0, 3);
+      for (var asi = 0; asi < adSubLines.length; asi++) {
+        if (y + adSubFs > cardY + cardH - padY) break;
+        ctx.fillText(adSubLines[asi], innerX, y);
+        y += Math.round(adSubFs * 1.48);
+      }
+    } else {
+      var primaryText = String(p.primary || '正在播放播客…');
+      var secondaryText = String(p.secondary || '');
+      var baseMainRatio = !hasVocabPanel ? 0.027 : (isBottomLayout ? 0.0245 : 0.0235);
+      var baseSubRatio = !hasVocabPanel ? 0.020 : (isBottomLayout ? 0.018 : 0.0175);
+      var mainFs = Math.max(16, Math.round(U * baseMainRatio * fontScale));
+      var subFs = Math.max(13, Math.round(U * baseSubRatio * fontScale));
+      var minMainFs = Math.max(14, Math.round(U * 0.0145));
+      var mainLines = [], subLines = [], totalTextH = 0;
+
+      for (var tries = 0; tries < 18; tries++) {
+        ctx.font = '700 ' + mainFs + 'px ' + F;
+        mainLines = wrapStyledText(ctx, primaryText, innerW).slice(0, 4);
+        totalTextH = mainLines.length * Math.round(mainFs * 1.48);
+        if (secondaryText) {
+          ctx.font = '400 ' + subFs + 'px ' + F;
+          subLines = wrapStyledText(ctx, secondaryText, innerW).slice(0, 3);
+          totalTextH += Math.round(mainFs * 0.40) + subLines.length * Math.round(subFs * 1.44);
+        } else {
+          subLines = [];
+        }
+        if (totalTextH <= availBodyH || mainFs <= minMainFs) break;
+        mainFs = Math.max(minMainFs, mainFs - Math.max(1, Math.round(U * 0.0014)));
+        subFs = Math.max(12, Math.round(mainFs * 0.74));
+      }
+
+      if (totalTextH < availBodyH) {
+        y += Math.round((availBodyH - totalTextH) * 0.34);
+      }
+      var mainLh = Math.round(mainFs * 1.48);
+      for (var mi = 0; mi < mainLines.length; mi++) {
+        drawHighlightedLine(ctx, mainLines[mi], innerX, y, mainFs, 700, F, primaryInk, accent, accentSoft, vocabSet, pageHits);
+        y += mainLh;
+      }
+      if (subLines.length) {
+        y += Math.round(mainFs * 0.40);
+        var subLh = Math.round(subFs * 1.44);
+        for (var si = 0; si < subLines.length; si++) {
+          if (y + subFs > bodyBottom + Math.round(metaFs * 0.6)) break;
+          drawHighlightedLine(ctx, subLines[si], innerX, y, subFs, 400, F, secondaryInk, accent, accentSoft, vocabSet, pageHits);
+          y += subLh;
+        }
+      }
+
+      var hits = Object.values(pageHits).slice(0, 4);
+      if (hits.length) {
+        var footFs = Math.max(13, Math.round(metaFs * 0.92));
+        var fy = cardY + cardH - padY - Math.round(footFs * 1.15);
+        ctx.save();
+        ctx.strokeStyle = lineCol;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(innerX, fy - Math.round(footFs * 0.55));
+        ctx.lineTo(innerX + innerW, fy - Math.round(footFs * 0.55));
+        ctx.stroke();
+        ctx.restore();
+        ctx.textBaseline = 'top';
+        ctx.font = '600 ' + footFs + 'px ' + F;
+        ctx.fillStyle = accent;
+        var hitText = '★ 词书命中：' + hits.map(function (h) {
+          return h.word + (h.meaning ? ' ' + String(h.meaning).slice(0, 12) : '');
+        }).join(' · ');
+        ctx.fillText(truncateText(ctx, hitText, innerW), innerX, fy);
+      }
+    }
+
+    // ---- Draw Real-Time Vocab Capture Glass Panel ----
+    if (hasVocabPanel) {
+      var panelR = Math.round(U * 0.0145);
+      drawGlassSurface(ctx, panelX, panelY, panelW, panelH, panelR, {
+        fill: glassPanelFill,
+        stroke: glassBorder,
+        lineWidth: Math.max(1.2, U * 0.0010),
+        shadowColor: glassShadow,
+        shadowBlur: U * 0.020,
+        shadowOffsetY: U * 0.007,
+      });
+
+      if (isSideLayout && sideCards && sideCardStyle) {
+        var pInnerX = panelX + panelPadX;
+        var pInnerW = Math.max(40, panelW - panelPadX * 2);
+        var headMidY = panelY + panelPadY + panelHeadH / 2;
+        drawVocabPanelHeader(ctx, pInnerX, headMidY, pInnerW, sideCardStyle.headFs, U, F, p, dark, accent, accentSoft, secondaryInk);
+
+        var cy = panelY + panelPadY + panelHeadH + panelHeadGap;
+        for (var sci = 0; sci < sideCards.length; sci++) {
+          var sc = sideCards[sci];
+          drawVocabWordCard(ctx, pInnerX, cy, pInnerW, sc.h, sc.item, {
+            U: U, F: F, accent: accent, accentSoft: accentSoft,
+            primaryInk: primaryInk, secondaryInk: secondaryInk,
+            cardFill: glassStrongFill, cardBorder: lineCol,
+            cardR: sideCardStyle.cardR,
+            cardPadX: sideCardStyle.cardPadX, cardPadY: sideCardStyle.cardPadY,
+            wordFs: sideCardStyle.wordFs, phonFs: sideCardStyle.phonFs, meanFs: sideCardStyle.meanFs,
+            meanLh: sideCardStyle.meanLh,
+            meaningLines: sc.meaningLines,
+            allowStackedPhonetic: false,
+          });
+          cy += sc.h + panelCardGap;
+        }
+      } else if (isBottomLayout) {
+        var bPadX = Math.round(panelW * 0.022);
+        var bPadY = Math.round(panelH * 0.075);
+        var bHeadFs = Math.max(14, Math.round(U * 0.0122));
+        var bHeadH = Math.round(bHeadFs * 1.65);
+        var bHeadGap = Math.round(panelH * 0.048);
+        var bInnerX = panelX + bPadX;
+        var bInnerW = Math.max(60, panelW - bPadX * 2);
+        var bHeadMidY = panelY + bPadY + bHeadH / 2;
+        drawVocabPanelHeader(ctx, bInnerX, bHeadMidY, bInnerW, bHeadFs, U, F, p, dark, accent, accentSoft, secondaryInk);
+
+        var maxStrip = (W / H) >= 1.45 ? 5 : 4;
+        var pickedBottom = pickPodcastPanelVocab(p, vocabList, vocabSet, maxStrip);
+        var slotCount = Math.max(Math.min(pickedBottom.length, maxStrip), Math.min(3, maxStrip));
+        var hGap = Math.max(10, Math.round(U * 0.0085));
+        var stripCardW = Math.floor((bInnerW - hGap * (slotCount - 1)) / slotCount);
+        var stripCardY = panelY + bPadY + bHeadH + bHeadGap;
+        var stripCardH = Math.max(60, (panelY + panelH - bPadY) - stripCardY);
+        var stripCardPadX = Math.max(10, Math.round(stripCardW * 0.068));
+        var stripCardPadY = Math.max(10, Math.round(stripCardH * 0.095));
+        var stripWordFs = Math.max(15, Math.round(U * 0.0132));
+        var stripPhonFs = Math.max(11, Math.round(U * 0.0090));
+        var stripMeanFs = Math.max(12, Math.round(U * 0.0100));
+
+        for (var bi = 0; bi < pickedBottom.length; bi++) {
+          var bcx = bInnerX + bi * (stripCardW + hGap);
+          drawVocabWordCard(ctx, bcx, stripCardY, stripCardW, stripCardH, pickedBottom[bi], {
+            U: U, F: F, accent: accent, accentSoft: accentSoft,
+            primaryInk: primaryInk, secondaryInk: secondaryInk,
+            cardFill: glassStrongFill, cardBorder: lineCol,
+            cardR: Math.round(U * 0.0095),
+            cardPadX: stripCardPadX, cardPadY: stripCardPadY,
+            wordFs: stripWordFs, phonFs: stripPhonFs, meanFs: stripMeanFs,
+            maxMeanLines: 3,
+            allowStackedPhonetic: true,
+          });
+        }
+      }
+    }
+
+    // Live drag feedback highlight when dragging in preview
+    if (s.hl) {
+      if (s.hl.kind === 'background') {
+        drawBackgroundDragCue(ctx, W, H, t);
+      } else if (s.hl.kind === 'words') {
+        var bx0 = hasVocabPanel ? Math.min(cardX, panelX) : cardX;
+        var by0 = hasVocabPanel ? Math.min(cardY, panelY) : cardY;
+        var bx1 = hasVocabPanel ? Math.max(cardX + cardW, panelX + panelW) : (cardX + cardW);
+        var by1 = hasVocabPanel ? Math.max(cardY + cardH, panelY + panelH) : (cardY + cardH);
+        drawHlRect(ctx, t, bx0, by0, bx1 - bx0, by1 - by0);
+      }
     }
   }
 

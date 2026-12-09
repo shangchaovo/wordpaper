@@ -1262,6 +1262,142 @@ body:not(.layout-editing) .app .workbench.right-empty > .panel-right {
 }
 .media-vocab-mean { font-size: 12px; color: var(--ink); margin-top: 3px; }
 .media-vocab-snip { font-size: 11px; color: var(--sub); margin-top: 3px; }
+.media-vocab-row.is-filtered-out {
+  opacity: 0.58;
+}
+.media-vocab-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.media-vocab-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font: 600 10px/1.4 var(--font);
+  border: 1px solid var(--line);
+  color: var(--sub);
+  background: var(--lg-recess, rgba(0, 0, 0, .03));
+}
+.media-vocab-tag.st-learning {
+  color: var(--accent-2);
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+.media-vocab-tag.st-unlearned {
+  color: var(--ink);
+}
+.media-vocab-tag.st-mastered {
+  opacity: 0.78;
+}
+.media-vocab-tag.st-pinned {
+  color: #9a6200;
+  background: rgba(245, 166, 35, 0.16);
+  border-color: rgba(245, 166, 35, 0.34);
+}
+html[data-ui-theme="darkliquid"] .media-vocab-tag.st-pinned {
+  color: #ffd37a;
+}
+.media-vocab-tag.st-ignored {
+  text-decoration: line-through;
+  opacity: 0.75;
+}
+.media-vocab-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  flex-shrink: 0;
+  max-width: 220px;
+}
+
+/* DAI Ad Skip Banner & Real-Time Vocab Capture Config in Podcast Deck */
+.podcast-ad-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0;
+  padding: 7px 10px;
+  border-radius: 11px;
+  border: 1px solid rgba(245, 158, 11, 0.34);
+  background: rgba(245, 158, 11, 0.11);
+}
+.podcast-ad-bar[hidden] { display: none !important; }
+.podcast-ad-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  min-width: 0;
+  flex: 1;
+}
+.podcast-vocab-config {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 4px 0 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--lg-recess, rgba(0, 0, 0, .025));
+}
+.pvc-row.pvc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pvc-main-toggle {
+  font-weight: 600;
+}
+.pvc-pos-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.pvc-pos-lbl {
+  font-size: 11px;
+  color: var(--sub);
+}
+.pvc-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+.pvc-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.pvc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(128, 128, 128, 0.05);
+  font-size: 11px;
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+}
+.pvc-chip input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.pvc-chip:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.pvc-basic-toggle {
+  font-size: 11px;
+}
 
 /* Fix WeChat mini-program section inside Account Binding modal so heading & hint never collapse vertically */
 #mini-account.account-provider {

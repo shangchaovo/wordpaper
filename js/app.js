@@ -1141,6 +1141,7 @@
           justPickedLib = null;
           syncDependentUI();
           commit();
+          window.MediaChannels?.onLibraryChanged?.(settings.library);
           toast('已切换「' + lib.name + '」· 再次点击可浏览词条');
         });
         grid.appendChild(card);
@@ -1225,6 +1226,7 @@
       refresh(false);
       renderLibraryCards();
       syncCompanionLearningContext();
+      window.MediaChannels?.onLearningStateChanged?.();
     });
     label.append(checkbox, document.createTextNode('已掌握'));
     item.append(main, label);
@@ -1277,6 +1279,7 @@
     renderLibraryCards();
     renderLibraryWordList();
     syncCompanionLearningContext();
+    window.MediaChannels?.onLearningStateChanged?.();
     toast(`已筛除 ${visible.length} 个已掌握词`);
   }
 
@@ -2513,6 +2516,7 @@
       if (petBadge) petBadge.hidden = true;
       if (hudSrsVal) hudSrsVal.textContent = '关';
       if (hudSrsPill) hudSrsPill.classList.remove('has-due');
+      window.MediaChannels?.onLearningStateChanged?.();
       return 0;
     }
     const due = window.Review.dueWords(settings.library);
@@ -2540,6 +2544,7 @@
         cd.hidden = true;
       }
     }
+    window.MediaChannels?.onLearningStateChanged?.();
     return newlyDue;
   }
 
@@ -4334,6 +4339,15 @@
         toast,
         isCompanionUp: () => companionUp,
         getLibrary: () => settings && settings.library,
+        getPodcastPrefs: () => (settings && settings.podcastPrefs) || Store.getSettings().podcastPrefs,
+        savePodcastPrefs: (patch) => {
+          if (!settings) return;
+          const prev = (settings.podcastPrefs && typeof settings.podcastPrefs === 'object')
+            ? settings.podcastPrefs
+            : Store.getSettings().podcastPrefs;
+          settings.podcastPrefs = Object.assign({}, prev, patch || {});
+          saveSettings();
+        },
         getWallpaperStyle: () => {
           const lib = LIBRARIES.find(l => l.id === (settings && settings.library));
           const ow = (settings && settings.offWords) || { x: 0, y: 0 };

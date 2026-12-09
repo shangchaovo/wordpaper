@@ -1399,13 +1399,14 @@ function run(argv){
   var podMode = {
     active: false, playing: false, seq: 0,
     podcastId: '', cardCollapsed: false,
+    adBreak: false, adSkipping: false, adSkipNotice: '',
     title: '', showTitle: '', primary: '', secondary: '',
     highlights: [], timeLabel: '', progress: 0,
   };
   var podSubWin = null, podSubView = null, podSubGlass = null;
   var podSubW = 436, podSubH = 128;
   var podDrag = null;
-  var podBtnPlayRect = null, podBtnCloseRect = null;
+  var podBtnPlayRect = null, podBtnCloseRect = null, podBtnSkipAdRect = null;
 
   function drawCenteredText(str, rect, attrs){
     var ns = $.NSString.stringWithString(String(str || ''));
@@ -1616,10 +1617,15 @@ function run(argv){
     if (!podSubWin || !podSubView) return;
     var textW = podSubW - 32;
     var accentCol = darkSkin ? rgba(0.48, 0.72, 1.0, 1) : rgba(0.16, 0.45, 0.90, 1);
-    var priH = podMode.primary ? measureAttrHeight(makeHighlightedAttrStr(podMode.primary, podMode.highlights, 14.5, true, INK, accentCol), textW) : 20;
-    var secH = podMode.secondary ? measureAttrHeight(makeHighlightedAttrStr(podMode.secondary, [], 13, false, SUB, accentCol), textW) : 0;
-    var hitH = (podMode.highlights && podMode.highlights.length) ? 20 : 0;
-    var nextH = Math.max(108, Math.min(256, 36 + priH + (secH ? 8 + secH : 0) + (hitH ? 8 + hitH : 0) + 18));
+    var priText = podMode.primary || '';
+    var secText = (podMode.adBreak && podMode.adSkipping) ? '⚡ 正在精准定位广告终点并无缝衔接…' : (podMode.secondary || '');
+    var priH = priText ? measureAttrHeight(makeHighlightedAttrStr(priText, podMode.highlights, 14.5, true, INK, accentCol), textW) : 20;
+    var secH = secText ? measureAttrHeight(makeHighlightedAttrStr(secText, [], 13, false, SUB, accentCol), textW) : 0;
+    var adBtnH = podMode.adBreak ? 26 : 0;
+    var noticeH = (!podMode.adBreak && podMode.adSkipNotice) ? 22 : 0;
+    var hitH = (!podMode.adBreak && podMode.highlights && podMode.highlights.length) ? 20 : 0;
+    var extraH = (adBtnH ? 8 + adBtnH : 0) + (noticeH ? 8 + noticeH : 0) + (hitH ? 6 + hitH : 0);
+    var nextH = Math.max(108, Math.min(276, 36 + priH + (secH ? 8 + secH : 0) + extraH + 18));
     if (Math.abs(nextH - podSubH) > 2) {
       podSubH = nextH;
       var curOrigin = podSubWin.frame.origin;
@@ -1652,6 +1658,16 @@ function run(argv){
           if (podSubView) podSubView.setNeedsDisplay(true);
           grip.setNeedsDisplay(true);
           postUrl('http://127.0.0.1:' + M.port + '/desktop-live-podcast-action.php', JSON.stringify({ action: 'toggle-play' }));
+          return;
+        }
+        if (podMode.adBreak && podBtnSkipAdRect && $.NSPointInRect(pt, hitPadRect(podBtnSkipAdRect, 4))) {
+          if (!podMode.adSkipping) {
+            podMode.adSkipping = true;
+            podMode.secondary = '⚡ 正在精准定位广告终点并无缝衔接…';
+            try { layoutPodSubWinSize(); } catch (err) {}
+            if (podSubView) podSubView.setNeedsDisplay(true);
+            postUrl('http://127.0.0.1:' + M.port + '/desktop-live-podcast-action.php', JSON.stringify({ action: 'skip-ad' }));
+          }
           return;
         }
         var m = $.NSEvent.mouseLocation;
@@ -1748,24 +1764,67 @@ function run(argv){
           // 字幕正文（顶部向下排布，Cocoa 坐标系从 y 递减）
           var curY = topY - 8;
           var textW = Wc - 32;
+          var secText = (podMode.adBreak && podMode.adSkipping)
+            ? '⚡ 正在精准定位广告终点并无缝衔接…'
+            : (podMode.secondary || '');
+          var secFloor = 18 + (podMode.adBreak ? 28 : 0)
+            + ((!podMode.adBreak && podMode.highlights && podMode.highlights.length) ? 18 : 0)
+            + ((!podMode.adBreak && podMode.adSkipNotice) ? 22 : 0);
           if (podMode.primary) {
             var pAttr = makeHighlightedAttrStr(podMode.primary, podMode.highlights, 14.5, true, INK, accentCol);
             var pH = measureAttrHeight(pAttr, textW);
             curY -= pH;
-            pAttr.drawInRect($.NSMakeRect(16, Math.max(24, curY), textW, pH + 4));
+            pAttr.drawInRect($.NSMakeRect(16, Math.max(secFloor + 12, curY), textW, pH + 4));
           }
-          if (podMode.secondary) {
-            var sAttr = makeHighlightedAttrStr(podMode.secondary, [], 13, false, SUB, accentCol);
+          if (secText) {
+            var sAttr = makeHighlightedAttrStr(secText, [], 13, false, SUB, accentCol);
             var sH = measureAttrHeight(sAttr, textW);
             curY -= (8 + sH);
-            sAttr.drawInRect($.NSMakeRect(16, Math.max(18, curY), textW, sH + 4));
+            sAttr.drawInRect($.NSMakeRect(16, Math.max(secFloor, curY), textW, sH + 4));
           }
-          if (podMode.highlights && podMode.highlights.length) {
-            var hlStr = '★ 词书命中：' + podMode.highlights.slice(0, 5).join(' · ');
-            var hlAttrs = $.NSMutableDictionary.alloc.init;
-            hlAttrs.setObjectForKey(fontAt(10.5, true), $.NSFontAttributeName);
-            hlAttrs.setObjectForKey(accentCol, $.NSForegroundColorAttributeName);
-            $.NSString.stringWithString(hlStr).drawInRectWithAttributes($.NSMakeRect(16, 12, textW, 16), hlAttrs);
+          if (podMode.adBreak) {
+            var skipLabel = podMode.adSkipping ? '跳过中…' : '⚡ 跳过广告';
+            var skipAttrs = $.NSMutableDictionary.alloc.init;
+            skipAttrs.setObjectForKey(fontAt(11.5, true), $.NSFontAttributeName);
+            skipAttrs.setObjectForKey(podMode.adSkipping ? accentCol : rgba(1, 1, 1, 0.98), $.NSForegroundColorAttributeName);
+            var skipSz = $.NSString.stringWithString(skipLabel).sizeWithAttributes(skipAttrs);
+            var skipW = Math.max(76, Math.ceil(skipSz.width) + 22);
+            podBtnSkipAdRect = $.NSMakeRect(16, 13, skipW, 24);
+            var skipPill = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(podBtnSkipAdRect, 12, 12);
+            if (podMode.adSkipping) {
+              (darkSkin ? rgba(0.48, 0.72, 1.0, 0.22) : rgba(0.16, 0.45, 0.90, 0.14)).setFill;
+              skipPill.fill;
+              (darkSkin ? rgba(0.48, 0.72, 1.0, 0.55) : rgba(0.16, 0.45, 0.90, 0.45)).setStroke;
+              skipPill.lineWidth = 1;
+              skipPill.stroke;
+            } else {
+              accentCol.setFill;
+              skipPill.fill;
+            }
+            drawCenteredText(skipLabel, podBtnSkipAdRect, skipAttrs);
+          } else {
+            podBtnSkipAdRect = null;
+            var footY = 12;
+            if (podMode.highlights && podMode.highlights.length) {
+              var hlStr = '★ 词书命中：' + podMode.highlights.slice(0, 5).join(' · ');
+              var hlAttrs = $.NSMutableDictionary.alloc.init;
+              hlAttrs.setObjectForKey(fontAt(10.5, true), $.NSFontAttributeName);
+              hlAttrs.setObjectForKey(accentCol, $.NSForegroundColorAttributeName);
+              $.NSString.stringWithString(hlStr).drawInRectWithAttributes($.NSMakeRect(16, footY, textW, 16), hlAttrs);
+              footY += 20;
+            }
+            if (podMode.adSkipNotice) {
+              var nAttrs = $.NSMutableDictionary.alloc.init;
+              nAttrs.setObjectForKey(fontAt(10.5, true), $.NSFontAttributeName);
+              var nTextCol = darkSkin ? rgba(0.44, 0.90, 0.70, 1) : rgba(0.08, 0.54, 0.36, 1);
+              nAttrs.setObjectForKey(nTextCol, $.NSForegroundColorAttributeName);
+              var nText = truncateTextToWidth(String(podMode.adSkipNotice), nAttrs, textW - 18);
+              var nSz = $.NSString.stringWithString(nText).sizeWithAttributes(nAttrs);
+              var nRect = $.NSMakeRect(16, footY, Math.min(textW, Math.ceil(nSz.width) + 18), 19);
+              (darkSkin ? rgba(0.14, 0.68, 0.46, 0.22) : rgba(0.14, 0.68, 0.46, 0.14)).setFill;
+              $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(nRect, 9.5, 9.5).fill;
+              drawCenteredText(nText, nRect, nAttrs);
+            }
           }
 
           // 底部极细实时进度条
@@ -1808,6 +1867,10 @@ function run(argv){
       if (podMode.active) {
         podMode.active = false;
         podMode.cardCollapsed = false;
+        podMode.adBreak = false;
+        podMode.adSkipping = false;
+        podMode.adSkipNotice = '';
+        podBtnSkipAdRect = null;
         if (podSubWin && podSubWin.isVisible) podSubWin.orderOut($());
         if (st.mode === 'podcast') { st.mode = 'idle'; st.idleHoldUntil = Date.now() + 1800; }
         grip.setNeedsDisplay(true);
@@ -1820,18 +1883,31 @@ function run(argv){
       podMode.cardCollapsed = false;
     }
     podMode.podcastId = nextPodId;
+    var nextAdBreak = Boolean(p.adBreak);
+    var nextAdSkipping = Boolean(p.adSkipping);
+    var nextAdSkipNotice = String(p.adSkipNotice || '');
+    var nextSecondary = (nextAdBreak && nextAdSkipping)
+      ? '⚡ 正在精准定位广告终点并无缝衔接…'
+      : (p.secondary || '');
     var changed = !wasActive
       || podMode.playing !== Boolean(p.playing)
+      || podMode.adBreak !== nextAdBreak
+      || podMode.adSkipping !== nextAdSkipping
+      || podMode.adSkipNotice !== nextAdSkipNotice
       || podMode.primary !== (p.primary || '')
-      || podMode.secondary !== (p.secondary || '')
+      || podMode.secondary !== nextSecondary
       || podMode.timeLabel !== (p.timeLabel || '')
       || Math.abs((podMode.progress || 0) - (Number(p.progress) || 0)) > 0.002;
     podMode.active = true;
     podMode.playing = Boolean(p.playing);
+    podMode.adBreak = nextAdBreak;
+    podMode.adSkipping = nextAdSkipping;
+    podMode.adSkipNotice = nextAdSkipNotice;
+    if (!nextAdBreak) podBtnSkipAdRect = null;
     podMode.title = p.title || '';
     podMode.showTitle = p.showTitle || '';
     podMode.primary = p.primary || '';
-    podMode.secondary = p.secondary || '';
+    podMode.secondary = nextSecondary;
     podMode.highlights = Array.isArray(p.highlights) ? p.highlights : [];
     podMode.timeLabel = p.timeLabel || '';
     podMode.progress = Number(p.progress) || 0;
@@ -4876,12 +4952,17 @@ const podcastLiveState = {
   currentTime: 0,
   timeOffset: 0,
   adBreak: false,
+  adSkipping: false,
+  adSkipNotice: '',
   durationSec: 0,
   playbackRate: 1,
   updatedAt: 0,
   displayMode: 'bilingual',
   targetLang: 'zh',
   vocabLibraryLabel: '词书',
+  showVocabPanel: true,
+  vocabPanelPosition: 'right',
+  vocabFilterLabel: '',
   theme: null,
   bgPattern: 'soft',
   bgImage: '',
@@ -5034,7 +5115,12 @@ function podcastSummaryForPatrick() {
   const highlights = [];
   if (podcastLiveState.adBreak) {
     primary = '📢 动态插播广告中';
-    secondary = '广告结束后将自动精准对齐下一句官方字幕';
+    secondary = podcastLiveState.adSkipping
+      ? '⚡ 正在精准定位广告终点并无缝衔接…'
+      : '广告结束后将自动精准对齐下一句官方字幕';
+  } else if (podcastLiveState.adSkipping) {
+    primary = '📢 动态插播广告中';
+    secondary = '⚡ 正在精准定位广告终点并无缝衔接…';
   } else if (cue) {
     const tr = (cue.translations && cue.translations[podcastLiveState.targetLang]) || '';
     const mode = podcastLiveState.displayMode || 'bilingual';
@@ -5069,6 +5155,9 @@ function podcastSummaryForPatrick() {
     active: true,
     podcastId: podcastLiveState.podcastId || '',
     playing: Boolean(podcastLiveState.playing),
+    adBreak: Boolean(podcastLiveState.adBreak),
+    adSkipping: Boolean(podcastLiveState.adSkipping),
+    adSkipNotice: String(podcastLiveState.adSkipNotice || ''),
     title: podcastLiveState.title || '',
     showTitle: podcastLiveState.showTitle || '',
     primary: String(primary).slice(0, 220),
@@ -8708,6 +8797,9 @@ const server = http.createServer((req, res) => {
       if (payload.patrickMode !== undefined) podcastLiveState.patrickMode = Boolean(payload.patrickMode);
       if (!active) {
         podcastLiveState.playing = false;
+        podcastLiveState.adBreak = false;
+        podcastLiveState.adSkipping = false;
+        podcastLiveState.adSkipNotice = '';
         stopLiveWallpaperWindow();
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok: true, active: false, liveWallpaperAlive: false }));
@@ -8721,27 +8813,41 @@ const server = http.createServer((req, res) => {
       if (payload.currentTime !== undefined && !inToggleGrace) podcastLiveState.currentTime = Math.max(0, Number(payload.currentTime) || 0);
       if (payload.timeOffset !== undefined) podcastLiveState.timeOffset = Number(payload.timeOffset) || 0;
       if (payload.adBreak !== undefined) podcastLiveState.adBreak = Boolean(payload.adBreak);
+      if (payload.adSkipping !== undefined) podcastLiveState.adSkipping = Boolean(payload.adSkipping);
+      if (payload.adSkipNotice !== undefined) podcastLiveState.adSkipNotice = String(payload.adSkipNotice || '').slice(0, 120);
       if (payload.durationSec !== undefined) podcastLiveState.durationSec = Math.max(0, Number(payload.durationSec) || 0);
       if (payload.playbackRate !== undefined) podcastLiveState.playbackRate = Math.max(0.5, Math.min(3, Number(payload.playbackRate) || 1));
       podcastLiveState.updatedAt = Date.now();
       if (payload.displayMode) podcastLiveState.displayMode = String(payload.displayMode);
       if (payload.targetLang) podcastLiveState.targetLang = String(payload.targetLang);
       if (payload.vocabLibraryLabel !== undefined) podcastLiveState.vocabLibraryLabel = String(payload.vocabLibraryLabel || '词书');
+      if (payload.showVocabPanel !== undefined) podcastLiveState.showVocabPanel = Boolean(payload.showVocabPanel);
+      if (payload.vocabPanelPosition !== undefined) {
+        const pos = String(payload.vocabPanelPosition || '').trim();
+        if (['right', 'left', 'bottom'].includes(pos)) podcastLiveState.vocabPanelPosition = pos;
+      }
+      if (payload.vocabFilterLabel !== undefined) podcastLiveState.vocabFilterLabel = String(payload.vocabFilterLabel || '').slice(0, 64);
       if (payload.theme && typeof payload.theme === 'object') podcastLiveState.theme = payload.theme;
       if (payload.bgPattern !== undefined) podcastLiveState.bgPattern = String(payload.bgPattern || 'soft');
       if (payload.bgImage !== undefined) podcastLiveState.bgImage = String(payload.bgImage || '');
       if (payload.fontScale !== undefined) podcastLiveState.fontScale = Math.max(0.6, Math.min(2.0, Number(payload.fontScale) || 1));
       if (payload.layoutOffsetX !== undefined) podcastLiveState.layoutOffsetX = Math.max(-40, Math.min(40, Number(payload.layoutOffsetX) || 0));
       if (payload.layoutOffsetY !== undefined) podcastLiveState.layoutOffsetY = Math.max(-35, Math.min(35, Number(payload.layoutOffsetY) || 0));
+      let bumpCuesVer = false;
       if (Array.isArray(payload.cues)) {
         podcastLiveState.cues = payload.cues;
-        podcastLiveState.cuesVer += 1;
+        bumpCuesVer = true;
       }
       if (payload.vocabDict && typeof payload.vocabDict === 'object') {
         podcastLiveState.vocabDict = payload.vocabDict;
+        bumpCuesVer = true;
       }
       if (Array.isArray(payload.vocabOrder)) {
         podcastLiveState.vocabOrder = payload.vocabOrder.slice(0, 30);
+        bumpCuesVer = true;
+      }
+      if (bumpCuesVer) {
+        podcastLiveState.cuesVer += 1;
       }
       if (payload.novelData !== undefined) {
         podcastLiveState.novelData = payload.novelData;
@@ -8766,6 +8872,12 @@ const server = http.createServer((req, res) => {
       broadcastLiveEvent('live', {
         channel: podcastLiveState.channel,
         playing: podcastLiveState.playing,
+        adBreak: Boolean(podcastLiveState.adBreak),
+        adSkipping: Boolean(podcastLiveState.adSkipping),
+        adSkipNotice: String(podcastLiveState.adSkipNotice || ''),
+        showVocabPanel: podcastLiveState.showVocabPanel !== false,
+        vocabPanelPosition: podcastLiveState.vocabPanelPosition || 'right',
+        vocabFilterLabel: String(podcastLiveState.vocabFilterLabel || ''),
         cuesVer: podcastLiveState.cuesVer,
         contentVer: podcastLiveState.contentVer,
         canvasVer: podcastLiveState.canvasVer,
@@ -8812,12 +8924,17 @@ const server = http.createServer((req, res) => {
       currentTime: podcastLiveState.currentTime,
       timeOffset: Number(podcastLiveState.timeOffset) || 0,
       adBreak: Boolean(podcastLiveState.adBreak),
+      adSkipping: Boolean(podcastLiveState.adSkipping),
+      adSkipNotice: String(podcastLiveState.adSkipNotice || ''),
       durationSec: podcastLiveState.durationSec,
       playbackRate: podcastLiveState.playbackRate,
       updatedAt: podcastLiveState.updatedAt,
       displayMode: podcastLiveState.displayMode,
       targetLang: podcastLiveState.targetLang,
       vocabLibraryLabel: podcastLiveState.vocabLibraryLabel,
+      showVocabPanel: podcastLiveState.showVocabPanel !== false,
+      vocabPanelPosition: podcastLiveState.vocabPanelPosition || 'right',
+      vocabFilterLabel: String(podcastLiveState.vocabFilterLabel || ''),
       theme: podcastLiveState.theme,
       bgPattern: podcastLiveState.bgPattern,
       bgImage: podcastLiveState.bgImage,
@@ -8853,6 +8970,9 @@ const server = http.createServer((req, res) => {
       if (act === 'exit') {
         podcastLiveState.active = false;
         podcastLiveState.playing = false;
+        podcastLiveState.adBreak = false;
+        podcastLiveState.adSkipping = false;
+        podcastLiveState.adSkipNotice = '';
         stopLiveWallpaperWindow();
       } else if (act === 'toggle-play') {
         const nowMs = Date.now();
@@ -8863,6 +8983,8 @@ const server = http.createServer((req, res) => {
         podcastLiveState.playing = !podcastLiveState.playing;
         podcastLiveState.updatedAt = nowMs;
         podcastActionAt = nowMs;
+      } else if (act === 'skip-ad') {
+        podcastLiveState.adSkipping = true;
       }
       podcastActionSeq += 1;
       podcastActionCmd = act;
@@ -8876,6 +8998,12 @@ const server = http.createServer((req, res) => {
       broadcastLiveEvent('live', {
         channel: podcastLiveState.channel,
         playing: podcastLiveState.playing,
+        adBreak: Boolean(podcastLiveState.adBreak),
+        adSkipping: Boolean(podcastLiveState.adSkipping),
+        adSkipNotice: String(podcastLiveState.adSkipNotice || ''),
+        showVocabPanel: podcastLiveState.showVocabPanel !== false,
+        vocabPanelPosition: podcastLiveState.vocabPanelPosition || 'right',
+        vocabFilterLabel: String(podcastLiveState.vocabFilterLabel || ''),
         cuesVer: podcastLiveState.cuesVer,
         contentVer: podcastLiveState.contentVer,
         canvasVer: podcastLiveState.canvasVer,

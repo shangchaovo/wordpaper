@@ -30,7 +30,7 @@ if (window.GuestWorkspace?.selected()) {
 <link rel="stylesheet" href="css/motion.css?v=20261209a">
 <link rel="stylesheet" href="css/liquid-glass.css?v=20261206b">
 <link rel="stylesheet" href="css/library.css?v=20261206b">
-<link rel="stylesheet" href="css/workspace.css?v=20261209a">
+<link rel="stylesheet" href="css/workspace.css?v=20261209c">
 <link rel="stylesheet" href="css/account-glass.css?v=20261206b">
 </head>
 <body>
@@ -372,6 +372,10 @@ if (window.GuestWorkspace?.selected()) {
               <button id="btn-podcast-vocab-hits" class="chip media-vocab-chip" type="button">词书命中 0</button>
             </div>
             <audio id="podcast-audio" class="podcast-audio" controls preload="metadata"></audio>
+            <div id="podcast-ad-bar" class="podcast-ad-bar" hidden>
+              <span id="podcast-ad-label" class="podcast-ad-label">📢 动态插播广告中 · 可一键跳回正片</span>
+              <button id="btn-podcast-skip-ad" class="btn small primary" type="button">⏭ 跳过广告</button>
+            </div>
             <div class="media-control-grid">
               <label class="media-mini-field">
                 <span>字幕显示</span>
@@ -397,12 +401,40 @@ if (window.GuestWorkspace?.selected()) {
             <div class="media-action-row" style="flex-wrap:wrap;gap:6px 10px">
               <label class="media-inline-check" title="在 Mac 桌面壁纸层实时逐句更新双语字幕与词书生词卡"><input id="chk-podcast-live-wallpaper" type="checkbox" checked> 实时动态桌面壁纸</label>
               <label class="media-inline-check" title="播客播放时派大星切换为静态头戴耳机形态，可自由拖动并跟随显示双语字幕"><input id="chk-podcast-patrick" type="checkbox" checked> 派大星听播客形态</label>
+              <label class="media-inline-check" title="借助 Apple ShazamKit 自动前瞻识别并无缝跳过播客动态插播广告"><input id="chk-podcast-auto-skip-ad" type="checkbox" checked> 自动跳过动态广告</label>
               <select id="sel-podcast-rate" class="media-rate-select" aria-label="倍速">
                 <option value="0.8">0.8×</option>
                 <option value="1" selected>1.0×</option>
                 <option value="1.25">1.25×</option>
                 <option value="1.5">1.5×</option>
               </select>
+            </div>
+            <div id="podcast-vocab-config" class="podcast-vocab-config">
+              <div class="pvc-row pvc-head">
+                <label class="media-inline-check pvc-main-toggle" title="控制主窗口预览与桌面实时壁纸中的「词书实时捕捉」面板显示或隐藏">
+                  <input id="chk-podcast-show-vocab" type="checkbox" checked>
+                  <span>显示词书实时捕捉</span>
+                </label>
+                <div class="pvc-pos-group">
+                  <span class="pvc-pos-lbl">位置</span>
+                  <select id="sel-podcast-vocab-pos" class="media-rate-select" aria-label="词书实时捕捉位置">
+                    <option value="right" selected>右侧</option>
+                    <option value="left">左侧</option>
+                    <option value="bottom">底部</option>
+                  </select>
+                </div>
+              </div>
+              <div id="podcast-vocab-filter-body" class="pvc-body">
+                <div class="pvc-chips" role="group" aria-label="词书生词学习状态筛选">
+                  <label class="pvc-chip"><input type="checkbox" data-vocab-state="learning" checked><span>正在记忆</span></label>
+                  <label class="pvc-chip"><input type="checkbox" data-vocab-state="unlearned" checked><span>未背过</span></label>
+                  <label class="pvc-chip"><input type="checkbox" data-vocab-state="mastered"><span>已记住</span></label>
+                </div>
+                <label class="media-inline-check pvc-basic-toggle" title="词书高于初中时，自动过滤初中基础常见词（如 guy / movie / test / mean 等）">
+                  <input id="chk-podcast-exclude-basic" type="checkbox" checked>
+                  <span>过滤初中基础词</span>
+                </label>
+              </div>
             </div>
             <div class="media-action-row">
               <button id="btn-podcast-wallpaper" class="btn small primary" type="button">🖥️ 开启实时桌面壁纸</button>
@@ -1077,22 +1109,22 @@ if (window.GuestWorkspace?.selected()) {
 <script src="js/srs-policy.js?v=20261029a"></script>
 <script src="js/learning-activity.js?v=20261029a"></script>
 <script src="js/state-merge.js?v=20261123"></script>
-<script src="js/store.js?v=20261209a"></script>
+<script src="js/store.js?v=20261209c"></script>
 <script src="js/words.js?v=20260810j"></script>
 <script src="js/importer.js?v=20261124-guest"></script>
 <script src="js/ocr.js?v=20260810f"></script>
 <script src="js/reminders.js?v=20261206c"></script>
 <script src="js/review.js?v=20261029-policy"></script>
-<script src="js/render.js?v=20261206c"></script>
+<script src="js/render.js?v=20261209c"></script>
 <script src="js/engine.js?v=20260816a"></script>
 <script src="js/patrick-shortcuts.js?v=20261030-mastery-examples"></script>
 <script src="js/pet-shortcut-settings.js?v=20261124-guest"></script>
 <script src="js/model-settings.js?v=20261208b"></script>
 <script src="js/speech-settings.js?v=20261120b"></script>
 <script src="js/local-google.js?v=20261123-local-google"></script>
-<script src="js/media-channels.js?v=20261208b"></script>
+<script src="js/media-channels.js?v=20261209c"></script>
 <script src="js/pet-studio.js?v=20261206f"></script>
-<script src="js/app.js?v=20261209b"></script>
+<script src="js/app.js?v=20261209c"></script>
 <script src="js/support.js?v=20260814a"></script>
 </body>
 </html>
