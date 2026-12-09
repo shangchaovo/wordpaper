@@ -150,6 +150,32 @@
     font-size: 13.5px; font-weight: 600; color: var(--sub);
   }
   .status-right .state-tag { color: var(--accent); font-weight: 700; }
+  .translate-live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 11px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--line);
+    white-space: nowrap;
+  }
+  .translate-live-pill::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: tr-pulse 1.2s ease-in-out infinite;
+  }
+  .translate-live-pill[hidden] { display: none !important; }
+  @keyframes tr-pulse {
+    0%, 100% { opacity: 0.35; transform: scale(0.85); }
+    50% { opacity: 1; transform: scale(1.15); }
+  }
 
   /* Shared Vocab highlight + side focus panel */
   .vocab-hl {
@@ -332,13 +358,16 @@
   #pod-main-grid {
     transform: translate(var(--pod-ox, 0vw), var(--pod-oy, 0vh));
   }
-  #active-primary.kara .kw {
+  #active-primary.kara .kw,
+  #active-secondary.kara .kw {
     color: var(--sub);
     border-radius: 8px;
     transition: color 0.16s ease, background-color 0.16s ease;
   }
-  #active-primary.kara .kw.done { color: var(--ink); }
-  #active-primary.kara .kw.now {
+  #active-primary.kara .kw.done,
+  #active-secondary.kara .kw.done { color: var(--ink); }
+  #active-primary.kara .kw.now,
+  #active-secondary.kara .kw.now {
     color: var(--accent);
     background: var(--accent-soft);
     box-decoration-break: clone;
@@ -560,6 +589,7 @@
         </div>
       </div>
       <div class="status-right">
+        <span id="pod-translate-pill" class="translate-live-pill" hidden>✨ AI 正在翻译中…</span>
         <span id="pod-state-tag" class="state-tag">LIVE</span>
         <span id="pod-timecode">00:00 / 00:00</span>
       </div>
@@ -606,6 +636,7 @@
         </div>
       </div>
       <div class="status-right">
+        <span id="nov-translate-pill" class="translate-live-pill" hidden>✨ AI 正在翻译中…</span>
         <span class="state-tag">小说双语壁纸</span>
         <span id="nov-page-meta">第 1 / 1 页</span>
       </div>
@@ -676,6 +707,7 @@
     playbackRate: 1,
     updatedAt: 0,
     displayMode: 'bilingual',
+    bilingualOrder: 'original-top',
     targetLang: 'zh',
     vocabLibraryLabel: '词书',
     showVocabPanel: true,
@@ -688,7 +720,11 @@
     novelData: null,
     wordsData: null,
     contentVer: 0,
+    remoteContentVer: 0,
     canvasVer: 0,
+    canvasContentVer: 0,
+    translating: false,
+    translateStatus: '',
     canvasTheme: null,
     canvasBgPattern: 'none',
     canvasHasBgImage: false,
@@ -844,8 +880,26 @@
     return found;
   }
 
+  function shouldUseCanvas(ch) {
+    if (ch === 'words') return Number(state.canvasVer) > 0;
+    const targetVer = Math.max(Number(state.contentVer) || 0, Number(state.remoteContentVer) || 0);
+    if (ch === 'novel') return Number(state.canvasVer) > 0 && Number(state.canvasContentVer) >= targetVer;
+    return false;
+  }
+
+  function syncTranslatePills() {
+    const active = Boolean(state.translating);
+    const text = String(state.translateStatus || '').trim() || '✨ AI 正在翻译中…';
+    ['#nov-translate-pill', '#pod-translate-pill'].forEach((sel) => {
+      const el = $(sel);
+      if (!el) return;
+      el.hidden = !active;
+      if (active) el.textContent = text;
+    });
+  }
+
   function switchView(ch) {
-    const useCanvas = (ch === 'words' || ch === 'novel') && Number(state.canvasVer) > 0;
+    const useCanvas = shouldUseCanvas(ch);
     const key = useCanvas ? 'canvas' : ch;
     if (key === lastChannel) return;
     lastChannel = key;
@@ -1009,13 +1063,20 @@
   }
 
   /* ---- PODCAST RENDER (event/250ms driven, ZERO 60fps rAF!) ---- */
+  function normalizeBilingualOrder(v) {
+    return v === 'target-top' ? 'target-top' : 'original-top';
+  }
+
   function resolvePodLines(cue) {
-    if (!cue) return { primary: '', secondary: '' };
+    if (!cue) return { primary: '', secondary: '', origSlot: 'none' };
     const tr = (cue.translations && cue.translations[state.targetLang]) || '';
     const mode = state.displayMode || 'bilingual';
-    if (mode === 'original' || mode === 'en') return { primary: cue.text || '', secondary: '' };
-    if (mode === 'target' || mode === 'zh') return { primary: tr || cue.text || '', secondary: '' };
-    return { primary: cue.text || '', secondary: tr || '' };
+    if (mode === 'original' || mode === 'en') return { primary: cue.text || '', secondary: '', origSlot: 'primary' };
+    if (mode === 'target' || mode === 'zh') return { primary: tr || cue.text || '', secondary: '', origSlot: tr ? 'none' : 'primary' };
+    if (state.bilingualOrder === 'target-top' && tr) {
+      return { primary: tr, secondary: cue.text || '', origSlot: 'secondary' };
+    }
+    return { primary: cue.text || '', secondary: tr || '', origSlot: 'primary' };
   }
 
   function findCueIndexAt(t) {
@@ -1136,9 +1197,11 @@
         lastRenderedCueIdx = adModeKey;
         $('#prev-line').textContent = '';
         const primaryEl = $('#active-primary');
+        const secondaryEl = $('#active-secondary');
         primaryEl.classList.remove('kara');
+        secondaryEl.classList.remove('kara');
         primaryEl.textContent = state.adSkipping ? '⚡ 正在定位广告终点并无缝跳过…' : '📢 动态插播广告中';
-        $('#active-secondary').textContent = state.adSkipping
+        secondaryEl.textContent = state.adSkipping
           ? 'Apple ShazamKit 正在精准定位广告终点并自动衔接正文官方字幕'
           : 'Apple ShazamKit 检测到动态广告片段，广告结束后自动精准同步下一句官方字幕';
         $('#next-line-1').textContent = '';
@@ -1157,11 +1220,17 @@
       if (force || lastRenderedCueIdx !== -1) {
         lastRenderedCueIdx = -1;
         $('#prev-line').textContent = '';
-        $('#active-primary').textContent = state.title || '播客已就绪';
-        $('#active-secondary').textContent = '当前单集暂无字幕，可在 WordPaper 中一键提取或抓取字幕';
+        const primaryEl = $('#active-primary');
+        const secondaryEl = $('#active-secondary');
+        primaryEl.classList.remove('kara');
+        secondaryEl.classList.remove('kara');
+        primaryEl.textContent = state.title || '播客已就绪';
+        secondaryEl.textContent = '当前单集暂无字幕，可在 WordPaper 中一键提取或抓取字幕';
         $('#next-line-1').textContent = '';
         $('#next-line-2').textContent = '';
         $('#pod-cue-counter').textContent = '暂无时间轴字幕';
+        karaCueIdx = -1;
+        karaKey = '';
         renderPodVocabFocus(-1);
       }
       return;
@@ -1175,14 +1244,28 @@
       $('#prev-line').textContent = prev ? resolvePodLines(prev).primary : '';
       const card = $('#active-card');
       card.classList.remove('slide-enter'); void card.offsetWidth; card.classList.add('slide-enter');
-      const mode = state.displayMode || 'bilingual';
-      const kara = Boolean(cur && cur.words && cur.words.length && mode !== 'target' && mode !== 'zh');
+      const kara = Boolean(cur && cur.words && cur.words.length && lines.origSlot !== 'none');
       const primaryEl = $('#active-primary');
-      primaryEl.innerHTML = kara ? karaokeHtml(cur.words, state.vocabDict) : highlightTextHtml(lines.primary, state.vocabDict);
-      primaryEl.classList.toggle('kara', kara);
+      const secondaryEl = $('#active-secondary');
+      if (lines.origSlot === 'secondary') {
+        primaryEl.innerHTML = highlightTextHtml(lines.primary, state.vocabDict);
+        primaryEl.classList.remove('kara');
+        secondaryEl.innerHTML = kara ? karaokeHtml(cur.words, state.vocabDict) : highlightTextHtml(lines.secondary, state.vocabDict);
+        secondaryEl.classList.toggle('kara', kara);
+      } else if (lines.origSlot === 'primary') {
+        primaryEl.innerHTML = kara ? karaokeHtml(cur.words, state.vocabDict) : highlightTextHtml(lines.primary, state.vocabDict);
+        primaryEl.classList.toggle('kara', kara);
+        secondaryEl.innerHTML = highlightTextHtml(lines.secondary, state.vocabDict);
+        secondaryEl.classList.remove('kara');
+      } else {
+        primaryEl.innerHTML = highlightTextHtml(lines.primary, state.vocabDict);
+        primaryEl.classList.remove('kara');
+        secondaryEl.innerHTML = highlightTextHtml(lines.secondary, state.vocabDict);
+        secondaryEl.classList.remove('kara');
+      }
       karaCueIdx = kara ? idx : -1;
       karaKey = '';
-      $('#active-secondary').textContent = lines.secondary || '';
+      if (kara) tickKaraoke();
       $('#next-line-1').textContent = next1 ? resolvePodLines(next1).primary : '';
       $('#next-line-2').textContent = next2 ? resolvePodLines(next2).primary : '';
       const translatedCount = cues.filter(c => c.translations && c.translations[state.targetLang]).length;
@@ -1245,7 +1328,7 @@
     const key = `${karaCueIdx}:${wi}`;
     if (key !== karaKey) {
       karaKey = key;
-      $('#active-primary').querySelectorAll('.kw').forEach((s) => {
+      $('#active-card').querySelectorAll('.kw').forEach((s) => {
         const i = Number(s.dataset.wi);
         s.classList.toggle('done', i < wi);
         s.classList.toggle('now', i === wi);
@@ -1261,9 +1344,11 @@
   /* ---- NOVEL RENDER (only on page/translation change -> 0% idle CPU!) ---- */
   function renderNovelView() {
     if (state.channel !== 'novel' || !state.novelData) return;
-    if (lastNovelVer === state.contentVer) return;
-    lastNovelVer = state.contentVer;
     const n = state.novelData;
+    const order = normalizeBilingualOrder(n.bilingualOrder || state.bilingualOrder);
+    const novelRenderKey = `${state.contentVer}|${order}`;
+    if (lastNovelVer === novelRenderKey) return;
+    lastNovelVer = novelRenderKey;
     $('#nov-book-title').textContent = `📖 ${n.title || '小说阅读'}`;
     $('#nov-chapter').textContent = n.chapterTitle || '';
     const pageNum = (Number(n.pageIndex) || 0) + 1;
@@ -1288,8 +1373,18 @@
     const pageTextAll = [];
     card.innerHTML = paras.slice(0, 6).map((p, i) => {
       const tr = trans[i] || '';
-      const main = mode === 'target' ? (tr || p) : p;
-      const sub = mode === 'bilingual' ? tr : '';
+      let main = p, sub = '';
+      if (mode === 'target') {
+        main = tr || p;
+      } else if (mode === 'bilingual') {
+        if (order === 'target-top' && tr) {
+          main = tr;
+          sub = p;
+        } else {
+          main = p;
+          sub = tr;
+        }
+      }
       pageTextAll.push(main, sub);
       return `<div class="novel-para-group">
         <div class="novel-p-main">${highlightTextHtml(main, dict)}</div>
@@ -1358,7 +1453,7 @@
       if (!r.ok) return;
       const d = await r.json();
       if (!d || !d.ok) return;
-      const prevKey = `${state.channel}|${state.displayMode}|${state.targetLang}|${state.cuesVer}|${state.playing}|${state.timeOffset}|${state.adBreak}|${state.adSkipping}|${state.adSkipNotice}|${state.showVocabPanel}|${state.vocabPanelPosition}|${state.vocabFilterLabel}`;
+      const prevKey = `${state.channel}|${state.displayMode}|${state.bilingualOrder}|${state.targetLang}|${state.cuesVer}|${state.playing}|${state.timeOffset}|${state.adBreak}|${state.adSkipping}|${state.adSkipNotice}|${state.showVocabPanel}|${state.vocabPanelPosition}|${state.vocabFilterLabel}`;
       state.channel = d.channel || 'podcast';
       state.active = Boolean(d.active);
       state.playing = Boolean(d.playing);
@@ -1373,6 +1468,7 @@
       state.playbackRate = Number(d.playbackRate) || 1;
       state.updatedAt = Number(d.updatedAt) || Date.now();
       state.displayMode = d.displayMode || 'bilingual';
+      state.bilingualOrder = normalizeBilingualOrder(d.bilingualOrder);
       state.targetLang = d.targetLang || 'zh';
       state.vocabLibraryLabel = d.vocabLibraryLabel || '词书';
       state.showVocabPanel = d.showVocabPanel !== false;
@@ -1384,19 +1480,34 @@
       }
       if (d.vocabDict && typeof d.vocabDict === 'object') state.vocabDict = d.vocabDict;
       if (Array.isArray(d.vocabOrder)) state.vocabOrder = d.vocabOrder;
-      if (d.novelData !== undefined) state.novelData = d.novelData;
-      if (d.wordsData !== undefined) state.wordsData = d.wordsData;
-      if (d.contentVer !== undefined) state.contentVer = Number(d.contentVer) || state.contentVer;
       if (d.ownerPid) {
         const pidStr = String(d.ownerPid);
-        if (lastOwnerPid && pidStr !== lastOwnerPid) state.canvasVer = 0;
+        if (lastOwnerPid && pidStr !== lastOwnerPid) {
+          state.canvasVer = 0;
+          state.canvasContentVer = 0;
+          state.contentVer = 0;
+          state.remoteContentVer = 0;
+        }
         lastOwnerPid = pidStr;
       }
+      const incomingContentVer = d.contentVer !== undefined ? (Number(d.contentVer) || 0) : null;
+      const staleContent = incomingContentVer !== null && incomingContentVer < (Number(state.contentVer) || 0);
+      if (!staleContent) {
+        if (d.novelData !== undefined) state.novelData = d.novelData;
+        if (d.wordsData !== undefined) state.wordsData = d.wordsData;
+        if (incomingContentVer !== null) {
+          state.contentVer = incomingContentVer;
+          state.remoteContentVer = Math.max(Number(state.remoteContentVer) || 0, incomingContentVer);
+        }
+      }
+      if (d.translating !== undefined) state.translating = Boolean(d.translating);
+      if (d.translateStatus !== undefined) state.translateStatus = String(d.translateStatus || '');
       const incomingCanvasVer = Number(d.canvasVer) || 0;
       // Never let a stale in-flight pollState() response regress canvasVer/canvasTheme backwards
       // after a newer SSE live event already advanced the canvas frame (prevents releaseCanvasSlots abort).
       if (d.canvasVer !== undefined && incomingCanvasVer >= (Number(state.canvasVer) || 0)) {
         state.canvasVer = incomingCanvasVer;
+        if (d.canvasContentVer !== undefined) state.canvasContentVer = Number(d.canvasContentVer) || 0;
         if (d.canvasTheme && typeof d.canvasTheme === 'object') state.canvasTheme = d.canvasTheme;
         else if (d.theme && typeof d.theme === 'object' && !state.canvasTheme) state.canvasTheme = d.theme;
         if (d.canvasBgPattern !== undefined) state.canvasBgPattern = d.canvasBgPattern || 'none';
@@ -1410,15 +1521,16 @@
       document.documentElement.style.setProperty('--pod-ox', `${state.layoutOffsetX}vw`);
       document.documentElement.style.setProperty('--pod-oy', `${state.layoutOffsetY}vh`);
 
-      const useCanvas = (state.channel === 'words' || state.channel === 'novel') && Number(state.canvasVer) > 0;
+      const useCanvas = shouldUseCanvas(state.channel);
       applyTheme(useCanvas ? (state.canvasTheme || d.theme) : d.theme, d.bgPattern, useCanvas ? '' : d.bgImage);
       switchView(state.channel);
+      syncTranslatePills();
       syncPodTimer();
 
-      const nextKey = `${state.channel}|${state.displayMode}|${state.targetLang}|${state.cuesVer}|${state.playing}|${state.timeOffset}|${state.adBreak}|${state.adSkipping}|${state.adSkipNotice}|${state.showVocabPanel}|${state.vocabPanelPosition}|${state.vocabFilterLabel}`;
+      const nextKey = `${state.channel}|${state.displayMode}|${state.bilingualOrder}|${state.targetLang}|${state.cuesVer}|${state.playing}|${state.timeOffset}|${state.adBreak}|${state.adSkipping}|${state.adSkipNotice}|${state.showVocabPanel}|${state.vocabPanelPosition}|${state.vocabFilterLabel}`;
       if (state.channel === 'podcast') {
         renderPodcastFrame(prevKey !== nextKey);
-      } else if (Number(state.canvasVer) > 0) {
+      } else if (useCanvas) {
         renderCanvasLayer(state.canvasVer, state.canvasTheme || d.theme, {
           bgPattern: state.canvasBgPattern || d.bgPattern || 'none',
           hasBgImage: state.canvasHasBgImage,
@@ -1443,23 +1555,35 @@
     es.addEventListener('live', (ev) => {
       try {
         const d = JSON.parse(ev.data || '{}');
+        if (d) {
+          if (d.translating !== undefined) state.translating = Boolean(d.translating);
+          if (d.translateStatus !== undefined) state.translateStatus = String(d.translateStatus || '');
+          if (d.translating !== undefined || d.translateStatus !== undefined) syncTranslatePills();
+          if (d.contentVer !== undefined) state.remoteContentVer = Math.max(Number(state.remoteContentVer) || 0, Number(d.contentVer) || 0);
+          if (d.canvasContentVer !== undefined) state.canvasContentVer = Number(d.canvasContentVer) || 0;
+        }
         if (d && (d.channel === 'words' || d.channel === 'novel') && Number(d.canvasVer) > 0) {
           const channelChanged = state.channel !== d.channel;
           state.channel = d.channel;
           state.canvasVer = Number(d.canvasVer) || state.canvasVer;
-          if (d.theme && typeof d.theme === 'object') {
-            state.canvasTheme = d.theme;
-            if (d.bgPattern !== undefined) state.canvasBgPattern = d.bgPattern || 'none';
-            if (d.hasBgImage !== undefined) state.canvasHasBgImage = Boolean(d.hasBgImage);
-            if (d.photoBg !== undefined) state.canvasPhotoBg = d.photoBg || null;
+          if (shouldUseCanvas(state.channel)) {
+            if (d.theme && typeof d.theme === 'object') {
+              state.canvasTheme = d.theme;
+              if (d.bgPattern !== undefined) state.canvasBgPattern = d.bgPattern || 'none';
+              if (d.hasBgImage !== undefined) state.canvasHasBgImage = Boolean(d.hasBgImage);
+              if (d.photoBg !== undefined) state.canvasPhotoBg = d.photoBg || null;
+            }
+            switchView(state.channel);
+            renderCanvasLayer(state.canvasVer, d.theme || state.canvasTheme, {
+              bgPattern: d.bgPattern !== undefined ? d.bgPattern : state.canvasBgPattern,
+              hasBgImage: d.hasBgImage !== undefined ? Boolean(d.hasBgImage) : state.canvasHasBgImage,
+              photoBg: d.photoBg !== undefined ? d.photoBg : state.canvasPhotoBg,
+            });
+            if (!channelChanged && (d.theme || state.canvasTheme)) return;
+          } else {
+            // Direct novel page turn advanced contentVer past canvasContentVer: drop stale canvas immediately!
+            switchView(state.channel);
           }
-          switchView(state.channel);
-          renderCanvasLayer(state.canvasVer, d.theme || state.canvasTheme, {
-            bgPattern: d.bgPattern !== undefined ? d.bgPattern : state.canvasBgPattern,
-            hasBgImage: d.hasBgImage !== undefined ? Boolean(d.hasBgImage) : state.canvasHasBgImage,
-            photoBg: d.photoBg !== undefined ? d.photoBg : state.canvasPhotoBg,
-          });
-          if (!channelChanged && (d.theme || state.canvasTheme)) return;
         }
         if (d && d.channel === 'podcast') {
           let podDirty = false;
@@ -1467,6 +1591,10 @@
           if (d.adBreak !== undefined && state.adBreak !== Boolean(d.adBreak)) { state.adBreak = Boolean(d.adBreak); podDirty = true; }
           if (d.adSkipping !== undefined && state.adSkipping !== Boolean(d.adSkipping)) { state.adSkipping = Boolean(d.adSkipping); podDirty = true; }
           if (d.adSkipNotice !== undefined && state.adSkipNotice !== String(d.adSkipNotice || '')) { state.adSkipNotice = String(d.adSkipNotice || ''); podDirty = true; }
+          if (d.bilingualOrder !== undefined) {
+            const nextOrder = normalizeBilingualOrder(d.bilingualOrder);
+            if (state.bilingualOrder !== nextOrder) { state.bilingualOrder = nextOrder; podDirty = true; }
+          }
           if (d.showVocabPanel !== undefined && state.showVocabPanel !== Boolean(d.showVocabPanel)) { state.showVocabPanel = Boolean(d.showVocabPanel); podDirty = true; }
           if (d.vocabPanelPosition !== undefined) {
             const nextPos = normalizeVocabPos(d.vocabPanelPosition);

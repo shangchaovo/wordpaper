@@ -27,6 +27,7 @@ const learningActivity = require('./js/learning-activity');
 const srsPolicy = require('./js/srs-policy');
 const reviewPolicyStore = require('./lib/review-policy-store');
 const patrickReminders = require('./lib/patrick-reminders');
+const novelStoreMod = require('./lib/media/novel-store');
 
 const ROOT = __dirname;
 const DEFAULT_PORT = 8771;
@@ -1608,6 +1609,135 @@ function run(argv){
     });
   }
 
+  function drawNovelPatrickScene(R){
+    var isPatrickPack = (CELL.w === 192 && CELL.h === 208 && CELL.cols === 6 && CELL.rows >= 3 && String(M.sheetPath || '').indexOf('patrick') >= 0);
+    var OUT         = rgba(0.055, 0.024, 0.04, 1);
+    var GLASS_DARK  = rgba(0.32, 0.21, 0.08, 1);
+    var GLASS_GOLD  = rgba(0.84, 0.62, 0.22, 1);
+    var GLASS_HI    = rgba(0.99, 0.87, 0.54, 1);
+    var LENS_TINT   = rgba(0.88, 0.96, 1.00, 0.16);
+    var LENS_SHEEN  = rgba(1.00, 1.00, 1.00, 0.82);
+    var BLUSH       = rgba(0.95, 0.43, 0.46, 0.48);
+    var BOOK_COVER  = rgba(0.14, 0.44, 0.56, 1);
+    var BOOK_HI     = rgba(0.26, 0.62, 0.74, 1);
+    var BOOK_SHAD   = rgba(0.08, 0.29, 0.39, 1);
+    var PAGE_CREAM  = rgba(0.99, 0.97, 0.91, 1);
+    var PAGE_SHAD   = rgba(0.83, 0.78, 0.69, 1);
+    var PAGE_INK    = rgba(0.36, 0.33, 0.30, 0.82);
+    var RIBBON_RED  = rgba(0.87, 0.24, 0.26, 1);
+    var RIBBON_GOLD = rgba(0.96, 0.78, 0.30, 1);
+    var PAW_PINK    = rgba(0.97, 0.59, 0.55, 1);
+
+    function withGrid(fn){
+      $.NSGraphicsContext.saveGraphicsState;
+      var tr = $.NSAffineTransform.transform;
+      tr.translateXByYBy(R.origin.x, R.origin.y);
+      tr.scaleXByYBy(R.size.width / 192, R.size.height / 208);
+      tr.concat;
+      fn(function(gx, gy, gw, gh, col){
+        if (col) col.setFill;
+        $.NSBezierPath.fillRect($.NSMakeRect(gx * 4, (52 - gy - (gh || 1)) * 4, (gw || 1) * 4, (gh || 1) * 4));
+      });
+      $.NSGraphicsContext.restoreGraphicsState;
+    }
+
+    // 1. 像素落地阴影
+    withGrid(function(px){
+      px(10, 49, 28, 1, rgba(0.08, 0.13, 0.22, darkSkin ? 0.32 : 0.15));
+      px(8,  50, 32, 1, rgba(0.08, 0.13, 0.22, darkSkin ? 0.24 : 0.11));
+    });
+
+    // 2. 安静坐姿精灵（派大星 Slot 17 或自定义桌宠）
+    drawSprite(isPatrickPack ? 17 : FR.idle0, R);
+
+    // 3. 前景像素：金框圆眼镜 + 暖颊红晕 + 膝上摊开精装书 + 书签丝带 + AI 翻译星光
+    withGrid(function(px){
+      // 镜片微透高光层（先铺在眼睛上，再描金框）
+      px(16, 22, 6, 5, LENS_TINT);
+      px(26, 22, 6, 5, LENS_TINT);
+      px(17, 22, 1, 1, LENS_SHEEN); px(16, 23, 1, 1, LENS_SHEEN);
+      px(27, 22, 1, 1, LENS_SHEEN); px(26, 23, 1, 1, LENS_SHEEN);
+
+      // 左圆框金边眼镜（gx=15..22, gy=21..27）
+      px(17, 21, 4, 1, GLASS_GOLD); px(18, 21, 2, 1, GLASS_HI);
+      px(17, 27, 4, 1, GLASS_DARK); px(18, 27, 2, 1, GLASS_GOLD);
+      px(15, 23, 1, 3, GLASS_GOLD); px(22, 23, 1, 3, GLASS_GOLD);
+      px(16, 22, 1, 1, GLASS_DARK); px(21, 22, 1, 1, GLASS_DARK);
+      px(16, 26, 1, 1, GLASS_DARK); px(21, 26, 1, 1, GLASS_DARK);
+
+      // 右圆框金边眼镜（gx=25..32, gy=21..27）
+      px(27, 21, 4, 1, GLASS_GOLD); px(28, 21, 2, 1, GLASS_HI);
+      px(27, 27, 4, 1, GLASS_DARK); px(28, 27, 2, 1, GLASS_GOLD);
+      px(25, 23, 1, 3, GLASS_GOLD); px(32, 23, 1, 3, GLASS_GOLD);
+      px(26, 22, 1, 1, GLASS_DARK); px(31, 22, 1, 1, GLASS_DARK);
+      px(26, 26, 1, 1, GLASS_DARK); px(31, 26, 1, 1, GLASS_DARK);
+
+      // 鼻梁与镜腿
+      px(23, 23, 2, 1, GLASS_HI);
+      px(23, 24, 2, 1, GLASS_DARK);
+      px(13, 23, 2, 1, GLASS_DARK);
+      px(33, 23, 2, 1, GLASS_DARK);
+
+      if (isPatrickPack) {
+        px(13, 28, 2, 1, BLUSH);
+        px(32, 28, 2, 1, BLUSH);
+      }
+
+      // 膝上摊开的精装书（gx=10..37, gy=34..46，位于微笑下方）
+      // 外圈深色像素描边
+      px(11, 34, 11, 1, OUT); px(26, 34, 11, 1, OUT);
+      px(22, 35, 4, 1, OUT);
+      px(10, 35, 1, 10, OUT); px(37, 35, 1, 10, OUT);
+      px(11, 45, 11, 1, OUT); px(26, 45, 11, 1, OUT);
+      px(22, 46, 4, 1, OUT);
+
+      // 精装书封壳（青蓝硬壳 + 底部书脊阴影）
+      px(11, 35, 1, 10, BOOK_COVER); px(36, 35, 1, 10, BOOK_COVER);
+      px(11, 44, 11, 1, BOOK_COVER); px(26, 44, 11, 1, BOOK_COVER);
+      px(12, 44, 9, 1, BOOK_HI);     px(27, 44, 9, 1, BOOK_HI);
+      px(22, 45, 4, 1, BOOK_SHAD);
+
+      // 左右摊开的米白书页（向中缝微微下弯）
+      px(12, 35, 10, 9, PAGE_CREAM);
+      px(26, 35, 10, 9, PAGE_CREAM);
+      px(22, 36, 4, 9, PAGE_SHAD);
+      px(23, 36, 2, 9, rgba(0.71, 0.65, 0.56, 1));
+      px(12, 43, 10, 1, PAGE_SHAD);
+      px(26, 43, 10, 1, PAGE_SHAD);
+
+      // 左右页微缩文字行
+      px(14, 37, 6, 1, PAGE_INK);
+      px(14, 39, 7, 1, PAGE_INK);
+      px(14, 41, 5, 1, PAGE_INK);
+      px(28, 37, 6, 1, PAGE_INK);
+      px(27, 39, 7, 1, PAGE_INK);
+      px(28, 41, 5, 1, PAGE_INK);
+
+      // 中缝垂落的红金双色书签丝带
+      px(23, 45, 1, 4, RIBBON_RED);
+      px(24, 45, 1, 3, RIBBON_GOLD);
+      px(23, 49, 1, 1, OUT);
+
+      // 派大星捧住书两侧的小手掌
+      if (isPatrickPack) {
+        px(9,  38, 1, 3, OUT); px(10, 38, 2, 3, PAW_PINK); px(12, 39, 1, 1, OUT);
+        px(38, 38, 1, 3, OUT); px(36, 38, 2, 3, PAW_PINK); px(35, 39, 1, 1, OUT);
+      }
+
+      // AI 翻译进行中：书页上方与两侧浮现金色像素星光 ✦
+      if (novelMode.translating) {
+        var spGold = rgba(0.98, 0.78, 0.24, 0.96);
+        var spCore = rgba(1.00, 0.97, 0.80, 1);
+        // 左侧星光 (6, 30)
+        px(6, 29, 1, 3, spGold); px(5, 30, 3, 1, spGold); px(6, 30, 1, 1, spCore);
+        // 右侧星光 (41, 31)
+        px(41, 30, 1, 3, spGold); px(40, 31, 3, 1, spGold); px(41, 31, 1, 1, spCore);
+        // 书页正上方小星点 (23, 32)
+        px(23, 32, 2, 1, spGold); px(23, 31, 1, 3, spGold); px(23, 32, 1, 1, spCore);
+      }
+    });
+  }
+
   function makeHighlightedAttrStr(text, highlights, size, bold, baseColor, accentColor){
     var str = String(text || '');
     var attr = $.NSMutableAttributedString.alloc.init;
@@ -1675,8 +1805,9 @@ function run(argv){
     var accentCol = darkSkin ? rgba(0.48, 0.72, 1.0, 1) : rgba(0.16, 0.45, 0.90, 1);
     var priText = podMode.primary || '';
     var secText = (podMode.adBreak && podMode.adSkipping) ? '⚡ 正在精准定位广告终点并无缝衔接…' : (podMode.secondary || '');
-    var priH = priText ? measureAttrHeight(makeHighlightedAttrStr(priText, podMode.highlights, 14.5, true, INK, accentCol), textW) : 20;
-    var secH = secText ? measureAttrHeight(makeHighlightedAttrStr(secText, [], 13, false, SUB, accentCol), textW) : 0;
+    var lineHighlights = podMode.adBreak ? [] : podMode.highlights;
+    var priH = priText ? measureAttrHeight(makeHighlightedAttrStr(priText, lineHighlights, 14.5, true, INK, accentCol), textW) : 20;
+    var secH = secText ? measureAttrHeight(makeHighlightedAttrStr(secText, lineHighlights, 13, false, SUB, accentCol), textW) : 0;
     var adBtnH = podMode.adBreak ? 26 : 0;
     var noticeH = (!podMode.adBreak && podMode.adSkipNotice) ? 22 : 0;
     var hitH = (!podMode.adBreak && podMode.highlights && podMode.highlights.length) ? 20 : 0;
@@ -1828,14 +1959,15 @@ function run(argv){
           var secFloor = 18 + (podMode.adBreak ? 28 : 0)
             + ((!podMode.adBreak && podMode.highlights && podMode.highlights.length) ? 18 : 0)
             + ((!podMode.adBreak && podMode.adSkipNotice) ? 22 : 0);
+          var drawHighlights = podMode.adBreak ? [] : podMode.highlights;
           if (podMode.primary) {
-            var pAttr = makeHighlightedAttrStr(podMode.primary, podMode.highlights, 14.5, true, INK, accentCol);
+            var pAttr = makeHighlightedAttrStr(podMode.primary, drawHighlights, 14.5, true, INK, accentCol);
             var pH = measureAttrHeight(pAttr, textW);
             curY -= pH;
             pAttr.drawInRect($.NSMakeRect(16, Math.max(secFloor + 12, curY), textW, pH + 4));
           }
           if (secText) {
-            var sAttr = makeHighlightedAttrStr(secText, [], 13, false, SUB, accentCol);
+            var sAttr = makeHighlightedAttrStr(secText, drawHighlights, 13, false, SUB, accentCol);
             var sH = measureAttrHeight(sAttr, textW);
             curY -= (8 + sH);
             sAttr.drawInRect($.NSMakeRect(16, Math.max(secFloor, curY), textW, sH + 4));
@@ -2016,10 +2148,10 @@ function run(argv){
     }
   }
 
-  /* ── 派大星「小说桌面翻页条」：用户在桌面即可直接点左右翻页或按快捷键翻页 ── */
-  var novelMode = { active: false, title: '', pageIndex: 0, totalPages: 1 };
+  /* ── 派大星「小说桌面翻页条」：用户在桌面即可直接点左右翻页或触发 AI 翻译 ── */
+  var novelMode = { active: false, title: '', pageIndex: 0, totalPages: 1, translating: false, translateStatus: '' };
   var novelDockWin = null, novelDockView = null, novelDockGlass = null;
-  var novelDockW = 318, novelDockH = 42;
+  var novelDockW = 342, novelDockH = 42;
   var novelPrevRect = null, novelNextRect = null, novelTransRect = null;
   var novelDrag = null;
 
@@ -2048,21 +2180,44 @@ function run(argv){
 
   (function buildNovelDockWin(){
     var NName = 'DWNovelDockView' + Date.now();
+    function hitPadRect(r, pad){
+      if (!r) return false;
+      return $.NSMakeRect(r.origin.x - pad, r.origin.y - pad, r.size.width + pad * 2, r.size.height + pad * 2);
+    }
     ObjC.registerSubclass({ name: NName, superclass: 'NSView', methods: {
       'acceptsFirstMouse:': { types: ['bool', ['id']], implementation: function(e){ return true; } },
       'mouseDownCanMoveWindow': { types: ['bool', []], implementation: function(){ return false; } },
       'mouseDown:': function(e){
         var pt = novelDockView.convertPointFromView(e.locationInWindow, $());
-        if (novelPrevRect && $.NSPointInRect(pt, novelPrevRect)) {
-          postUrl('http://127.0.0.1:' + M.port + '/pet-novel-page.php?dir=-1', '');
+        var curIdx = Number(novelMode.pageIndex) || 0;
+        var totalP = Math.max(1, Number(novelMode.totalPages) || 1);
+        if (novelPrevRect && $.NSPointInRect(pt, hitPadRect(novelPrevRect, 4))) {
+          if (curIdx > 0) {
+            novelMode.pageIndex = curIdx - 1;
+            if (novelDockView) novelDockView.setNeedsDisplay(true);
+            postUrl('http://127.0.0.1:' + M.port + '/pet-novel-page.php?dir=-1', '');
+            wakeCmdPoll(0.12);
+          }
           return;
         }
-        if (novelNextRect && $.NSPointInRect(pt, novelNextRect)) {
-          postUrl('http://127.0.0.1:' + M.port + '/pet-novel-page.php?dir=1', '');
+        if (novelNextRect && $.NSPointInRect(pt, hitPadRect(novelNextRect, 4))) {
+          if (curIdx < totalP - 1) {
+            novelMode.pageIndex = curIdx + 1;
+            if (novelDockView) novelDockView.setNeedsDisplay(true);
+            postUrl('http://127.0.0.1:' + M.port + '/pet-novel-page.php?dir=1', '');
+            wakeCmdPoll(0.12);
+          }
           return;
         }
-        if (novelTransRect && $.NSPointInRect(pt, novelTransRect)) {
-          postUrl('http://127.0.0.1:' + M.port + '/pet-novel-page.php?action=translate', '');
+        if (novelTransRect && $.NSPointInRect(pt, hitPadRect(novelTransRect, 4))) {
+          if (!novelMode.translating) {
+            novelMode.translating = true;
+            novelMode.translateStatus = '✨ AI 正在翻译本页…';
+            if (novelDockView) novelDockView.setNeedsDisplay(true);
+            if (!podMode.active) requestGripDisplay(true);
+            postUrl('http://127.0.0.1:' + M.port + '/pet-novel-page.php?action=translate', '');
+            wakeCmdPoll(0.15);
+          }
           return;
         }
         var m = $.NSEvent.mouseLocation;
@@ -2087,38 +2242,60 @@ function run(argv){
       'drawRect:': function(rect){
         try {
           var Wc = novelDockW, Hc = novelDockH;
-          var bg = darkSkin ? rgba(0.08, 0.11, 0.19, 0.88) : rgba(0.99, 0.995, 1.0, 0.90);
+          var curIdx = Number(novelMode.pageIndex) || 0;
+          var totalP = Math.max(1, Number(novelMode.totalPages) || 1);
+          var atStart = curIdx <= 0;
+          var atEnd = curIdx >= totalP - 1;
+          var bg = darkSkin ? rgba(0.08, 0.11, 0.19, novelDockGlass ? 0.78 : 0.88) : rgba(0.99, 0.995, 1.0, novelDockGlass ? 0.78 : 0.90);
           var border = darkSkin ? rgba(1, 1, 1, 0.16) : rgba(0.18, 0.30, 0.46, 0.18);
           var accentCol = darkSkin ? rgba(0.48, 0.72, 1.0, 1) : rgba(0.16, 0.45, 0.90, 1);
           var pillBg = darkSkin ? rgba(1, 1, 1, 0.12) : rgba(0.14, 0.28, 0.48, 0.08);
+          var dimPillBg = darkSkin ? rgba(1, 1, 1, 0.05) : rgba(0.14, 0.28, 0.48, 0.035);
+          var dimInk = darkSkin ? rgba(0.91, 0.93, 0.97, 0.34) : rgba(0.16, 0.20, 0.25, 0.32);
           var card = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius($.NSMakeRect(0.5, 0.5, Wc - 1, Hc - 1), 20, 20);
           bg.setFill; card.fill; border.setStroke; card.lineWidth = 1; card.stroke;
 
-          novelPrevRect = $.NSMakeRect(7, 7, 70, 28);
-          novelNextRect = $.NSMakeRect(Wc - 134, 7, 70, 28);
-          novelTransRect = $.NSMakeRect(Wc - 60, 7, 53, 28);
-          pillBg.setFill;
-          $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(novelPrevRect, 14, 14).fill;
-          $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(novelNextRect, 14, 14).fill;
-          accentCol.setFill;
-          $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(novelTransRect, 14, 14).fill;
+          novelPrevRect = $.NSMakeRect(7, 7, 72, 28);
+          novelNextRect = $.NSMakeRect(Wc - 150, 7, 72, 28);
+          novelTransRect = $.NSMakeRect(Wc - 73, 7, 66, 28);
 
-          var bAttr = $.NSMutableDictionary.alloc.init;
-          bAttr.setObjectForKey(fontAt(11.5, true), $.NSFontAttributeName);
-          bAttr.setObjectForKey(INK, $.NSForegroundColorAttributeName);
-          drawCenteredText('◀ 上一页', novelPrevRect, bAttr);
-          drawCenteredText('下一页 ▶', novelNextRect, bAttr);
+          (atStart ? dimPillBg : pillBg).setFill;
+          $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(novelPrevRect, 14, 14).fill;
+          (atEnd ? dimPillBg : pillBg).setFill;
+          $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(novelNextRect, 14, 14).fill;
+
+          var transPill = $.NSBezierPath.bezierPathWithRoundedRectXRadiusYRadius(novelTransRect, 14, 14);
+          if (novelMode.translating) {
+            (darkSkin ? rgba(0.48, 0.72, 1.0, 0.22) : rgba(0.16, 0.45, 0.90, 0.14)).setFill;
+            transPill.fill;
+            (darkSkin ? rgba(0.48, 0.72, 1.0, 0.55) : rgba(0.16, 0.45, 0.90, 0.45)).setStroke;
+            transPill.lineWidth = 1;
+            transPill.stroke;
+          } else {
+            accentCol.setFill;
+            transPill.fill;
+          }
+
+          var prevAttr = $.NSMutableDictionary.alloc.init;
+          prevAttr.setObjectForKey(fontAt(11.5, true), $.NSFontAttributeName);
+          prevAttr.setObjectForKey(atStart ? dimInk : INK, $.NSForegroundColorAttributeName);
+          drawCenteredText('◀ 上一页', novelPrevRect, prevAttr);
+
+          var nextAttr = $.NSMutableDictionary.alloc.init;
+          nextAttr.setObjectForKey(fontAt(11.5, true), $.NSFontAttributeName);
+          nextAttr.setObjectForKey(atEnd ? dimInk : INK, $.NSForegroundColorAttributeName);
+          drawCenteredText('下一页 ▶', novelNextRect, nextAttr);
 
           var tAttr = $.NSMutableDictionary.alloc.init;
-          tAttr.setObjectForKey(fontAt(11.5, true), $.NSFontAttributeName);
-          tAttr.setObjectForKey(rgba(1, 1, 1, 0.98), $.NSForegroundColorAttributeName);
-          drawCenteredText('✨ 译', novelTransRect, tAttr);
+          tAttr.setObjectForKey(fontAt(11, true), $.NSFontAttributeName);
+          tAttr.setObjectForKey(novelMode.translating ? accentCol : rgba(1, 1, 1, 0.98), $.NSForegroundColorAttributeName);
+          drawCenteredText(novelMode.translating ? '✨ 译中…' : '✨ 译', novelTransRect, tAttr);
 
-          var pageStr = ((Number(novelMode.pageIndex) || 0) + 1) + ' / ' + Math.max(1, Number(novelMode.totalPages) || 1);
+          var pageStr = (curIdx + 1) + ' / ' + totalP;
           var pAttr = $.NSMutableDictionary.alloc.init;
           pAttr.setObjectForKey($.NSFont.monospacedDigitSystemFontOfSizeWeight(11.5, 0.3), $.NSFontAttributeName);
           pAttr.setObjectForKey(accentCol, $.NSForegroundColorAttributeName);
-          drawCenteredText(pageStr, $.NSMakeRect(80, 7, Wc - 218, 28), pAttr);
+          drawCenteredText(pageStr, $.NSMakeRect(82, 7, Wc - 235, 28), pAttr);
         } catch (e) {}
       },
     }});
@@ -2147,19 +2324,50 @@ function run(argv){
     if (!n || !n.active) {
       if (novelMode.active) {
         novelMode.active = false;
+        novelMode.translating = false;
+        novelMode.translateStatus = '';
         if (novelDockWin && novelDockWin.isVisible) novelDockWin.orderOut($());
+        if (st.mode === 'novel') { st.mode = 'idle'; st.idleHoldUntil = Date.now() + 1800; }
+        if (!podMode.active) {
+          requestGripDisplay(true);
+          wakeMainLoop();
+        }
       }
       return;
     }
-    var changed = !novelMode.active || novelMode.pageIndex !== n.pageIndex || novelMode.totalPages !== n.totalPages;
+    var wasActive = novelMode.active;
+    var nextPageIdx = Number(n.pageIndex) || 0;
+    var nextTotal = Math.max(1, Number(n.totalPages) || 1);
+    var nextTranslating = Boolean(n.translating);
+    var nextTransStatus = String(n.translateStatus || '');
+    var dockChanged = !wasActive
+      || novelMode.pageIndex !== nextPageIdx
+      || novelMode.totalPages !== nextTotal
+      || novelMode.translating !== nextTranslating;
+    var gripChanged = !wasActive || novelMode.translating !== nextTranslating;
     novelMode.active = true;
     novelMode.title = n.title || '';
-    novelMode.pageIndex = Number(n.pageIndex) || 0;
-    novelMode.totalPages = Math.max(1, Number(n.totalPages) || 1);
-    if (changed) {
+    novelMode.pageIndex = nextPageIdx;
+    novelMode.totalPages = nextTotal;
+    novelMode.translating = nextTranslating;
+    novelMode.translateStatus = nextTransStatus;
+    if (!wasActive && !podMode.active) {
+      // 刚切入小说阅读形态：立刻安静坐姿，取消散步/抽查/气泡，主循环降频巡检
+      st.mode = 'novel'; st.target = null; st.animSeq = null; st.frame = FR.idle0;
+      st.quiz = false; bubble = null;
+      hideBubbleWin(); hideQuizCard(); pauseQuizPoll(); pauseBubblePoll();
+      if (typeof idleTimerWin !== 'undefined' && idleTimerWin && idleTimerWin.isVisible) idleTimerWin.orderOut($());
+      if (typeof idleNudgeWin !== 'undefined' && idleNudgeWin && idleNudgeWin.isVisible) idleNudgeWin.orderOut($());
+      if (!inMainTick) scheduleNextMainTick(Date.now());
+    }
+    if (dockChanged) {
       syncNovelDockPosition();
       if (novelDockWin && !novelDockWin.isVisible) novelDockWin.orderFrontRegardless;
       if (novelDockView) novelDockView.setNeedsDisplay(true);
+    }
+    if (gripChanged && !podMode.active) {
+      requestGripDisplay(true);
+      wakeMainLoop();
     }
   }
 
@@ -2176,6 +2384,12 @@ function run(argv){
         // 播客专属像素坐姿耳机形态：完全不晃动、不倾斜、不弹委屈/生气
         var podR = $.NSMakeRect(0, 0, f.size.width, f.size.height);
         drawPodcastPatrickScene(podR);
+        return;
+      }
+      if (novelMode.active) {
+        // 小说专属像素捧书阅读形态：安静坐姿戴眼镜捧书，不晃动、不散步
+        var novR = $.NSMakeRect(0, 0, f.size.width, f.size.height);
+        drawNovelPatrickScene(novR);
         return;
       }
       // 答错:整窗轻微左右抖动(用平移整个绘制内容模拟)
@@ -2297,11 +2511,11 @@ function run(argv){
       if (!downState) return;
       var wasDrag = downState.moved, dt = Date.now() - downState.t;
       downState = null;
-      if (wasDrag) { savePos(); st.mode = podMode.active ? 'podcast' : 'idle'; st.idleHoldUntil = Date.now() + 2200; st.blinkAt = Date.now() + 900; if (!podMode.active) wakeMainLoop(); return; }
+      if (wasDrag) { savePos(); st.mode = podMode.active ? 'podcast' : (novelMode.active ? 'novel' : 'idle'); st.idleHoldUntil = Date.now() + 2200; st.blinkAt = Date.now() + 900; if (!podMode.active && !novelMode.active) wakeMainLoop(); return; }
       if (dt < 600) handleClick();
     },
-    'mouseEntered:': function(e){ st.hover = true; if (!podMode.active) wakeMainLoop(); },
-    'mouseExited:': function(e){ st.hover = false; if (!podMode.active) wakeMainLoop(); },
+    'mouseEntered:': function(e){ st.hover = true; if (!podMode.active && !novelMode.active) wakeMainLoop(); },
+    'mouseExited:': function(e){ st.hover = false; if (!podMode.active && !novelMode.active) wakeMainLoop(); },
   }});
   var grip = $.DWPatrickGrip.alloc.initWithFrame($.NSMakeRect(0, 0, W, H));
   grip.autoresizingMask = $.NSViewWidthSizable | $.NSViewHeightSizable;
@@ -2497,6 +2711,14 @@ function run(argv){
       requestGripDisplay(true);
       postUrl('http://127.0.0.1:' + M.port + '/desktop-live-podcast-action.php', JSON.stringify({ action: 'toggle-play' }));
       wakeCmdPoll(0.15);
+      return;
+    }
+    if (novelMode.active) {
+      if (novelDockWin && !novelDockWin.isVisible) {
+        syncNovelDockPosition();
+        novelDockWin.orderFrontRegardless;
+      }
+      if (novelDockView) novelDockView.setNeedsDisplay(true);
       return;
     }
     if (st.quiz && !quizWin && typeof revealIdleQuiz === 'function') { revealIdleQuiz(now); wakeMainLoop(); return; }
@@ -3083,6 +3305,10 @@ function run(argv){
 
   function computeMainLoopInterval(now){
     if (podMode.active) return MAIN_BASE_SEC;
+    if (novelMode.active) {
+      if (speakWin || speakPlayer || now < speakPendingUntil || hasContinuousVisualFx(now)) return 0.05;
+      return MAIN_BASE_SEC;
+    }
     if (idleLocked || idleSleeping) return 0.75;
     if (st.mode === 'walk' || st.mode === 'jump' || st.mode === 'keyboard' || st.mode === 'hover'
       || st.hover || walkKeysActive()
@@ -3146,6 +3372,18 @@ function run(argv){
         if (typeof idleTimerWin !== 'undefined' && idleTimerWin && idleTimerWin.isVisible) idleTimerWin.orderOut($());
         if (typeof idleNudgeWin !== 'undefined' && idleNudgeWin && idleNudgeWin.isVisible) idleNudgeWin.orderOut($());
       }
+      return;
+    }
+    if (novelMode.active) {
+      // 小说专属捧书阅读模式：安静坐姿不散步/不抽查/不委屈气泡，保留拖动跟随与朗读卡
+      if (st.mode !== 'drag' && st.mode !== 'novel') {
+        st.mode = 'novel'; st.target = null; st.animSeq = null; st.frame = FR.idle0; bubble = null;
+        hideBubbleWin();
+        if (typeof idleTimerWin !== 'undefined' && idleTimerWin && idleTimerWin.isVisible) idleTimerWin.orderOut($());
+        if (typeof idleNudgeWin !== 'undefined' && idleNudgeWin && idleNudgeWin.isVisible) idleNudgeWin.orderOut($());
+      }
+      tickSpeakCard(now);
+      tickSpeakMotion(now);
       return;
     }
     var walkingByKey = tickPatrickKeyboard(now);
@@ -3306,6 +3544,7 @@ function run(argv){
     if (idleLocked || idleSleeping) return 2.0;
     if (speakWin || now <= speakPendingUntil) return 0.25;
     if (podMode.active) return podMode.playing ? 0.30 : 0.75;
+    if (novelMode.active && novelMode.translating) return 0.35;
     return CMD_BASE_SEC;
   }
   function scheduleNextCmdPoll(now){
@@ -3368,6 +3607,7 @@ function run(argv){
             return;
           }
           if (podMode.active && c.cmd !== 'words' && c.cmd !== 'quiz-end') return;
+          if (novelMode.active && !podMode.active && c.cmd !== 'words' && c.cmd !== 'quiz-end' && String(c.cmd || '').indexOf('speak-') !== 0) return;
           if (c.cmd === 'bubble') {
             reloadBubblePng();
             bubble = { lines: c.lines, until: Date.now() + (c.ms || 6500) };
@@ -5272,6 +5512,7 @@ const podcastLiveState = {
   playbackRate: 1,
   updatedAt: 0,
   displayMode: 'bilingual',
+  bilingualOrder: 'original-top',
   targetLang: 'zh',
   vocabLibraryLabel: '词书',
   showVocabPanel: true,
@@ -5289,13 +5530,17 @@ const podcastLiveState = {
   fontScale: 1,
   layoutOffsetX: 0,
   layoutOffsetY: 0,
+  translating: false,
+  translateStatus: '',
   novelData: null,
   wordsData: null,
 };
+let translateSafetyTimer = null;
 const liveCanvasFrame = {
   buf: null,
   mime: 'image/png',
   ver: 0,
+  contentVer: 0,
   theme: null,
   themeExplicit: false,
   bgPattern: 'none',
@@ -5382,6 +5627,119 @@ function broadcastLiveEvent(eventName, payload) {
   }
 }
 
+let _companionNovelStore = null;
+let _companionNovelStoreDir = '';
+function getCompanionNovelStore() {
+  const dataDir = process.env.WORDPAPER_DATA_DIR || path.join(os.homedir(), '.wordpaper');
+  if (_companionNovelStore && _companionNovelStoreDir === dataDir) return _companionNovelStore;
+  _companionNovelStoreDir = dataDir;
+  _companionNovelStore = novelStoreMod.createNovelStore(dataDir);
+  return _companionNovelStore;
+}
+
+function clearTranslateSafetyTimer() {
+  if (translateSafetyTimer) {
+    clearTimeout(translateSafetyTimer);
+    translateSafetyTimer = null;
+  }
+}
+
+function armTranslateSafetyTimer() {
+  clearTranslateSafetyTimer();
+  translateSafetyTimer = setTimeout(() => {
+    translateSafetyTimer = null;
+    if (podcastLiveState.translating) {
+      podcastLiveState.translating = false;
+      podcastLiveState.translateStatus = '';
+      broadcastLiveEvent('live', {
+        channel: podcastLiveState.channel,
+        contentVer: podcastLiveState.contentVer,
+        canvasVer: podcastLiveState.canvasVer || 0,
+        canvasContentVer: liveCanvasFrame.contentVer || 0,
+        translating: false,
+        translateStatus: '',
+      });
+    }
+  }, 65000);
+  if (translateSafetyTimer.unref) translateSafetyTimer.unref();
+}
+
+function turnNovelDirect(dir) {
+  const step = Number(dir) < 0 ? -1 : 1;
+  try {
+    const store = getCompanionNovelStore();
+    const prev = (podcastLiveState.novelData && typeof podcastLiveState.novelData === 'object') ? podcastLiveState.novelData : null;
+    let novelId = (prev && prev.id) ? String(prev.id) : '';
+    if (!novelId) {
+      const list = store.list();
+      if (list && list.length) {
+        const byTitle = prev && prev.title ? list.find(it => it && it.title === prev.title) : null;
+        novelId = String((byTitle || list[0]).id || '');
+      }
+    }
+    if (!novelId) return null;
+    let result = null;
+    if (typeof store.turnPage === 'function') {
+      result = store.turnPage(novelId, step);
+    } else {
+      const doc = store.get(novelId);
+      if (!doc || !Array.isArray(doc.pages) || !doc.pages.length) return null;
+      const prevIdx = Math.max(0, Math.min(doc.pages.length - 1, Number(doc.pageIndex) || 0));
+      const nextIdx = Math.max(0, Math.min(doc.pages.length - 1, prevIdx + step));
+      const changed = nextIdx !== prevIdx;
+      doc.pageIndex = nextIdx;
+      store.save(doc);
+      result = { doc, novel: store.summarizeNovel(doc), page: doc.pages[nextIdx] || null, changed };
+    }
+    if (!result || !result.doc) return null;
+    const doc = result.doc;
+    const totalPages = Math.max(1, (doc.pages && doc.pages.length) || 1);
+    const updatedPageIndex = Math.max(0, Math.min(totalPages - 1, Number(doc.pageIndex) || 0));
+    const page = result.page || (doc.pages && doc.pages[updatedPageIndex]) || { chapterTitle: '', paragraphs: [], translations: {} };
+    const targetLang = (prev && prev.targetLang) || doc.targetLang || podcastLiveState.targetLang || 'zh';
+    const displayMode = (prev && prev.displayMode) || doc.displayMode || podcastLiveState.displayMode || 'original';
+    const bilingualOrder = (prev && prev.bilingualOrder === 'target-top')
+      ? 'target-top'
+      : (podcastLiveState.bilingualOrder === 'target-top' ? 'target-top' : 'original-top');
+    const translatedParagraphs = (page.translations && Array.isArray(page.translations[targetLang]))
+      ? page.translations[targetLang]
+      : [];
+    const vocabMatches = (doc.vocabMatch && Array.isArray(doc.vocabMatch.matches) && doc.vocabMatch.matches.length)
+      ? doc.vocabMatch.matches
+      : ((prev && Array.isArray(prev.vocabMatches)) ? prev.vocabMatches : []);
+
+    podcastLiveState.active = true;
+    podcastLiveState.channel = 'novel';
+    podcastLiveState.novelData = {
+      id: doc.id,
+      title: doc.title || (prev && prev.title) || '小说阅读',
+      chapterTitle: page.chapterTitle || '',
+      pageIndex: updatedPageIndex,
+      totalPages,
+      paragraphs: Array.isArray(page.paragraphs) ? page.paragraphs : [],
+      translatedParagraphs,
+      displayMode,
+      targetLang,
+      bilingualOrder,
+      vocabMatches,
+    };
+    podcastLiveState.contentVer += 1;
+    broadcastLiveEvent('live', {
+      channel: 'novel',
+      contentVer: podcastLiveState.contentVer,
+      canvasVer: podcastLiveState.canvasVer || 0,
+      canvasContentVer: liveCanvasFrame.contentVer || 0,
+      bilingualOrder,
+      translating: Boolean(podcastLiveState.translating),
+      translateStatus: String(podcastLiveState.translateStatus || ''),
+    });
+    return { novelId: doc.id, pageIndex: updatedPageIndex, totalPages, changed: Boolean(result.changed) };
+  } catch (err) {
+    console.error('[companion] turnNovelDirect failed:', err && err.message || err);
+    return null;
+  }
+}
+
 function novelSummaryForPatrick() {
   if (!podcastLiveState.active || podcastLiveState.channel !== 'novel' || !podcastLiveState.novelData) {
     return { active: false };
@@ -5392,6 +5750,8 @@ function novelSummaryForPatrick() {
     title: n.title || '',
     pageIndex: Number(n.pageIndex) || 0,
     totalPages: Math.max(1, Number(n.totalPages) || 1),
+    translating: Boolean(podcastLiveState.translating),
+    translateStatus: String(podcastLiveState.translateStatus || ''),
   };
 }
 
@@ -5440,12 +5800,16 @@ function podcastSummaryForPatrick() {
   } else if (cue) {
     const tr = (cue.translations && cue.translations[podcastLiveState.targetLang]) || '';
     const mode = podcastLiveState.displayMode || 'bilingual';
+    const order = podcastLiveState.bilingualOrder === 'target-top' ? 'target-top' : 'original-top';
     if (mode === 'original' || mode === 'en') {
       primary = cue.text || '';
       secondary = '';
     } else if (mode === 'target' || mode === 'zh') {
       primary = tr || cue.text || '';
       secondary = '';
+    } else if (order === 'target-top' && tr) {
+      primary = tr;
+      secondary = cue.text || '';
     } else {
       primary = cue.text || '';
       secondary = tr || '';
@@ -5479,6 +5843,8 @@ function podcastSummaryForPatrick() {
     adBreak: Boolean(podcastLiveState.adBreak),
     adSkipping: Boolean(podcastLiveState.adSkipping),
     adSkipNotice: String(podcastLiveState.adSkipNotice || ''),
+    translating: Boolean(podcastLiveState.translating),
+    translateStatus: String(podcastLiveState.translateStatus || ''),
     title: podcastLiveState.title || '',
     showTitle: podcastLiveState.showTitle || '',
     primary: String(primary).slice(0, 220),
@@ -9086,13 +9452,48 @@ const server = http.createServer((req, res) => {
     state.novelPageSeq = Math.max(0, Number(state.novelPageSeq) || 0) + 1;
     state.novelPageDir = dir;
     state.novelPageAction = action;
-    broadcastLiveEvent('novel-page', { seq: state.novelPageSeq, dir, action });
+    let turned = null;
+    if (action === 'turn') {
+      turned = turnNovelDirect(dir);
+      state.novelPageId = turned ? turned.novelId : '';
+      state.novelPageIndex = turned ? turned.pageIndex : null;
+      state.novelTotalPages = turned ? turned.totalPages : null;
+    } else if (action === 'translate') {
+      state.novelPageIndex = null;
+      podcastLiveState.translating = true;
+      podcastLiveState.translateStatus = '✨ AI 正在翻译本页…';
+      armTranslateSafetyTimer();
+      broadcastLiveEvent('live', {
+        channel: podcastLiveState.channel,
+        contentVer: podcastLiveState.contentVer,
+        canvasVer: podcastLiveState.canvasVer || 0,
+        canvasContentVer: liveCanvasFrame.contentVer || 0,
+        translating: true,
+        translateStatus: podcastLiveState.translateStatus,
+      });
+    }
+    const evPayload = Object.assign(
+      { seq: state.novelPageSeq, dir, action },
+      turned ? { novelId: turned.novelId, pageIndex: turned.pageIndex, totalPages: turned.totalPages } : {}
+    );
+    broadcastLiveEvent('novel-page', evPayload);
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    return res.end(JSON.stringify({ ok: true, seq: state.novelPageSeq, dir, action }));
+    return res.end(JSON.stringify(Object.assign({ ok: true }, evPayload)));
   }
   if (url === '/pet-novel-page.json') {
+    const out = {
+      ok: true,
+      seq: Number(state.novelPageSeq) || 0,
+      dir: Number(state.novelPageDir) || 1,
+      action: state.novelPageAction || 'turn',
+    };
+    if (out.action === 'turn' && Number.isInteger(state.novelPageIndex)) {
+      out.novelId = state.novelPageId || '';
+      out.pageIndex = state.novelPageIndex;
+      out.totalPages = state.novelTotalPages || 1;
+    }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify({ ok: true, seq: Number(state.novelPageSeq) || 0, dir: Number(state.novelPageDir) || 1, action: state.novelPageAction || 'turn' }));
+    return res.end(JSON.stringify(out));
   }
   // 内存级实时壁纸帧上传/读取（单词与小说频道 1:1 保留用户调整的字号、拖拽位置、照片缩放，零磁盘写入）
   if (url === '/desktop-live-canvas.php') {
@@ -9121,11 +9522,14 @@ const server = http.createServer((req, res) => {
         liveCanvasFrame.hasBgImage = Boolean(podcastLiveState.bgImage);
         liveCanvasFrame.photoBg = null;
       }
+      liveCanvasFrame.contentVer = Number(podcastLiveState.contentVer) || 0;
       podcastLiveState.canvasVer = liveCanvasFrame.ver;
       if (podcastLiveState.active && podcastLiveState.desktopWallpaper) startLiveWallpaperWindow();
       broadcastLiveEvent('live', {
         channel: podcastLiveState.channel,
+        contentVer: podcastLiveState.contentVer,
         canvasVer: liveCanvasFrame.ver,
+        canvasContentVer: liveCanvasFrame.contentVer,
         theme: liveCanvasFrame.theme,
         bgPattern: liveCanvasFrame.bgPattern,
         hasBgImage: liveCanvasFrame.hasBgImage,
@@ -9167,6 +9571,9 @@ const server = http.createServer((req, res) => {
         podcastLiveState.adBreak = false;
         podcastLiveState.adSkipping = false;
         podcastLiveState.adSkipNotice = '';
+        podcastLiveState.translating = false;
+        podcastLiveState.translateStatus = '';
+        clearTranslateSafetyTimer();
         stopLiveWallpaperWindow();
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ ok: true, active: false, liveWallpaperAlive: false }));
@@ -9182,10 +9589,25 @@ const server = http.createServer((req, res) => {
       if (payload.adBreak !== undefined) podcastLiveState.adBreak = Boolean(payload.adBreak);
       if (payload.adSkipping !== undefined) podcastLiveState.adSkipping = Boolean(payload.adSkipping);
       if (payload.adSkipNotice !== undefined) podcastLiveState.adSkipNotice = String(payload.adSkipNotice || '').slice(0, 120);
+      if (payload.translating !== undefined) {
+        podcastLiveState.translating = Boolean(payload.translating);
+        if (!podcastLiveState.translating) {
+          clearTranslateSafetyTimer();
+          if (payload.translateStatus === undefined) podcastLiveState.translateStatus = '';
+        } else {
+          armTranslateSafetyTimer();
+        }
+      }
+      if (payload.translateStatus !== undefined) {
+        podcastLiveState.translateStatus = String(payload.translateStatus || '').slice(0, 120);
+      }
       if (payload.durationSec !== undefined) podcastLiveState.durationSec = Math.max(0, Number(payload.durationSec) || 0);
       if (payload.playbackRate !== undefined) podcastLiveState.playbackRate = Math.max(0.5, Math.min(3, Number(payload.playbackRate) || 1));
       podcastLiveState.updatedAt = Date.now();
       if (payload.displayMode) podcastLiveState.displayMode = String(payload.displayMode);
+      if (payload.bilingualOrder !== undefined) {
+        podcastLiveState.bilingualOrder = payload.bilingualOrder === 'target-top' ? 'target-top' : 'original-top';
+      }
       if (payload.targetLang) podcastLiveState.targetLang = String(payload.targetLang);
       if (payload.vocabLibraryLabel !== undefined) podcastLiveState.vocabLibraryLabel = String(payload.vocabLibraryLabel || '词书');
       if (payload.showVocabPanel !== undefined) podcastLiveState.showVocabPanel = Boolean(payload.showVocabPanel);
@@ -9217,8 +9639,23 @@ const server = http.createServer((req, res) => {
         podcastLiveState.cuesVer += 1;
       }
       if (payload.novelData !== undefined) {
-        podcastLiveState.novelData = payload.novelData;
+        if (payload.novelData && typeof payload.novelData === 'object') {
+          const ndOrder = payload.novelData.bilingualOrder !== undefined
+            ? payload.novelData.bilingualOrder
+            : podcastLiveState.bilingualOrder;
+          podcastLiveState.novelData = Object.assign({}, payload.novelData, {
+            bilingualOrder: ndOrder === 'target-top' ? 'target-top' : 'original-top',
+          });
+        } else {
+          podcastLiveState.novelData = payload.novelData;
+        }
         podcastLiveState.contentVer += 1;
+      } else if (payload.bilingualOrder !== undefined && podcastLiveState.novelData && typeof podcastLiveState.novelData === 'object') {
+        const nextOrder = podcastLiveState.bilingualOrder || 'original-top';
+        if (podcastLiveState.novelData.bilingualOrder !== nextOrder) {
+          podcastLiveState.novelData = Object.assign({}, podcastLiveState.novelData, { bilingualOrder: nextOrder });
+          podcastLiveState.contentVer += 1;
+        }
       }
       if (payload.wordsData !== undefined) {
         podcastLiveState.wordsData = payload.wordsData;
@@ -9242,12 +9679,16 @@ const server = http.createServer((req, res) => {
         adBreak: Boolean(podcastLiveState.adBreak),
         adSkipping: Boolean(podcastLiveState.adSkipping),
         adSkipNotice: String(podcastLiveState.adSkipNotice || ''),
+        bilingualOrder: podcastLiveState.bilingualOrder || 'original-top',
         showVocabPanel: podcastLiveState.showVocabPanel !== false,
         vocabPanelPosition: podcastLiveState.vocabPanelPosition || 'right',
         vocabFilterLabel: String(podcastLiveState.vocabFilterLabel || ''),
         cuesVer: podcastLiveState.cuesVer,
         contentVer: podcastLiveState.contentVer,
         canvasVer: podcastLiveState.canvasVer,
+        canvasContentVer: liveCanvasFrame.contentVer || 0,
+        translating: Boolean(podcastLiveState.translating),
+        translateStatus: String(podcastLiveState.translateStatus || ''),
         theme: sseCanvasMode ? (liveCanvasFrame.theme || podcastLiveState.theme) : podcastLiveState.theme,
         bgPattern: sseCanvasMode ? (liveCanvasFrame.bgPattern || podcastLiveState.bgPattern) : podcastLiveState.bgPattern,
         hasBgImage: sseCanvasMode ? liveCanvasFrame.hasBgImage : Boolean(podcastLiveState.bgImage),
@@ -9297,6 +9738,7 @@ const server = http.createServer((req, res) => {
       playbackRate: podcastLiveState.playbackRate,
       updatedAt: podcastLiveState.updatedAt,
       displayMode: podcastLiveState.displayMode,
+      bilingualOrder: podcastLiveState.bilingualOrder || 'original-top',
       targetLang: podcastLiveState.targetLang,
       vocabLibraryLabel: podcastLiveState.vocabLibraryLabel,
       showVocabPanel: podcastLiveState.showVocabPanel !== false,
@@ -9311,6 +9753,9 @@ const server = http.createServer((req, res) => {
       cuesVer: podcastLiveState.cuesVer,
       contentVer: podcastLiveState.contentVer,
       canvasVer: podcastLiveState.canvasVer || 0,
+      canvasContentVer: liveCanvasFrame.contentVer || 0,
+      translating: Boolean(podcastLiveState.translating),
+      translateStatus: String(podcastLiveState.translateStatus || ''),
       canvasTheme: liveCanvasFrame.theme || podcastLiveState.theme || null,
       canvasBgPattern: liveCanvasFrame.bgPattern || podcastLiveState.bgPattern || 'none',
       canvasHasBgImage: liveCanvasFrame.themeExplicit ? liveCanvasFrame.hasBgImage : Boolean(podcastLiveState.bgImage),
@@ -9368,12 +9813,16 @@ const server = http.createServer((req, res) => {
         adBreak: Boolean(podcastLiveState.adBreak),
         adSkipping: Boolean(podcastLiveState.adSkipping),
         adSkipNotice: String(podcastLiveState.adSkipNotice || ''),
+        bilingualOrder: podcastLiveState.bilingualOrder || 'original-top',
         showVocabPanel: podcastLiveState.showVocabPanel !== false,
         vocabPanelPosition: podcastLiveState.vocabPanelPosition || 'right',
         vocabFilterLabel: String(podcastLiveState.vocabFilterLabel || ''),
         cuesVer: podcastLiveState.cuesVer,
         contentVer: podcastLiveState.contentVer,
         canvasVer: podcastLiveState.canvasVer,
+        canvasContentVer: liveCanvasFrame.contentVer || 0,
+        translating: Boolean(podcastLiveState.translating),
+        translateStatus: String(podcastLiveState.translateStatus || ''),
         theme: sseCanvasMode ? (liveCanvasFrame.theme || podcastLiveState.theme) : podcastLiveState.theme,
         bgPattern: sseCanvasMode ? (liveCanvasFrame.bgPattern || podcastLiveState.bgPattern) : podcastLiveState.bgPattern,
         hasBgImage: sseCanvasMode ? liveCanvasFrame.hasBgImage : Boolean(podcastLiveState.bgImage),
@@ -9550,9 +9999,17 @@ const server = http.createServer((req, res) => {
       state.novelPageSeq = Math.max(0, Number(state.novelPageSeq) || 0) + 1;
       state.novelPageDir = dir < 0 ? -1 : 1;
       state.novelPageAction = 'turn';
-      broadcastLiveEvent('novel-page', { seq: state.novelPageSeq, dir: state.novelPageDir, action: 'turn' });
+      const turned = turnNovelDirect(state.novelPageDir);
+      state.novelPageId = turned ? turned.novelId : '';
+      state.novelPageIndex = turned ? turned.pageIndex : null;
+      state.novelTotalPages = turned ? turned.totalPages : null;
+      const evPayload = Object.assign(
+        { seq: state.novelPageSeq, dir: state.novelPageDir, action: 'turn' },
+        turned ? { novelId: turned.novelId, pageIndex: turned.pageIndex, totalPages: turned.totalPages } : {}
+      );
+      broadcastLiveEvent('novel-page', evPayload);
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ ok: true, novelPageSeq: state.novelPageSeq, dir: state.novelPageDir }));
+      return res.end(JSON.stringify(Object.assign({ ok: true, novelPageSeq: state.novelPageSeq, dir: state.novelPageDir }, turned || {})));
     }
     bumpDelta(dir);
     if (advancing) pendingDir = dir; else runAdvance(dir);

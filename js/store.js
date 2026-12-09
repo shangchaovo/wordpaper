@@ -76,6 +76,7 @@
     },
     podcastPrefs: {            // Apple Podcasts DAI skip & real-time vocab capture controls
       autoSkipAd: true,
+      bilingualOrder: 'original-top', // 'original-top' | 'target-top'
       showVocabPanel: true,
       vocabPanelPosition: 'right', // 'right' | 'left' | 'bottom'
       vocabFilterStates: ['unlearned', 'learning'],
@@ -713,6 +714,7 @@
       const rawPp = (s.podcastPrefs && typeof s.podcastPrefs === 'object' && !Array.isArray(s.podcastPrefs)) ? s.podcastPrefs : {};
       merged.podcastPrefs = {
         autoSkipAd: rawPp.autoSkipAd !== undefined ? Boolean(rawPp.autoSkipAd) : DEFAULT_SETTINGS.podcastPrefs.autoSkipAd,
+        bilingualOrder: rawPp.bilingualOrder === 'target-top' ? 'target-top' : 'original-top',
         showVocabPanel: rawPp.showVocabPanel !== undefined ? Boolean(rawPp.showVocabPanel) : DEFAULT_SETTINGS.podcastPrefs.showVocabPanel,
         vocabPanelPosition: ['right', 'left', 'bottom'].includes(rawPp.vocabPanelPosition)
           ? rawPp.vocabPanelPosition

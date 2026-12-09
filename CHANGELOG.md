@@ -3,6 +3,23 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.7] - 2026-12-09
+
+### 双语字幕上下顺序切换、透明 AI 翻译进度反馈、桌面直接翻页 & 派大星捧书阅读形态
+
+- **双语字幕上下顺序一键互换（`原文在上 · 目标语在下` / `目标语在上 · 原文在下`）与底行卡拉 OK 跟随（`js/store.js` / `js/render.js` / `js/media-channels.js` / `index.html` / `css/workspace.css` / `companion.js` / `desktop-live-wallpaper.html`）**：
+  - 在播客与小说双语模式下新增持久化配置 `podcastPrefs.bilingualOrder`（`original-top` | `target-top`）及「双语顺序下拉 + `⇅ 互换`」快捷按钮，全链路实时联动主工作台阅读区、Canvas 预览画布、实时动态桌面壁纸与派大星悬浮字幕卡（未翻译行自动回退原文置顶，绝不出现空白首行）。
+  - 切至「目标语在上 · 原文在下」时，播客逐词卡拉 OK 高亮与词书生词高亮自动无缝迁移至底行原文（主工作台 `.podcast-cue-sub.kara-line` + 桌面动态壁纸 `#active-secondary.kara` + 派大星字幕卡双行词书高亮），预览画布底行行数上限同步放宽至 4 行。
+- **全流程透明 AI 翻译进度反馈、失败可重试 & 超长小说增量词书匹配（`js/media-channels.js` / `js/app.js` / `css/workspace.css` / `lib/media/novel-store.js` / `lib/media/media-routes.js` / `desktop-live-wallpaper.html`）**：
+  - 为小说单页翻译、小说一键预翻译、播客滚动自动翻译与播客整集预翻译统一接入 `createTranslateTracker`：点击即显脉冲状态条、实时显示当前调用模型名（由 `GET /api/account/model` 与 `/translate` 返回的实际执行 `model` 动态刷新）与逐秒计时（`已等待 Ns`），并同步至实时动态桌面壁纸与派大星状态指示；移除播客滚动翻译静默吞错 `catch {}`，失败清晰展示错误原因、15s 自动退避及一键「重试」按钮。
+  - 新增 `novel-store.rematchVocabPages()` 增量逐页词书匹配与单次原子写盘，消除 5,000+ 页长篇小说每次翻译 1 页即全书重扫与双次写入数 MB JSON 引发的卡顿；并在翻译回写前重读最新磁盘状态，防止并发桌面翻页被覆盖。
+- **桌面自主翻页（主窗口关闭也能直接翻页）与多进程磁盘 `mtimeMs` 实时同步（`lib/media/novel-store.js` / `companion.js` / `desktop-live-wallpaper.html` / `js/media-channels.js`）**：
+  - `novel-store.js` 新增外部写入感知 `mtimeMs` 缓存校验（`<0.1ms statSync`）与 `turnPage(id, dir)` 原子翻页助手；`companion.js` 的 `POST /pet-novel-page.php` 与 `/next.php` / `/prev.php` 在小说频道下直接落盘翻页、递增 `contentVer`（使旧预览帧 `canvasContentVer < contentVer`）并广播权威 `pageIndex` SSE。
+  - `desktop-live-wallpaper.html` 区分已拉取 `contentVer` 与远端 `remoteContentVer`，桌面翻页时 `<5ms` 撤下过期画布帧并立刻渲染新页 DOM，即便 WordPaper 主窗口完全关闭/最小化也丝滑直达；主窗口修复 `lastRemoteNovelSeq = -1` 消除首次点击吞事件，并以 `handleRemoteNovelEvent` 同步权威页码零重复翻页。
+- **派大星专属像素「捧书阅读形态」与阅读时零乱跑（`companion.js`）**：
+  - 新增 48×52 像素网格手绘 `drawNovelPatrickScene`（安静坐姿派大星佩戴金边圆眼镜、膝上摊开精装书与红金书签丝带，AI 翻译期间书页浮现金色星光 `✦`），进入小说阅读态立即停止随机散步/打扰弹窗并降频至 `0.50s` 低功耗巡检（保留丝滑同拖与主动朗读），翻页条支持边界置灰、乐观页码即时刷新与 `✨ 译中…` 实时态。
+- **`v2.7.1–v2.7.6` 用户应用内 `CDHash` 无损热更新直达**：保持 `scripts/native_app.m`、`scripts/macos-launcher.sh` 与 `scripts/shazam-align.swift` 零改动，应用内「一键更新」直走 Mode A 包外 `payload/` 热更新，100% 保留已授予的 macOS TCC「完全磁盘访问权限」。
+
 ## [2.7.6] - 2026-12-09
 
 ### 全链路丝滑性能优化（记忆本 / 同步压缩 / 派大星低功耗）& 多设备同时登录按时间戳自动合并

@@ -30,7 +30,7 @@ if (window.GuestWorkspace?.selected()) {
 <link rel="stylesheet" href="css/motion.css?v=20261209a">
 <link rel="stylesheet" href="css/liquid-glass.css?v=20261206b">
 <link rel="stylesheet" href="css/library.css?v=20261206b">
-<link rel="stylesheet" href="css/workspace.css?v=20261209c">
+<link rel="stylesheet" href="css/workspace.css?v=20261209e">
 <link rel="stylesheet" href="css/account-glass.css?v=20261206b">
 </head>
 <body>
@@ -327,6 +327,14 @@ if (window.GuestWorkspace?.selected()) {
                 </select>
               </label>
             </div>
+            <div id="novel-bilingual-order-row" class="media-bilingual-order-row" hidden>
+              <span class="media-bilingual-order-lbl">双语顺序</span>
+              <select id="sel-novel-bilingual-order" aria-label="双语字幕上下顺序">
+                <option value="original-top">原文在上 · 目标语在下</option>
+                <option value="target-top">目标语在上 · 原文在下</option>
+              </select>
+              <button id="btn-novel-swap-order" class="btn small ghost" type="button" title="互换原文与目标语言上下位置">⇅ 互换</button>
+            </div>
             <div class="media-action-row">
               <button id="btn-novel-translate" class="btn small soft" type="button">✨ 翻译本页</button>
               <button id="btn-novel-translate-batch" class="btn small primary" type="button">🚀 一键 AI 预翻译</button>
@@ -397,6 +405,14 @@ if (window.GuestWorkspace?.selected()) {
                   <option value="de">德语 Deutsch</option>
                 </select>
               </label>
+            </div>
+            <div id="podcast-bilingual-order-row" class="media-bilingual-order-row">
+              <span class="media-bilingual-order-lbl">双语顺序</span>
+              <select id="sel-podcast-bilingual-order" aria-label="双语字幕上下顺序">
+                <option value="original-top">原文在上 · 目标语在下</option>
+                <option value="target-top">目标语在上 · 原文在下</option>
+              </select>
+              <button id="btn-podcast-swap-order" class="btn small ghost" type="button" title="互换原文与目标语言上下位置">⇅ 互换</button>
             </div>
             <div class="media-action-row" style="flex-wrap:wrap;gap:6px 10px">
               <label class="media-inline-check" title="在 Mac 桌面壁纸层实时逐句更新双语字幕与词书生词卡"><input id="chk-podcast-live-wallpaper" type="checkbox" checked> 实时动态桌面壁纸</label>
@@ -1109,22 +1125,22 @@ if (window.GuestWorkspace?.selected()) {
 <script src="js/srs-policy.js?v=20261029a"></script>
 <script src="js/learning-activity.js?v=20261029a"></script>
 <script src="js/state-merge.js?v=20261209d"></script>
-<script src="js/store.js?v=20261209d"></script>
+<script src="js/store.js?v=20261209e"></script>
 <script src="js/words.js?v=20260810j"></script>
 <script src="js/importer.js?v=20261124-guest"></script>
 <script src="js/ocr.js?v=20260810f"></script>
 <script src="js/reminders.js?v=20261206c"></script>
 <script src="js/review.js?v=20261029-policy"></script>
-<script src="js/render.js?v=20261209c"></script>
+<script src="js/render.js?v=20261209e"></script>
 <script src="js/engine.js?v=20261209d"></script>
 <script src="js/patrick-shortcuts.js?v=20261030-mastery-examples"></script>
 <script src="js/pet-shortcut-settings.js?v=20261124-guest"></script>
 <script src="js/model-settings.js?v=20261208b"></script>
 <script src="js/speech-settings.js?v=20261120b"></script>
 <script src="js/local-google.js?v=20261123-local-google"></script>
-<script src="js/media-channels.js?v=20261209c"></script>
+<script src="js/media-channels.js?v=20261209e"></script>
 <script src="js/pet-studio.js?v=20261206f"></script>
-<script src="js/app.js?v=20261209d"></script>
+<script src="js/app.js?v=20261209e"></script>
 <script src="js/support.js?v=20260814a"></script>
 </body>
 </html>

@@ -1422,6 +1422,675 @@ async function testCompanionAndLiveWallpaperIntegration() {
   assert.strictEqual(els.get('pod-ad-notice').textContent, '⚡ 已无缝跳过 01:00 动态广告');
 }
 
+
+async function testV277BilingualOrderNovelPagingAndPatrick() {
+  const http = require('http');
+  const vm = require('vm');
+  const net = require('net');
+  const { spawn } = require('child_process');
+  const Render = require('../js/render');
+  const { createMediaRoutes } = require('../lib/media/media-routes');
+
+  const freePort = () => new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+    s.on('error', reject);
+  });
+
+  // ---- 1. Store.getSettings().podcastPrefs.bilingualOrder normalization ----
+  {
+    const storeCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'store.js'), 'utf8');
+    const mem = new Map();
+    const sBox = {
+      console, Date, Math, JSON, Object, Array, Set, Map, String, Number, Boolean, RegExp, Promise,
+      localStorage: {
+        getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+        setItem: (k, v) => mem.set(k, String(v)),
+        removeItem: (k) => mem.delete(k),
+      },
+      window: null,
+      document: { addEventListener() {}, removeEventListener() {}, visibilityState: 'visible' },
+      location: { search: '', hostname: '127.0.0.1' },
+      addEventListener() {},
+      removeEventListener() {},
+      setTimeout: () => 1,
+      clearTimeout() {},
+      CustomEvent: function (t, o) { this.type = t; this.detail = o && o.detail; },
+      dispatchEvent() {},
+    };
+    sBox.window = sBox;
+    vm.runInNewContext(storeCode, sBox, { filename: 'js/store.js' });
+    assert.strictEqual(sBox.window.Store.getSettings().podcastPrefs.bilingualOrder, 'original-top');
+    sBox.window.Store.saveSettings({ podcastPrefs: { bilingualOrder: 'target-top' } });
+    assert.strictEqual(sBox.window.Store.getSettings().podcastPrefs.bilingualOrder, 'target-top');
+    sBox.window.Store.saveSettings({ podcastPrefs: { bilingualOrder: 'bogus-order' } });
+    assert.strictEqual(sBox.window.Store.getSettings().podcastPrefs.bilingualOrder, 'original-top');
+  }
+
+  // ---- 2. MediaChannels.resolveCueDisplay & Render.draw bilingualOrder (novel + podcast) ----
+  {
+    const mcCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'media-channels.js'), 'utf8');
+    const mcBox = {
+      console, setTimeout, clearTimeout, setInterval, clearInterval, URL,
+      Date, Math, JSON, Object, Array, Set, Map, String, Number, Boolean, RegExp, Promise,
+      document: { querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {}, createElement: () => ({ className: '', style: {}, dataset: {}, innerHTML: '', textContent: '', append() {}, appendChild() {}, addEventListener() {} }) },
+      window: null,
+    };
+    mcBox.window = mcBox;
+    mcBox.window.Store = { getSettings: () => ({ library: 'ielts', podcastPrefs: { bilingualOrder: 'original-top' } }), getKnownWords: () => new Set() };
+    vm.runInNewContext(mcCode, mcBox, { filename: 'js/media-channels.js' });
+    const resolveCueDisplay = mcBox.window.MediaChannels.resolveCueDisplay;
+    assert.strictEqual(typeof resolveCueDisplay, 'function');
+
+    const cue = { text: 'Ponder the resilience of nature.', translations: { zh: '思考自然的韧性。' } };
+    const pod = { displayMode: 'bilingual', targetLang: 'zh' };
+    const origTop = resolveCueDisplay(cue, pod, 'original-top');
+    assert.strictEqual(origTop.primary, cue.text);
+    assert.strictEqual(origTop.secondary, '思考自然的韧性。');
+    assert.strictEqual(origTop.origSlot, 'primary');
+
+    const tgtTop = resolveCueDisplay(cue, pod, 'target-top');
+    assert.strictEqual(tgtTop.primary, '思考自然的韧性。');
+    assert.strictEqual(tgtTop.secondary, cue.text);
+    assert.strictEqual(tgtTop.origSlot, 'secondary');
+
+    // Untranslated guard: target-top must never put an empty string on top
+    const untransCue = { text: 'Untranslated original line.', translations: {} };
+    const fallback = resolveCueDisplay(untransCue, pod, 'target-top');
+    assert.strictEqual(fallback.primary, untransCue.text);
+    assert.strictEqual(fallback.secondary, '');
+    assert.strictEqual(fallback.origSlot, 'primary');
+
+    // Render.draw novel & podcast vertical order check
+    function makeSpy() {
+      const texts = [];
+      const ctx = {
+        font: '20px sans-serif', fillStyle: '#000', strokeStyle: '#000',
+        lineWidth: 1, globalAlpha: 1, textAlign: 'left', textBaseline: 'top',
+        shadowColor: '', shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0,
+        save() {}, restore() {}, beginPath() {}, closePath() {},
+        moveTo() {}, lineTo() {}, quadraticCurveTo() {}, bezierCurveTo() {}, arc() {}, arcTo() {}, rect() {}, roundRect() {}, setLineDash() {}, translate() {}, scale() {}, rotate() {},
+        clip() {}, fill() {}, stroke() {}, fillRect() {}, strokeRect() {}, clearRect() {},
+        measureText(t) { return { width: String(t || '').length * 10 }; },
+        fillText(t, x, y) { texts.push({ text: String(t || ''), x, y }); },
+        createLinearGradient() { return { addColorStop() {} }; },
+        createRadialGradient() { return { addColorStop() {} }; },
+        drawImage() {},
+      };
+      return { ctx, texts };
+    }
+    const theme = { bg: '#f7f8fa', bg2: '#eef1f6', ink: '#141923', sub: '#5c6677', accent: '#2b6cb0', line: '#d8dee9', card: '#ffffff' };
+    const baseSettings = { fontScale: 1, bgPattern: 'none', overlayPos: { x: 0, y: 0 }, podcastPrefs: { bilingualOrder: 'original-top' } };
+
+    // Novel: target-top swaps vertical y, untranslated stays on top
+    const spyNovOrig = makeSpy();
+    Render.draw(spyNovOrig.ctx, {
+      page: 'novel', width: 1920, height: 1080, theme, settings: baseSettings,
+      novel: {
+        title: 'Test Book', chapterTitle: 'Ch 1', pageIndex: 0, totalPages: 3,
+        displayMode: 'bilingual', targetLang: 'en', bilingualOrder: 'original-top',
+        paragraphs: ['第一段原文', '第二段未译'], translatedParagraphs: ['First translated paragraph.', ''],
+        vocabMatches: [],
+      },
+    });
+    const yOrig1 = spyNovOrig.texts.find(t => t.text.includes('第一段原文')).y;
+    const yTr1 = spyNovOrig.texts.find(t => t.text.includes('First')).y;
+    assert.ok(yOrig1 < yTr1, `original-top novel should place original (${yOrig1}) above translation (${yTr1})`);
+
+    const spyNovTgt = makeSpy();
+    Render.draw(spyNovTgt.ctx, {
+      page: 'novel', width: 1920, height: 1080, theme, settings: baseSettings,
+      novel: {
+        title: 'Test Book', chapterTitle: 'Ch 1', pageIndex: 0, totalPages: 3,
+        displayMode: 'bilingual', targetLang: 'en', bilingualOrder: 'target-top',
+        paragraphs: ['第一段原文', '第二段未译'], translatedParagraphs: ['First translated paragraph.', ''],
+        vocabMatches: [],
+      },
+    });
+    const yTr2 = spyNovTgt.texts.find(t => t.text.includes('First')).y;
+    const yOrig2 = spyNovTgt.texts.find(t => t.text.includes('第一段原文')).y;
+    const yUntrans = spyNovTgt.texts.find(t => t.text.includes('第二段未译')).y;
+    assert.ok(yTr2 < yOrig2, `target-top novel should place translation (${yTr2}) above original (${yOrig2})`);
+    assert.ok(yUntrans > yOrig2, 'untranslated second paragraph must still render cleanly below');
+
+    // Podcast: target-top places Chinese primary above English secondary and highlights English vocab
+    const spyPodTgt = makeSpy();
+    Render.draw(spyPodTgt.ctx, {
+      page: 'podcast', width: 1920, height: 1080, theme, settings: baseSettings,
+      podcast: {
+        showTitle: 'Show', title: 'Ep', timeLabel: '00:10',
+        primary: '思考自然的韧性。',
+        secondary: 'Ponder the resilience of nature.',
+        bilingualOrder: 'target-top',
+        showVocabPanel: false,
+        vocabMatches: [{ word: 'ponder', phonetic: '/ˈpɒndə/', meaning: 'v. 沉思', count: 2, forms: ['ponder'] }],
+      },
+    });
+    const yPodPri = spyPodTgt.texts.find(t => t.text.includes('思考自然的韧性')).y;
+    const yPodSec = spyPodTgt.texts.find(t => t.text.includes('Ponder')).y;
+    assert.ok(yPodPri < yPodSec, `target-top podcast must draw target (${yPodPri}) above original (${yPodSec})`);
+    assert.ok(spyPodTgt.texts.some(t => t.text.includes('词书命中') && t.text.includes('ponder')), 'secondary English line must trigger vocab hit footer');
+  }
+
+  // ---- 3. novel-store turnPage, mtimeMs external reload, fast incremental rematchVocabPages + model return on /translate ----
+  const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-v277-'));
+  let mockAiSrv = null;
+  let routeSrv = null;
+  let compChild = null;
+  try {
+    const storeA = novelStoreMod.createNovelStore(tmpData);
+    const storeB = novelStoreMod.createNovelStore(tmpData);
+
+    // Import 500-page synthetic novel to test fast incremental rematchVocabPages & turnPage
+    const bigText = Array.from({ length: 500 }, (_, i) => `第${i + 1}章\n这是第 ${i + 1} 页的中文测试段落，用来验证极速增量词书匹配与翻页性能。\n\n`).join('');
+    const bigDoc = storeA.importNovel({
+      title: 'Five Hundred Pages',
+      content: bigText,
+      format: 'txt',
+      targetLang: 'en',
+      vocabLibrary: 'ielts',
+    });
+    assert.ok(bigDoc.pages.length >= 100, `expected multi-hundred page doc, got ${bigDoc.pages.length}`);
+
+    // mtimeMs cross-store sync: storeA caches pageIndex=0, storeB turns page to 1 -> storeA.get() reloads 1
+    assert.strictEqual(storeA.get(bigDoc.id).pageIndex, 0);
+    const prevBound = storeB.turnPage(bigDoc.id, -1);
+    assert.strictEqual(prevBound.changed, false);
+    assert.strictEqual(prevBound.novel.pageIndex, 0);
+
+    // Ensure disk mtime ticks cleanly across filesystems
+    await new Promise(r => setTimeout(r, 15));
+    const turn1 = storeB.turnPage(bigDoc.id, 1);
+    assert.strictEqual(turn1.changed, true);
+    assert.strictEqual(turn1.novel.pageIndex, 1);
+    assert.strictEqual(storeA.get(bigDoc.id).pageIndex, 1, 'storeA must detect external disk mtimeMs update and reload pageIndex=1');
+    assert.strictEqual(storeA.list().find(x => x.id === bigDoc.id).pageIndex, 1, 'storeA.list() must reflect external page turn');
+
+    // Incremental rematchVocabPages: fast (<100ms even on slow CI runners) + merges new translated vocab hit
+    const docLatest = storeA.get(bigDoc.id);
+    docLatest.pages[1].translations.en = ['We ponder the extraordinary resilience of ancient architecture.'];
+    const t0 = Date.now();
+    const afterInc = storeA.rematchVocabPages(bigDoc.id, [1], 'ielts', [], docLatest);
+    const incMs = Date.now() - t0;
+    assert.ok(incMs < 250, `rematchVocabPages should be fast, took ${incMs}ms`);
+    assert.ok(afterInc.vocabMatch.matches.some(m => m.word.toLowerCase() === 'ponder'), 'incremental match must include newly translated word ponder');
+
+    // Fallback with docOverride must preserve unsaved translation when vocabLibrary changes
+    const docOverride = storeA.get(bigDoc.id);
+    docOverride.pages[2].translations.en = ['A subtle hypothesis emerges from careful observation.'];
+    const afterFallback = storeA.rematchVocabPages(bigDoc.id, [2], 'cet6', [], docOverride);
+    assert.strictEqual(afterFallback.vocabLibrary, 'cet6');
+    assert.deepStrictEqual(afterFallback.pages[2].translations.en, ['A subtle hypothesis emerges from careful observation.']);
+
+    // HTTP /translate returns `model` field for both novel and podcast
+    mockAiSrv = http.createServer((req, res) => {
+      const chunks = [];
+      req.on('data', c => chunks.push(c));
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        const userMsg = (body.messages && body.messages.find(m => m.role === 'user')?.content) || '';
+        const count = Math.max(1, (userMsg.match(/^\[\d+\]/gm) || []).length);
+        const lines = Array.from({ length: count }, (_, idx) => `Translated line ${idx + 1} with ponder.`);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          choices: [{ message: { content: JSON.stringify(lines) } }],
+        }));
+      });
+    });
+    await new Promise(r => mockAiSrv.listen(0, '127.0.0.1', r));
+    const aiPort = mockAiSrv.address().port;
+
+    const mockModelCfg = {
+      protocol: 'openai',
+      baseUrl: `http://127.0.0.1:${aiPort}/v1`,
+      apiKey: 'sk-test-v277',
+      model: 'auto/deepseek-v4.1-flash',
+    };
+    const fakeStorage = {
+      models: {
+        summary: () => ({ configured: true, model: mockModelCfg.model }),
+        get: () => mockModelCfg,
+      },
+      getState: () => ({ state: { customWords: [] } }),
+    };
+    const handleMedia = createMediaRoutes({
+      dataDir: tmpData,
+      storage: fakeStorage,
+      upstream: null,
+      mirroring: () => false,
+      mode: 'local',
+      isSameMachineRequest: () => true,
+      requestSession: () => ({ user: { id: 'u1', username: 'tester' } }),
+      requireCsrf: () => true,
+      readBody: (req) => new Promise((resolve) => {
+        const chunks = [];
+        req.on('data', c => chunks.push(c));
+        req.on('end', () => resolve(Buffer.concat(chunks)));
+      }),
+      json: (res, code, obj) => {
+        res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(obj));
+      },
+    });
+    routeSrv = http.createServer(async (req, res) => {
+      const u = new URL(req.url, 'http://127.0.0.1');
+      const handled = await handleMedia(req, res, u.pathname);
+      if (!handled && !res.headersSent) { res.writeHead(404); res.end('not found'); }
+    });
+    await new Promise(r => routeSrv.listen(0, '127.0.0.1', r));
+    const routeBase = `http://127.0.0.1:${routeSrv.address().port}`;
+
+    const smallNovel = storeA.importNovel({
+      title: 'Small Translate Novel',
+      content: '第一章\n第一页内容。\n\n第二页内容。',
+      format: 'txt',
+      targetLang: 'en',
+      vocabLibrary: 'ielts',
+    });
+    const rNovTr = await fetch(`${routeBase}/api/media/novels/${smallNovel.id}/translate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetLang: 'en', pageIndex: 0, count: 1 }),
+    }).then(r => r.json());
+    assert.strictEqual(rNovTr.ok, true);
+    assert.strictEqual(rNovTr.model, 'auto/deepseek-v4.1-flash', 'novel /translate must return model');
+    assert.strictEqual(rNovTr.translatedPages, 1);
+
+    const podStore = podcastStoreMod.createPodcastStore(tmpData);
+    const smallPod = podStore.importPodcast({
+      title: 'Translate Pod',
+      subtitleText: '1\n00:00:00,000 --> 00:00:05,000\nLet us ponder this carefully.\n',
+      subtitleFileName: 'ep.srt',
+      targetLang: 'zh',
+      vocabLibrary: 'ielts',
+    });
+    const rPodTr = await fetch(`${routeBase}/api/media/podcasts/${smallPod.id}/translate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetLang: 'zh', startIndex: 0, batchSize: 10 }),
+    }).then(r => r.json());
+    assert.strictEqual(rPodTr.ok, true);
+    assert.strictEqual(rPodTr.model, 'auto/deepseek-v4.1-flash', 'podcast /translate must return model');
+    assert.strictEqual(rPodTr.translatedCount, 1);
+
+    // ---- 4. Real companion.js direct desktop novel paging + SSE + partial translate patch ----
+    const compPort = await freePort();
+    const compBase = `http://127.0.0.1:${compPort}`;
+    const threePageNovel = storeA.importNovel({
+      title: 'Desktop Turn Book',
+      content: Array.from({ length: 3 }, (_, i) => `第${i + 1}章\n${'第一段精彩内容用于测试翻页。'.repeat(28)}\n\n`).join(''),
+      format: 'txt',
+      targetLang: 'en',
+      vocabLibrary: 'ielts',
+    });
+    assert.ok(threePageNovel.pages.length >= 2, 'threePageNovel must have >= 2 pages');
+
+    compChild = spawn(process.execPath, [path.join(__dirname, '..', 'companion.js')], {
+      cwd: path.join(__dirname, '..'),
+      stdio: 'ignore',
+      env: Object.assign({}, process.env, {
+        WORDPAPER_TEST_MODE: '1',
+        WORDPAPER_PORT: String(compPort),
+        WORDPAPER_DATA_DIR: tmpData,
+        WORDPAPER_COMPANION_DATA_DIR: tmpData,
+        WORDPAPER_STATE_PATH: path.join(tmpData, 'state.json'),
+        WORDPAPER_CONFIG_PATH: path.join(tmpData, 'config.json'),
+        WORDPAPER_CUSTOM_WORDS_PATH: path.join(tmpData, 'custom-words.json'),
+      }),
+    });
+    let compReady = false;
+    for (let i = 0; i < 60; i++) {
+      try {
+        const r = await fetch(`${compBase}/status.json`);
+        if (r.ok) { compReady = true; break; }
+      } catch {}
+      await new Promise(r => setTimeout(r, 120));
+    }
+    assert.strictEqual(compReady, true, 'v2.7.7 companion test server failed to start');
+
+    // Seed novel channel + upload canvas frame (canvasContentVer === contentVer)
+    await fetch(`${compBase}/desktop-live-podcast.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        active: true,
+        channel: 'novel',
+        desktopWallpaper: true,
+        bilingualOrder: 'target-top',
+        novelData: {
+          id: threePageNovel.id,
+          title: threePageNovel.title,
+          chapterTitle: threePageNovel.pages[0].chapterTitle,
+          pageIndex: 0,
+          totalPages: threePageNovel.pages.length,
+          paragraphs: threePageNovel.pages[0].paragraphs,
+          translatedParagraphs: [],
+          displayMode: 'bilingual',
+          targetLang: 'en',
+          bilingualOrder: 'target-top',
+        },
+      }),
+    }).then(r => r.json());
+
+    const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const upRes = await fetch(`${compBase}/desktop-live-canvas.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/png' },
+      body: tinyPng,
+    }).then(r => r.json());
+    assert.strictEqual(upRes.ok, true);
+
+    const beforeTurn = await fetch(`${compBase}/desktop-live-podcast.json?ver=0&cver=0`).then(r => r.json());
+    assert.strictEqual(beforeTurn.canvasContentVer, beforeTurn.contentVer, 'canvas upload must stamp canvasContentVer === contentVer');
+    assert.strictEqual(beforeTurn.novelData.pageIndex, 0);
+    assert.strictEqual(beforeTurn.novelData.bilingualOrder, 'target-top');
+
+    // Subscribe to SSE /desktop-live-events to capture both `live` and `novel-page`
+    const sseEvents = [];
+    const sseReq = http.get(`${compBase}/desktop-live-events`, (res) => {
+      let buf = '';
+      res.on('data', (chunk) => {
+        buf += chunk.toString('utf8');
+        let sep;
+        while ((sep = buf.indexOf('\n\n')) >= 0) {
+          const block = buf.slice(0, sep);
+          buf = buf.slice(sep + 2);
+          const evLine = block.split('\n').find(l => l.startsWith('event:'));
+          const dataLine = block.split('\n').find(l => l.startsWith('data:'));
+          if (evLine && dataLine) {
+            try { sseEvents.push({ event: evLine.slice(6).trim(), data: JSON.parse(dataLine.slice(5).trim()) }); } catch {}
+          }
+        }
+      });
+    });
+    await new Promise(r => setTimeout(r, 120));
+
+    // Direct browser-less desktop page turn!
+    const turnResp = await fetch(`${compBase}/pet-novel-page.php?dir=1`, { method: 'POST' }).then(r => r.json());
+    assert.strictEqual(turnResp.ok, true);
+    assert.strictEqual(turnResp.novelId, threePageNovel.id);
+    assert.strictEqual(turnResp.pageIndex, 1);
+    assert.strictEqual(turnResp.totalPages, threePageNovel.pages.length);
+
+    await new Promise(r => setTimeout(r, 80));
+    sseReq.destroy();
+
+    // Verify disk updated & server-side storeA reloads immediately via mtimeMs
+    assert.strictEqual(storeA.get(threePageNovel.id).pageIndex, 1, 'companion direct turn must persist pageIndex=1 to disk');
+    const afterTurn = await fetch(`${compBase}/desktop-live-podcast.json?ver=0&cver=0`).then(r => r.json());
+    assert.ok(afterTurn.contentVer > afterTurn.canvasContentVer, 'direct page turn must advance contentVer past canvasContentVer');
+    assert.strictEqual(afterTurn.novelData.pageIndex, 1);
+    assert.strictEqual(afterTurn.novelData.bilingualOrder, 'target-top');
+
+    const patNovel = await fetch(`${compBase}/pet-patrick.json`).then(r => r.json());
+    assert.strictEqual(patNovel.novelLive.active, true);
+    assert.strictEqual(patNovel.novelLive.pageIndex, 1);
+
+    const pollNovelSeq = await fetch(`${compBase}/pet-novel-page.json`).then(r => r.json());
+    assert.strictEqual(pollNovelSeq.novelId, threePageNovel.id);
+    assert.strictEqual(pollNovelSeq.pageIndex, 1);
+
+    assert.ok(sseEvents.some(e => e.event === 'live' && e.data.contentVer > e.data.canvasContentVer), 'SSE live must notify contentVer > canvasContentVer');
+    assert.ok(sseEvents.some(e => e.event === 'novel-page' && e.data.pageIndex === 1 && e.data.novelId === threePageNovel.id), 'SSE novel-page must carry authoritative pageIndex');
+
+    // Partial translate status patch must preserve channel + novelData
+    await fetch(`${compBase}/desktop-live-podcast.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ translating: true, translateStatus: '✨ AI 正在翻译第 2 页…' }),
+    }).then(r => r.json());
+    const duringTr = await fetch(`${compBase}/desktop-live-podcast.json?ver=0&cver=0`).then(r => r.json());
+    assert.strictEqual(duringTr.channel, 'novel');
+    assert.strictEqual(duringTr.novelData.pageIndex, 1);
+    assert.strictEqual(duringTr.translating, true);
+    assert.strictEqual(duringTr.translateStatus, '✨ AI 正在翻译第 2 页…');
+    const patTr = await fetch(`${compBase}/pet-patrick.json`).then(r => r.json());
+    assert.strictEqual(patTr.novelLive.translating, true);
+
+    await fetch(`${compBase}/desktop-live-podcast.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ translating: false }),
+    }).then(r => r.json());
+    const afterTr = await fetch(`${compBase}/desktop-live-podcast.json?ver=0&cver=0`).then(r => r.json());
+    assert.strictEqual(afterTr.translating, false);
+    assert.strictEqual(afterTr.translateStatus, '');
+
+    // Podcast bilingualOrder in companion podcastSummaryForPatrick
+    await fetch(`${compBase}/desktop-live-podcast.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        active: true,
+        channel: 'podcast',
+        playing: true,
+        currentTime: 2,
+        displayMode: 'bilingual',
+        bilingualOrder: 'target-top',
+        targetLang: 'zh',
+        cues: [{ startSec: 0, endSec: 10, text: 'Ponder the resilience.', translations: { zh: '思考这份韧性。' } }],
+        vocabDict: { ponder: { word: 'ponder', meaning: 'v. 沉思' } },
+      }),
+    }).then(r => r.json());
+    const patPod = await fetch(`${compBase}/pet-patrick.json`).then(r => r.json());
+    assert.strictEqual(patPod.podcastLive.primary, '思考这份韧性。', 'Patrick podcast card must put target line first in target-top');
+    assert.strictEqual(patPod.podcastLive.secondary, 'Ponder the resilience.');
+    assert.ok(patPod.podcastLive.highlights.includes('ponder'), 'Patrick highlights must remain populated in target-top');
+  } finally {
+    if (compChild) {
+      try { compChild.kill('SIGTERM'); } catch {}
+      await new Promise(r => setTimeout(r, 150));
+    }
+    if (routeSrv) await new Promise(r => routeSrv.close(r));
+    if (mockAiSrv) await new Promise(r => mockAiSrv.close(r));
+    fs.rmSync(tmpData, { recursive: true, force: true });
+  }
+
+  // ---- 5. desktop-live-wallpaper.html VM: bottom-line karaoke, novel target-top, translate pills & P0 SSE cver stale-canvas drop ----
+  {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'desktop-live-wallpaper.html'), 'utf8');
+    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch);
+    const els = new Map();
+    function makeEl(id) {
+      const classes = new Set();
+      let inner = '';
+      const el = {
+        id, hidden: false, textContent: '',
+        style: { setProperty() {}, backgroundImage: '', opacity: '' },
+        dataset: {}, offsetWidth: 100, src: '', complete: true, naturalWidth: 10,
+        get innerHTML() { return inner; },
+        set innerHTML(v) { inner = String(v || ''); },
+        classList: {
+          add(...cs) { cs.forEach(c => classes.add(c)); },
+          remove(...cs) { cs.forEach(c => classes.delete(c)); },
+          toggle(c, v) { if (v === undefined) { if (classes.has(c)) classes.delete(c); else classes.add(c); } else if (v) classes.add(c); else classes.delete(c); },
+          contains(c) { return classes.has(c); },
+        },
+        querySelectorAll(sel) {
+          if (sel === '.kw' && id === 'active-card') {
+            const targetHtml = els.get('active-secondary').classList.contains('kara')
+              ? els.get('active-secondary').innerHTML
+              : els.get('active-primary').innerHTML;
+            const spans = [];
+            const re = /data-wi="(\d+)"/g;
+            let m;
+            while ((m = re.exec(targetHtml)) !== null) {
+              const sc = new Set();
+              spans.push({
+                dataset: { wi: m[1] },
+                classList: { toggle(c, v) { if (v) sc.add(c); else sc.delete(c); }, contains(c) { return sc.has(c); } },
+              });
+            }
+            el.__lastKwSpans = spans;
+            return spans;
+          }
+          return [];
+        },
+        querySelector: () => null,
+        addEventListener() {}, removeAttribute() {}, setAttribute() {},
+      };
+      els.set(id, el);
+      return el;
+    }
+    [
+      'pod-view', 'novel-view', 'words-view', 'canvas-view', 'canvas-frame-a', 'canvas-frame-b',
+      'canvas-img-a', 'canvas-img-b', 'pod-main-grid', 'pod-vocab-panel', 'pod-vocab-list',
+      'pod-vocab-badge', 'pod-vocab-filter-tag', 'pod-ad-notice', 'pod-show-name', 'pod-ep-title',
+      'pod-state-tag', 'pod-timecode', 'pod-progress-fill', 'prev-line', 'active-card',
+      'active-primary', 'active-secondary', 'next-line-1', 'next-line-2', 'pod-cue-counter',
+      'pod-translate-pill', 'nov-translate-pill', 'nov-book-title', 'nov-chapter',
+      'nov-page-meta', 'nov-progress-fill', 'nov-text-card', 'nov-vocab-list', 'nov-vocab-badge',
+      'bg-layer', 'bg-photo', 'bg-pattern',
+    ].forEach(makeEl);
+
+    const sseHandlers = {};
+    const fetchedCvers = [];
+    let serverState = {
+      ok: true, ownerPid: '9999', active: true, channel: 'podcast', playing: true,
+      podcastId: 'p1', title: 'Ep', showTitle: 'Show',
+      currentTime: 1.5, timeOffset: 0, durationSec: 60, playbackRate: 1, updatedAt: Date.now(),
+      displayMode: 'bilingual', bilingualOrder: 'target-top', targetLang: 'zh', vocabLibraryLabel: '雅思',
+      showVocabPanel: true, vocabPanelPosition: 'right', vocabFilterLabel: '',
+      adBreak: false, adSkipping: false, adSkipNotice: '',
+      translating: true, translateStatus: '✨ AI 正在翻译播客字幕…',
+      cuesVer: 1, contentVer: 0, canvasVer: 0, canvasContentVer: 0,
+      cues: [{
+        startSec: 0, endSec: 5,
+        text: 'Ponder the resilience',
+        words: [[0, 1, 'Ponder'], [1, 2, 'the'], [2, 3, 'resilience']],
+        translations: { zh: '思考这份韧性' },
+      }],
+      vocabDict: { ponder: { word: 'ponder', phonetic: '/ˈpɒndə/', meaning: 'v. 沉思' } },
+      vocabOrder: [{ word: 'ponder', phonetic: '/ˈpɒndə/', meaning: 'v. 沉思' }],
+      novelData: null,
+    };
+
+    const sandbox = {
+      console, Date, Math, JSON, Object, Array, Set, Map, String, Number, Boolean, RegExp, Promise,
+      URL, URLSearchParams, encodeURIComponent, decodeURIComponent,
+      setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {},
+      requestAnimationFrame: (fn) => fn(),
+      fetch: async (url) => {
+        const u = new URL(url, 'http://127.0.0.1');
+        const cver = Number(u.searchParams.get('cver') || 0);
+        fetchedCvers.push(cver);
+        const body = Object.assign({}, serverState);
+        // Mirror companion.js: omit novelData when clientCver === contentVer!
+        if (cver === Number(serverState.contentVer || 0)) delete body.novelData;
+        return { ok: true, json: async () => body };
+      },
+      EventSource: function MockES() {
+        this.addEventListener = (name, fn) => { sseHandlers[name] = fn; };
+        this.close = () => {};
+      },
+      location: { search: '', origin: 'http://127.0.0.1:17321' },
+      document: {
+        documentElement: { style: { setProperty() {} } },
+        body: makeEl('body'),
+        querySelector: (sel) => (sel && sel.startsWith('#') ? (els.get(sel.slice(1)) || makeEl(sel.slice(1))) : null),
+        querySelectorAll: () => [],
+        addEventListener() {},
+      },
+      window: null,
+    };
+    sandbox.window = sandbox;
+    const instrumented = scriptMatch[1].replace(/\}\)\(\);\s*$/, 'window.__testPoll = pollState; window.__testTickKara = tickKaraoke;\n})();');
+    vm.runInNewContext(instrumented, sandbox, { filename: 'desktop-live-wallpaper.html' });
+    await new Promise(r => setTimeout(r, 20));
+    await sandbox.__testPoll();
+
+    // Podcast target-top: Chinese primary (no .kara), English secondary (.kara + .kw + .vocab-hl), live translate pill visible
+    assert.strictEqual(els.get('active-primary').classList.contains('kara'), false);
+    assert.ok(els.get('active-primary').innerHTML.includes('思考这份韧性'));
+    assert.strictEqual(els.get('active-secondary').classList.contains('kara'), true);
+    assert.ok(els.get('active-secondary').innerHTML.includes('vocab-hl'), 'secondary karaoke line must highlight vocab');
+    assert.ok(els.get('active-card').__lastKwSpans && els.get('active-card').__lastKwSpans.some(s => s.classList.contains('now')), 'tickKaraoke must mark active .kw on secondary line');
+    assert.strictEqual(els.get('pod-translate-pill').hidden, false);
+    assert.strictEqual(els.get('pod-translate-pill').textContent, '✨ AI 正在翻译播客字幕…');
+
+    // Switch to Novel with canvasVer=1, canvasContentVer=1, contentVer=1 (canvas active)
+    serverState = Object.assign({}, serverState, {
+      channel: 'novel',
+      contentVer: 1,
+      canvasVer: 1,
+      canvasContentVer: 1,
+      translating: false,
+      translateStatus: '',
+      novelData: {
+        id: 'nov1', title: 'Book', chapterTitle: 'Ch 1', pageIndex: 0, totalPages: 3,
+        displayMode: 'bilingual', targetLang: 'en', bilingualOrder: 'target-top',
+        paragraphs: ['第一页原文'], translatedParagraphs: ['Page one translation'],
+        vocabMatches: [],
+      },
+    });
+    await sandbox.__testPoll();
+    assert.strictEqual(els.get('view-canvas').hidden, false, 'fresh canvas should be visible when canvasContentVer >= contentVer');
+    assert.strictEqual(els.get('view-novel').hidden, true);
+    assert.strictEqual(els.get('nov-translate-pill').hidden, true);
+
+    // P0 REGRESSION: Direct desktop page turn advances server contentVer=2 (canvasContentVer stays 1) and sends SSE `live`
+    serverState = Object.assign({}, serverState, {
+      contentVer: 2,
+      canvasVer: 1,
+      canvasContentVer: 1,
+      translating: true,
+      translateStatus: '✨ AI 正在翻译第 2 页…',
+      novelData: {
+        id: 'nov1', title: 'Book', chapterTitle: 'Ch 2', pageIndex: 1, totalPages: 3,
+        displayMode: 'bilingual', targetLang: 'en', bilingualOrder: 'target-top',
+        paragraphs: ['第二页原文'], translatedParagraphs: ['Page two translation'],
+        vocabMatches: [],
+      },
+    });
+    fetchedCvers.length = 0;
+    sseHandlers.live({
+      data: JSON.stringify({
+        channel: 'novel', contentVer: 2, canvasVer: 1, canvasContentVer: 1,
+        translating: true, translateStatus: '✨ AI 正在翻译第 2 页…',
+      }),
+    });
+    await new Promise(r => setTimeout(r, 30));
+    assert.strictEqual(fetchedCvers[0], 1, 'SSE live must NOT overwrite fetched contentVer before pollState sends ?cver=1');
+    assert.strictEqual(els.get('view-canvas').hidden, true, 'stale canvas must drop immediately when contentVer > canvasContentVer');
+    assert.strictEqual(els.get('view-novel').hidden, false, 'novel DOM view must take over immediately');
+    assert.strictEqual(els.get('nov-page-meta').textContent, '第 2 / 3 页', 'novel view must receive and render Page 2 novelData');
+    const novHtml = els.get('nov-card').innerHTML;
+    assert.ok(novHtml.indexOf('Page two translation') >= 0 && novHtml.indexOf('第二页原文') > novHtml.indexOf('Page two translation'), 'novel target-top must render translation above original');
+    assert.strictEqual(els.get('nov-translate-pill').hidden, false);
+  }
+
+  // ---- 6. Patrick pixel reading pose (drawNovelPatrickScene) & zero-roaming JXA syntax/symbols ----
+  {
+    const { createRequire } = require('module');
+    const compPath = path.join(__dirname, '..', 'companion.js');
+    const compSrc = fs.readFileSync(compPath, 'utf8');
+    const requireRoot = createRequire(compPath);
+    const jxaTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-jxa-v277-'));
+    try {
+      const ctx = vm.createContext({
+        console, Buffer, URL, __dirname: path.join(__dirname, '..'),
+        process: { pid: process.pid, platform: process.platform, env: { WORDPAPER_TEST_MODE: '1', WORDPAPER_DATA_DIR: jxaTmp, WORDPAPER_COMPANION_DATA_DIR: jxaTmp } },
+        require: (name) => (name === 'child_process' ? { execFile() { return {}; } } : requireRoot(name)),
+        setTimeout: () => ({ unref() {} }), clearTimeout() {}, setInterval: () => ({ unref() {} }), clearInterval() {},
+      });
+      vm.runInContext(compSrc.slice(0, compSrc.indexOf('const server = http.createServer(')), ctx);
+      const jxaCode = vm.runInContext(
+        "buildPatrickJXA({ W: 190, H: 206, words: [], keys: [], frameNames: [], roamInterval: 10, dark: false, exampleLines: {} })",
+        ctx
+      );
+      new vm.Script(jxaCode, { filename: 'patrick-v277.jxa' });
+      assert.ok(jxaCode.includes('function drawNovelPatrickScene(R)'), 'JXA must define drawNovelPatrickScene');
+      assert.ok(jxaCode.includes('novelMode.translating'), 'JXA must support novelMode.translating sparkles & dock pill');
+      assert.ok(jxaCode.includes("st.mode = 'novel'"), 'JXA must enter calm novel reading mode with zero roaming');
+      assert.ok(jxaCode.includes('✨ 译中…'), 'DWNovelDockView must show translating pill label');
+      assert.ok(jxaCode.includes('drawNovelPatrickScene(novR)'), 'GripClass drawRect must invoke drawNovelPatrickScene');
+    } finally {
+      fs.rmSync(jxaTmp, { recursive: true, force: true });
+    }
+  }
+}
+
 (async () => {
   testVocabMatcher();
   testBasicWordFilterAndVocabMatcher();
@@ -1436,6 +2105,7 @@ async function testCompanionAndLiveWallpaperIntegration() {
   await testPodcastAdHttpRoutesAndBackfill();
   await testCompanionAndLiveWallpaperIntegration();
   await testApplePodcastsSeamlessTakeover();
+  await testV277BilingualOrderNovelPagingAndPatrick();
   console.log('✓ test_media_channels passed');
 })().catch((err) => {
   console.error(err);

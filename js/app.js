@@ -2277,6 +2277,11 @@
         layoutOffsetY: Math.round(((Number(ow.y) || 0) * 50) * 10) / 10,
         vocabLibraryLabel,
       };
+      const trState = (window.MediaChannels && window.MediaChannels.getTranslateStatus && window.MediaChannels.getTranslateStatus()) || null;
+      if (trState) {
+        payload.translating = Boolean(trState.active);
+        payload.translateStatus = trState.active ? String(trState.status || '') : '';
+      }
       if (activeCh === 'novel') {
         const ms = window.MediaChannels && window.MediaChannels.getWallpaperState && window.MediaChannels.getWallpaperState();
         if (!ms || ms.page !== 'novel' || !ms.novel) return;
@@ -2312,7 +2317,7 @@
         settings && settings.bgImagePos, settings && settings.bgImageZoom,
         settings && settings.showExample, settings && settings.showPhonetic,
         settings && settings.showMeaning, settings && settings.showReminders,
-        payload.novelData, payload.wordsData,
+        payload.novelData, payload.wordsData, payload.translating, payload.translateStatus,
       ]);
       if (!immediate && sig === lastUnifiedLiveSig) return;
       lastUnifiedLiveSig = sig;

@@ -15,11 +15,14 @@
   let activeNovelPage = null;   // { index, chapterTitle, paragraphs, translations }
   let activeNovelVocab = null;  // { totalHits, uniqueCount, matches }
   let novelAutoTimer = null;
-  let lastRemoteNovelSeq = 0;
+  let lastRemoteNovelSeq = -1;
+  let novelPageReqSeq = 0;
+  let novelPendingTargetIdx = null;
   let novelPretranslateRunning = false;
   let novelPretranslateStop = false;
   let podcastPretranslateRunning = false;
   let podcastPretranslateStop = false;
+  let podcastAutoTransBackoffUntil = 0;
 
   // Podcast state
   let podcastList = [];
@@ -117,6 +120,159 @@
     return set;
   }
 
+  /* ---------------- Live AI Translation Status & Model Label ---------------- */
+  const aiModelCache = { label: '', at: 0, promise: null };
+  const progressTrackers = new WeakMap();
+  let activeTranslateState = { active: false, kind: '', status: '' };
+
+  function updateCachedAiModelLabel(model) {
+    const clean = String(model || '').trim();
+    if (!clean) return;
+    aiModelCache.label = clean;
+    aiModelCache.at = Date.now();
+  }
+
+  async function getActiveAiModelLabel() {
+    const now = Date.now();
+    if (aiModelCache.label && now - aiModelCache.at < 60000) return aiModelCache.label;
+    if (aiModelCache.promise) return aiModelCache.promise;
+    aiModelCache.promise = fetch('/api/account/model', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json().catch(() => null) : null))
+      .then((data) => {
+        const name = String((data && (data.model || data.effectiveModel)) || '').trim();
+        if (name) {
+          aiModelCache.label = name;
+          aiModelCache.at = Date.now();
+          return name;
+        }
+        return aiModelCache.label || 'AI 模型';
+      })
+      .catch(() => aiModelCache.label || 'AI 模型')
+      .finally(() => { aiModelCache.promise = null; });
+    return aiModelCache.promise;
+  }
+
+  function pushTranslateStateToDesktop(active, statusText, kind = '') {
+    activeTranslateState = {
+      active: Boolean(active),
+      kind: active ? String(kind || '') : '',
+      status: active ? String(statusText || '') : '',
+    };
+    if (!isCompanionOnline() && !podcastLiveActive) return;
+    fetch('desktop-live-podcast.php', {
+      method: 'POST',
+      headers: csrfHeaders(true),
+      body: JSON.stringify({
+        translating: activeTranslateState.active,
+        translateStatus: activeTranslateState.status,
+      }),
+    }).then(r => r.text()).catch(() => {});
+  }
+
+  function createTranslateTracker(progEl, { kind = '', initialText = '✨ 正在调用 AI 翻译…', onRetry = null } = {}) {
+    if (progEl) {
+      const prev = progressTrackers.get(progEl);
+      if (prev && prev.dispose) prev.dispose();
+    }
+    const startedAt = Date.now();
+    let currentText = String(initialText || '✨ 正在调用 AI 翻译…');
+    let settled = false;
+    let tickTimer = null;
+    let hideTimer = null;
+
+    const renderLoading = () => {
+      if (settled) return;
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+      const fullText = elapsedSec > 0 ? `${currentText} 已等待 ${elapsedSec}s` : currentText;
+      if (progEl) {
+        progEl.hidden = false;
+        progEl.classList.remove('is-done', 'is-error');
+        progEl.classList.add('is-loading');
+        progEl.textContent = fullText;
+      }
+    };
+
+    const stopTimers = () => {
+      if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+      if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+    };
+
+    renderLoading();
+    pushTranslateStateToDesktop(true, currentText, kind);
+    tickTimer = setInterval(renderLoading, 1000);
+
+    const api = {
+      update(nextText, { syncDesktop = false } = {}) {
+        if (settled) return;
+        currentText = String(nextText || currentText);
+        renderLoading();
+        if (syncDesktop) pushTranslateStateToDesktop(true, currentText, kind);
+      },
+      succeed(doneText, autoHideMs = 3500) {
+        if (settled) return;
+        settled = true;
+        stopTimers();
+        pushTranslateStateToDesktop(false, '', kind);
+        if (progEl) {
+          progEl.hidden = false;
+          progEl.classList.remove('is-loading', 'is-error');
+          progEl.classList.add('is-done');
+          progEl.textContent = String(doneText || '✓ 翻译完成');
+          if (autoHideMs > 0) {
+            hideTimer = setTimeout(() => {
+              hideTimer = null;
+              if (progressTrackers.get(progEl) === api) progEl.hidden = true;
+            }, autoHideMs);
+          }
+        }
+      },
+      fail(errMsg) {
+        if (settled) return;
+        settled = true;
+        stopTimers();
+        pushTranslateStateToDesktop(false, '', kind);
+        const msg = String(errMsg || 'AI 翻译失败');
+        if (progEl) {
+          progEl.hidden = false;
+          progEl.classList.remove('is-loading', 'is-done');
+          progEl.classList.add('is-error');
+          progEl.textContent = '';
+          const span = document.createElement('span');
+          span.className = 'media-progress-msg';
+          span.textContent = msg.startsWith('⚠') ? msg : `⚠ ${msg}`;
+          progEl.appendChild(span);
+          if (typeof onRetry === 'function') {
+            const retryBtn = document.createElement('button');
+            retryBtn.type = 'button';
+            retryBtn.className = 'media-retry-btn';
+            retryBtn.textContent = '重试';
+            retryBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              onRetry();
+            });
+            progEl.appendChild(retryBtn);
+          }
+        }
+      },
+      cancel(hide = true) {
+        if (settled) return;
+        settled = true;
+        stopTimers();
+        pushTranslateStateToDesktop(false, '', kind);
+        if (progEl && hide) {
+          progEl.classList.remove('is-loading', 'is-done', 'is-error');
+          progEl.hidden = true;
+        }
+      },
+      dispose() {
+        settled = true;
+        stopTimers();
+      },
+    };
+    if (progEl) progressTrackers.set(progEl, api);
+    return api;
+  }
+
   /* ---------------- Podcast Preferences & Real-Time Vocab Filtering ---------------- */
   const DEFAULT_PODCAST_PREFS = {
     autoSkipAd: true,
@@ -126,7 +282,12 @@
     excludeBasicWords: true,
     ignoredVocabWords: [],
     pinnedVocabWords: [],
+    bilingualOrder: 'original-top',
   };
+
+  function normalizeBilingualOrder(value) {
+    return value === 'target-top' ? 'target-top' : 'original-top';
+  }
 
   function normalizeWordList(arr) {
     if (!Array.isArray(arr)) return [];
@@ -153,6 +314,7 @@
       excludeBasicWords: pp.excludeBasicWords !== undefined ? Boolean(pp.excludeBasicWords) : DEFAULT_PODCAST_PREFS.excludeBasicWords,
       ignoredVocabWords: normalizeWordList(pp.ignoredVocabWords),
       pinnedVocabWords: normalizeWordList(pp.pinnedVocabWords),
+      bilingualOrder: normalizeBilingualOrder(pp.bilingualOrder),
     };
   }
 
@@ -328,6 +490,37 @@
     });
     const basicEl = $('#chk-podcast-exclude-basic');
     if (basicEl) basicEl.checked = Boolean(prefs.excludeBasicWords);
+    const podOrderEl = $('#sel-podcast-bilingual-order');
+    if (podOrderEl) podOrderEl.value = prefs.bilingualOrder;
+    const novelOrderEl = $('#sel-novel-bilingual-order');
+    if (novelOrderEl) novelOrderEl.value = prefs.bilingualOrder;
+    const podOrderRow = $('#podcast-bilingual-order-row');
+    if (podOrderRow) {
+      const podMode = (activePodcast && activePodcast.displayMode) || $('#sel-podcast-mode')?.value || 'bilingual';
+      podOrderRow.hidden = podMode !== 'bilingual';
+    }
+    const novelOrderRow = $('#novel-bilingual-order-row');
+    if (novelOrderRow) {
+      const novelMode = (activeNovel && activeNovel.displayMode) || $('#sel-novel-mode')?.value || 'original';
+      novelOrderRow.hidden = novelMode !== 'bilingual';
+    }
+  }
+
+  function applyBilingualOrderChange(nextOrder) {
+    const order = normalizeBilingualOrder(nextOrder);
+    savePodcastPrefs({ bilingualOrder: order });
+    syncPodcastPrefsUI();
+    if (activePodcast) renderPodcastDeck();
+    if (activeNovel && activeNovelPage) renderNovelDeck();
+    if (activeChannel === 'podcast' || activeChannel === 'novel') {
+      notifyWallpaperUpdate(true, true);
+    }
+    if (activePodcast) {
+      syncCurrentCueToPatrick(true);
+    }
+    if (activeChannel === 'novel' && activeNovel && activeNovelPage) {
+      pushNovelToPatrick(false);
+    }
   }
 
   function updatePodcastVocabHitsButton(filtered) {
@@ -520,20 +713,31 @@
 
   async function jumpNovelPage(oneBasedPage) {
     if (!activeNovel) return;
+    const novelId = activeNovel.id;
     const total = Math.max(1, activeNovel.totalPages || 1);
     const targetIdx = Math.max(0, Math.min(total - 1, Math.round(Number(oneBasedPage) || 1) - 1));
-    if (targetIdx === activeNovel.pageIndex) { syncNovelFloatBar(); return; }
-    const data = await apiJson(`/api/media/novels/${encodeURIComponent(activeNovel.id)}`, {
-      method: 'PATCH',
-      body: { pageIndex: targetIdx },
-    });
-    activeNovel = data.novel;
-    activeNovelPage = data.page;
-    renderNovelShelf();
-    renderNovelDeck();
-    notifyWallpaperUpdate(false, true);
-    pushNovelToPatrick(false);
-    toast(`📖 已跳到第 ${targetIdx + 1} / ${total} 页`);
+    const currentIdx = novelPendingTargetIdx != null ? novelPendingTargetIdx : (activeNovel.pageIndex || 0);
+    if (targetIdx === currentIdx) { syncNovelFloatBar(); return; }
+    novelPendingTargetIdx = targetIdx;
+    const reqToken = ++novelPageReqSeq;
+    try {
+      const data = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}`, {
+        method: 'PATCH',
+        body: { pageIndex: targetIdx },
+      });
+      if (reqToken !== novelPageReqSeq || !activeNovel || activeNovel.id !== novelId) return;
+      novelPendingTargetIdx = null;
+      activeNovel = data.novel;
+      activeNovelPage = data.page;
+      renderNovelShelf();
+      renderNovelDeck();
+      notifyWallpaperUpdate(false, true);
+      pushNovelToPatrick(false);
+      toast(`📖 已跳到第 ${targetIdx + 1} / ${total} 页`);
+    } catch (err) {
+      if (reqToken === novelPageReqSeq) novelPendingTargetIdx = null;
+      toast((err && err.message) || '跳转页码失败，请重试');
+    }
   }
 
   function resetNovelAutoTimer() {
@@ -550,16 +754,19 @@
   /* ---------------- Wallpaper Render Descriptors ---------------- */
   function getWallpaperState() {
     if (activeChannel === 'novel' && activeNovel && activeNovelPage) {
+      const prefs = getPodcastPrefs();
       const targetLang = activeNovel.targetLang || 'en';
       const translatedParagraphs = (activeNovelPage.translations && activeNovelPage.translations[targetLang]) || [];
       return {
         page: 'novel',
         novel: {
+          id: activeNovel.id,
           title: activeNovel.title,
           chapterTitle: activeNovelPage.chapterTitle || '',
           pageIndex: activeNovel.pageIndex || 0,
           totalPages: activeNovel.totalPages || 1,
           displayMode: activeNovel.displayMode || 'original',
+          bilingualOrder: prefs.bilingualOrder,
           targetLang,
           paragraphs: activeNovelPage.paragraphs || [],
           translatedParagraphs,
@@ -570,8 +777,8 @@
     }
     if (activeChannel === 'podcast' && activePodcast) {
       const cue = activePodcastCues[Math.max(0, activeCueIndex)] || activePodcastCues[0] || null;
-      const lines = resolveCueDisplay(cue, activePodcast);
       const prefs = getPodcastPrefs();
+      const lines = resolveCueDisplay(cue, activePodcast, prefs.bilingualOrder);
       const filtered = getFilteredPodcastVocab(prefs);
       const style = (appBridge && appBridge.getWallpaperStyle && appBridge.getWallpaperStyle()) || {};
       const nearbyTexts = [];
@@ -590,6 +797,7 @@
           timeLabel: cue ? fmtTime(cue.startSec) : '',
           primary: lines.primary || activePodcast.title,
           secondary: lines.secondary || (activePodcastCues.length ? '' : '点击左侧「✨ 抓 Apple 字幕」或「导入字幕」开启同步字幕'),
+          bilingualOrder: prefs.bilingualOrder,
           currentText: cue ? (cue.text || '') : '',
           nearbyTexts,
           vocabMatches: filtered.matches,
@@ -607,14 +815,16 @@
     return null;
   }
 
-  function resolveCueDisplay(cue, pod) {
-    if (!cue) return { primary: '', secondary: '' };
+  function resolveCueDisplay(cue, pod, bilingualOrder) {
+    if (!cue) return { primary: '', secondary: '', origSlot: 'none' };
     const mode = (pod && pod.displayMode) || 'bilingual';
     const lang = (pod && pod.targetLang) || 'zh';
     const tr = (cue.translations && cue.translations[lang]) || '';
-    if (mode === 'original') return { primary: cue.text, secondary: '' };
-    if (mode === 'target') return { primary: tr || cue.text, secondary: '' };
-    return { primary: cue.text, secondary: tr };
+    if (mode === 'original') return { primary: cue.text, secondary: '', origSlot: 'primary' };
+    if (mode === 'target') return { primary: tr || cue.text, secondary: '', origSlot: tr ? 'none' : 'primary' };
+    const order = normalizeBilingualOrder(bilingualOrder || getPodcastPrefs().bilingualOrder);
+    if (order === 'target-top' && tr) return { primary: tr, secondary: cue.text, origSlot: 'secondary' };
+    return { primary: cue.text, secondary: tr, origSlot: 'primary' };
   }
 
   function notifyWallpaperUpdate(pushDesktop = false, immediate = false) {
@@ -817,7 +1027,66 @@
   }
 
   /* ---------------- NOVELS ---------------- */
+  async function seedRemoteNovelSeq() {
+    if (lastRemoteNovelSeq >= 0) return;
+    try {
+      const r = await fetch('pet-novel-page.json', { cache: 'no-store' });
+      if (r.ok) {
+        const d = await r.json().catch(() => null);
+        const seq = Number(d && d.seq) || 0;
+        if (lastRemoteNovelSeq < 0) lastRemoteNovelSeq = seq;
+      } else if (lastRemoteNovelSeq < 0) {
+        lastRemoteNovelSeq = 0;
+      }
+    } catch {
+      if (lastRemoteNovelSeq < 0) lastRemoteNovelSeq = 0;
+    }
+  }
+
+  async function handleRemoteNovelEvent(d) {
+    if (!d || typeof d !== 'object') return;
+    if (d.action === 'translate') {
+      if (activeNovel) translateNovelPages(1);
+      return;
+    }
+    const hasAuthoritativePage = d.pageIndex !== undefined && d.pageIndex !== null && d.pageIndex !== '' && Number.isInteger(Number(d.pageIndex));
+    if (hasAuthoritativePage) {
+      const targetPage = Number(d.pageIndex);
+      if (!activeNovel) return;
+      if (d.novelId && d.novelId !== activeNovel.id) return;
+      const loadedPageIdx = activeNovelPage
+        ? (activeNovelPage.index !== undefined ? Number(activeNovelPage.index) : Number(activeNovelPage.pageIndex))
+        : NaN;
+      if (activeNovel.pageIndex === targetPage && loadedPageIdx === targetPage) {
+        return;
+      }
+      const novelId = activeNovel.id;
+      novelPendingTargetIdx = null;
+      const reqToken = ++novelPageReqSeq;
+      try {
+        const data = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}`);
+        if (reqToken !== novelPageReqSeq || !activeNovel || activeNovel.id !== novelId) return;
+        activeNovel = data.novel;
+        activeNovelPage = data.page;
+        if (data.vocabMatch) activeNovelVocab = data.vocabMatch;
+        renderNovelShelf();
+        renderNovelDeck();
+        notifyWallpaperUpdate(false, true);
+        if (activeNovel && activeNovel.displayMode !== 'original' && !novelPretranslateRunning) {
+          prefetchNextNovelPages(activeNovel.id, activeNovel.pageIndex + 1, activeNovel.targetLang || 'en');
+        }
+      } catch (err) {
+        toast((err && err.message) || '同步小说页码失败');
+      }
+      return;
+    }
+    if (d.dir) {
+      turnNovelPage(Number(d.dir) < 0 ? -1 : 1);
+    }
+  }
+
   async function loadNovels() {
+    seedRemoteNovelSeq();
     try {
       const data = await apiJson('/api/media/novels');
       novelList = data.novels || [];
@@ -892,6 +1161,7 @@
     if (hitBtn) hitBtn.textContent = `词书命中 ${(activeNovelVocab && activeNovelVocab.uniqueCount) || 0}`;
     $('#sel-novel-mode').value = activeNovel.displayMode || 'original';
     $('#sel-novel-lang').value = activeNovel.targetLang || 'en';
+    syncPodcastPrefsUI();
     $('#btn-novel-prev').disabled = (activeNovel.pageIndex || 0) <= 0;
     $('#btn-novel-next').disabled = (activeNovel.pageIndex || 0) >= (activeNovel.totalPages || 1) - 1;
 
@@ -899,14 +1169,22 @@
     textBox.innerHTML = '';
     const hitSet = buildHitSet(activeNovelVocab);
     const mode = activeNovel.displayMode || 'original';
+    const order = getPodcastPrefs().bilingualOrder;
     const trans = (activeNovelPage.translations && activeNovelPage.translations[activeNovel.targetLang || 'en']) || [];
     (activeNovelPage.paragraphs || []).forEach((para, idx) => {
       const tPara = trans[idx] || '';
-      const primary = mode === 'target' ? (tPara || para) : para;
+      let primary = para;
+      let secondary = '';
+      if (mode === 'target') {
+        primary = tPara || para;
+      } else if (mode === 'bilingual' && tPara) {
+        if (order === 'target-top') { primary = tPara; secondary = para; }
+        else { primary = para; secondary = tPara; }
+      }
       const block = document.createElement('div');
       block.appendChild(renderInteractiveParagraph(primary, hitSet, primary));
-      if (mode === 'bilingual' && tPara) {
-        const sub = renderInteractiveParagraph(tPara, hitSet, tPara);
+      if (secondary) {
+        const sub = renderInteractiveParagraph(secondary, hitSet, secondary);
         sub.className = 'media-para-sub';
         block.appendChild(sub);
       }
@@ -916,21 +1194,32 @@
 
   async function turnNovelPage(delta) {
     if (!activeNovel) return;
-    const nextIdx = Math.max(0, Math.min((activeNovel.totalPages || 1) - 1, (activeNovel.pageIndex || 0) + delta));
-    if (nextIdx === activeNovel.pageIndex) return;
-    const data = await apiJson(`/api/media/novels/${encodeURIComponent(activeNovel.id)}`, {
-      method: 'PATCH',
-      body: { pageIndex: nextIdx },
-    });
-    activeNovel = data.novel;
-    activeNovelPage = data.page;
-    renderNovelShelf();
-    renderNovelDeck();
-    notifyWallpaperUpdate(false, true);
-    pushNovelToPatrick(false);
-    // 智能后台预翻：双语或目标语阅读时，自动提前翻译接下来的 2 页，翻页零等待
-    if (activeNovel && activeNovel.displayMode !== 'original' && !novelPretranslateRunning) {
-      prefetchNextNovelPages(activeNovel.id, activeNovel.pageIndex + 1, activeNovel.targetLang || 'en');
+    const novelId = activeNovel.id;
+    const baseIdx = novelPendingTargetIdx != null ? novelPendingTargetIdx : (activeNovel.pageIndex || 0);
+    const nextIdx = Math.max(0, Math.min((activeNovel.totalPages || 1) - 1, baseIdx + delta));
+    if (nextIdx === baseIdx) return;
+    novelPendingTargetIdx = nextIdx;
+    const reqToken = ++novelPageReqSeq;
+    try {
+      const data = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}`, {
+        method: 'PATCH',
+        body: { pageIndex: nextIdx },
+      });
+      if (reqToken !== novelPageReqSeq || !activeNovel || activeNovel.id !== novelId) return;
+      novelPendingTargetIdx = null;
+      activeNovel = data.novel;
+      activeNovelPage = data.page;
+      renderNovelShelf();
+      renderNovelDeck();
+      notifyWallpaperUpdate(false, true);
+      pushNovelToPatrick(false);
+      // 智能后台预翻：双语或目标语阅读时，自动提前翻译接下来的 2 页，翻页零等待
+      if (activeNovel && activeNovel.displayMode !== 'original' && !novelPretranslateRunning) {
+        prefetchNextNovelPages(activeNovel.id, activeNovel.pageIndex + 1, activeNovel.targetLang || 'en');
+      }
+    } catch (err) {
+      if (reqToken === novelPageReqSeq) novelPendingTargetIdx = null;
+      toast((err && err.message) || '翻页失败，请重试');
     }
   }
 
@@ -960,17 +1249,37 @@
     const startFrom = activeNovel.pageIndex || 0;
     const maxPagesToPre = Math.min(total - startFrom, 30);
     if (btn) btn.textContent = '⏸ 暂停预翻译';
-    if (prog) { prog.hidden = false; prog.textContent = `AI 正在连续预翻译接下来的 ${maxPagesToPre} 页（0/${maxPagesToPre}）…`; }
-
+    let modelLabel = aiModelCache.label || 'AI 模型';
     let done = 0;
+    let curBatchLabel = `第 ${startFrom + 1}–${Math.min(startFrom + 3, startFrom + maxPagesToPre)} 页`;
+    const tracker = createTranslateTracker(prog, {
+      kind: 'novel-batch',
+      initialText: `✨ 正在调用 AI（${modelLabel}）预翻译 ${curBatchLabel}（0/${maxPagesToPre}）…`,
+      onRetry: () => runOneClickNovelPretranslate(),
+    });
+    getActiveAiModelLabel().then((lbl) => {
+      if (lbl && lbl !== modelLabel) {
+        modelLabel = lbl;
+        tracker.update(`✨ 正在调用 AI（${modelLabel}）预翻译 ${curBatchLabel}（${done}/${maxPagesToPre}）…`, { syncDesktop: true });
+      }
+    });
+
     try {
       for (let offset = 0; offset < maxPagesToPre; offset += 3) {
         if (novelPretranslateStop || !activeNovel || activeNovel.id !== novelId) break;
         const batch = Math.min(3, maxPagesToPre - offset);
+        const batchStart = startFrom + offset + 1;
+        const batchEnd = batchStart + batch - 1;
+        curBatchLabel = batch > 1 ? `第 ${batchStart}–${batchEnd} 页` : `第 ${batchStart} 页`;
+        tracker.update(`✨ 正在调用 AI（${modelLabel}）预翻译 ${curBatchLabel}（${done}/${maxPagesToPre}）…`, { syncDesktop: true });
         const data = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}/translate`, {
           method: 'POST',
           body: { targetLang, pageIndex: startFrom + offset, count: batch },
         });
+        if (data && data.model) {
+          updateCachedAiModelLabel(data.model);
+          modelLabel = data.model;
+        }
         done += batch;
         activeNovel = data.novel;
         activeNovelPage = data.page;
@@ -983,19 +1292,24 @@
           activeNovel = patched.novel;
           activeNovelPage = patched.page;
         }
-        if (prog) prog.textContent = `AI 预翻译进度：${done} / ${maxPagesToPre} 页（已缓存，可直接翻页阅读）`;
+        tracker.update(`✨ AI（${modelLabel}）预翻译进度：${done}/${maxPagesToPre} 页（已缓存）…`);
         renderNovelShelf();
         renderNovelDeck();
-        if (offset === 0) notifyWallpaperUpdate(true);
+        if (offset === 0) notifyWallpaperUpdate(true, true);
       }
-      toast(novelPretranslateStop ? `已暂停预翻译（已缓存 ${done} 页）` : `已完成 ${done} 页 AI 预翻译并本地缓存 ✓`);
+      const doneMsg = novelPretranslateStop
+        ? `已暂停预翻译（已缓存 ${done} 页）`
+        : `✓ 已由 ${modelLabel} 完成 ${done} 页 AI 预翻译并缓存`;
+      tracker.succeed(doneMsg, 3500);
+      toast(doneMsg);
     } catch (err) {
-      toast(err.message || '预翻译中断');
+      const msg = (err && err.message) || '预翻译中断';
+      tracker.fail(`预翻译失败（已完成 ${done}/${maxPagesToPre} 页）：${msg}`);
+      toast(msg);
     } finally {
       novelPretranslateRunning = false;
       novelPretranslateStop = false;
       if (btn) btn.textContent = '🚀 一键 AI 预翻译';
-      if (prog) setTimeout(() => { if (!novelPretranslateRunning) prog.hidden = true; }, 3500);
     }
   }
 
@@ -1003,10 +1317,17 @@
     if (!activeNovel || !activeNovelPage) return;
     const lang = activeNovel.targetLang || 'en';
     const trans = (activeNovelPage.translations && activeNovelPage.translations[lang]) || [];
-    const primary = activeNovel.displayMode === 'target'
-      ? (trans[0] || activeNovelPage.paragraphs[0] || '')
-      : (activeNovelPage.paragraphs[0] || '');
-    const secondary = activeNovel.displayMode === 'bilingual' ? (trans[0] || '') : '';
+    const order = getPodcastPrefs().bilingualOrder;
+    const para0 = activeNovelPage.paragraphs[0] || '';
+    const tr0 = trans[0] || '';
+    let primary = para0;
+    let secondary = '';
+    if (activeNovel.displayMode === 'target') {
+      primary = tr0 || para0;
+    } else if (activeNovel.displayMode === 'bilingual') {
+      if (order === 'target-top' && tr0) { primary = tr0; secondary = para0; }
+      else { primary = para0; secondary = tr0; }
+    }
     const hitSet = buildHitSet(activeNovelVocab);
     const hits = [];
     const tokens = (primary + ' ' + secondary).match(/[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]*/g) || [];
@@ -1028,20 +1349,43 @@
 
   async function translateNovelPages(count) {
     if (!activeNovel) return;
-    const targetLang = $('#sel-novel-lang').value || 'en';
+    const novelId = activeNovel.id;
+    const pageIdx = activeNovel.pageIndex || 0;
+    const pageNum = pageIdx + 1;
+    const targetLang = $('#sel-novel-lang')?.value || activeNovel.targetLang || 'en';
     const btn = count > 1 ? $('#btn-novel-translate-batch') : $('#btn-novel-translate');
-    const oldTxt = btn.textContent;
-    btn.disabled = true; btn.textContent = '翻译中…';
+    const oldTxt = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '翻译中…'; }
+    let modelLabel = aiModelCache.label || 'AI 模型';
+    const tracker = createTranslateTracker($('#novel-translate-progress'), {
+      kind: 'novel',
+      initialText: `✨ 正在调用 AI（${modelLabel}）翻译第 ${pageNum} 页…`,
+      onRetry: () => translateNovelPages(count),
+    });
+    getActiveAiModelLabel().then((lbl) => {
+      if (lbl && lbl !== modelLabel) {
+        modelLabel = lbl;
+        tracker.update(`✨ 正在调用 AI（${modelLabel}）翻译第 ${pageNum} 页…`, { syncDesktop: true });
+      }
+    });
     try {
-      const data = await apiJson(`/api/media/novels/${encodeURIComponent(activeNovel.id)}/translate`, {
+      const data = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}/translate`, {
         method: 'POST',
-        body: { targetLang, pageIndex: activeNovel.pageIndex, count },
+        body: { targetLang, pageIndex: pageIdx, count },
       });
+      if (data && data.model) {
+        updateCachedAiModelLabel(data.model);
+        modelLabel = data.model;
+      }
+      if (!activeNovel || activeNovel.id !== novelId) {
+        tracker.cancel(true);
+        return;
+      }
       activeNovel = data.novel;
       activeNovelPage = data.page;
       activeNovelVocab = data.vocabMatch;
       if (activeNovel.displayMode === 'original') {
-        const patched = await apiJson(`/api/media/novels/${encodeURIComponent(activeNovel.id)}`, {
+        const patched = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}`, {
           method: 'PATCH',
           body: { displayMode: 'bilingual', targetLang },
         });
@@ -1050,12 +1394,16 @@
       }
       renderNovelShelf();
       renderNovelDeck();
-      notifyWallpaperUpdate(true);
-      toast(`已完成翻译并缓存（目标语言已更新）`);
+      tracker.succeed(`✓ 已由 ${modelLabel} 完成第 ${pageNum} 页翻译`, 3500);
+      notifyWallpaperUpdate(true, true);
+      pushNovelToPatrick(false);
+      toast(`✓ 已由 ${modelLabel} 完成第 ${pageNum} 页翻译`);
     } catch (err) {
-      toast(err.message || '翻译失败');
+      const msg = (err && err.message) || '翻译失败';
+      tracker.fail(`第 ${pageNum} 页翻译失败：${msg}`);
+      toast(msg);
     } finally {
-      btn.disabled = false; btn.textContent = oldTxt;
+      if (btn) { btn.disabled = false; btn.textContent = oldTxt; }
     }
   }
 
@@ -1451,15 +1799,21 @@
       const ts = document.createElement('div');
       ts.className = 'podcast-cue-ts';
       ts.textContent = fmtTime(cue.startSec);
-      const lines = resolveCueDisplay(cue, activePodcast);
-      const useKara = Boolean(cue.words && cue.words.length && (activePodcast.displayMode || 'bilingual') !== 'target');
-      const main = useKara
+      const lines = resolveCueDisplay(cue, activePodcast, prefs.bilingualOrder);
+      const hasKara = Boolean(cue.words && cue.words.length);
+      const main = (lines.origSlot === 'primary' && hasKara)
         ? renderKaraokeParagraph(cue.words, hitSet, cue.text)
-        : renderInteractiveParagraph(lines.primary, hitSet, cue.text);
+        : renderInteractiveParagraph(lines.primary, hitSet, lines.origSlot === 'primary' ? cue.text : lines.primary);
       el.append(ts, main);
       if (lines.secondary) {
-        const sub = renderInteractiveParagraph(lines.secondary, hitSet, lines.secondary);
-        sub.className = 'podcast-cue-sub';
+        let sub;
+        if (lines.origSlot === 'secondary' && hasKara) {
+          sub = renderKaraokeParagraph(cue.words, hitSet, cue.text);
+          sub.classList.add('podcast-cue-sub');
+        } else {
+          sub = renderInteractiveParagraph(lines.secondary, hitSet, lines.origSlot === 'secondary' ? cue.text : lines.secondary);
+          sub.className = 'podcast-cue-sub';
+        }
         el.appendChild(sub);
       }
       el.addEventListener('click', () => {
@@ -1665,8 +2019,7 @@
           const seq = Number(d && d.seq) || 0;
           if (seq > lastRemoteNovelSeq) {
             lastRemoteNovelSeq = seq;
-            if (d.action === 'translate') translateNovelPages(1);
-            else if (d.dir) turnNovelPage(Number(d.dir) < 0 ? -1 : 1);
+            handleRemoteNovelEvent(d);
           }
         } catch {}
       });
@@ -1712,12 +2065,15 @@
       adBreak: Boolean(podcastAdBreak),
       adSkipping: Boolean(podcastAdSkipping),
       adSkipNotice: String(podcastAdSkipNotice || ''),
+      translating: Boolean(activeTranslateState.active),
+      translateStatus: activeTranslateState.active ? activeTranslateState.status : '',
       showVocabPanel: Boolean(prefs.showVocabPanel),
       vocabPanelPosition: prefs.vocabPanelPosition,
       vocabFilterLabel,
       durationSec: Math.max(Number(audio && audio.duration) || 0, Number(activePodcast.durationSec) || 0),
       playbackRate: audio ? (Number(audio.playbackRate) || 1) : 1,
       displayMode: activePodcast.displayMode || 'bilingual',
+      bilingualOrder: prefs.bilingualOrder,
       targetLang: activePodcast.targetLang || 'zh',
       vocabLibraryLabel: style.vocabLibraryLabel || '词书',
       theme: style.theme || null,
@@ -1766,9 +2122,10 @@
 
   /* Rolling just-in-time auto-translation: while playing or seeking anywhere in the episode,
    * silently translate the upcoming 25 cues ahead so desktop wallpaper & Patrick NEVER run dry! */
-  async function ensureUpcomingPodcastTranslations() {
+  async function ensureUpcomingPodcastTranslations({ forceRetry = false } = {}) {
     if (!activePodcast || !activePodcastCues.length) return;
     if (podcastPretranslateRunning || podcastAutoTransBusy) return;
+    if (!forceRetry && Date.now() < podcastAutoTransBackoffUntil) return;
     const mode = activePodcast.displayMode || 'bilingual';
     if (mode === 'original') return;
     const targetLang = activePodcast.targetLang || $('#sel-podcast-lang')?.value || 'zh';
@@ -1783,29 +2140,56 @@
     podcastAutoTransBusy = true;
     const podId = activePodcast.id;
     const prog = $('#podcast-translate-progress');
-    if (prog && !podcastPretranslateRunning) {
-      prog.hidden = false;
-      prog.textContent = `✨ 正在自动滚动翻译第 ${firstMissing + 1} 句附近字幕…`;
+    let modelLabel = aiModelCache.label || 'AI 模型';
+    const tracker = (!podcastPretranslateRunning)
+      ? createTranslateTracker(prog, {
+          kind: 'podcast',
+          initialText: `✨ 正在调用 AI（${modelLabel}）翻译第 ${firstMissing + 1} 句附近字幕…`,
+          onRetry: () => {
+            podcastAutoTransBackoffUntil = 0;
+            ensureUpcomingPodcastTranslations({ forceRetry: true });
+          },
+        })
+      : null;
+    if (tracker) {
+      getActiveAiModelLabel().then((lbl) => {
+        if (lbl && lbl !== modelLabel) {
+          modelLabel = lbl;
+          tracker.update(`✨ 正在调用 AI（${modelLabel}）翻译第 ${firstMissing + 1} 句附近字幕…`, { syncDesktop: true });
+        }
+      });
     }
     try {
       const res = await apiJson(`/api/media/podcasts/${encodeURIComponent(podId)}/translate`, {
         method: 'POST',
         body: { targetLang, startIndex: firstMissing, batchSize: 25 },
       });
-      if (!activePodcast || activePodcast.id !== podId) return;
+      if (res && res.model) {
+        updateCachedAiModelLabel(res.model);
+        modelLabel = res.model;
+      }
+      if (!activePodcast || activePodcast.id !== podId) {
+        if (tracker) tracker.cancel(true);
+        return;
+      }
+      podcastAutoTransBackoffUntil = 0;
       activePodcast = res.podcast;
       activePodcastCues = res.cues || [];
       activePodcastVocab = res.vocabMatch;
       renderPodcastList();
       renderPodcastDeck();
-      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
       const doneCount = activePodcastCues.length - (Number(res.remaining) || 0);
-      if (prog && !podcastPretranslateRunning) {
-        prog.textContent = `✓ 已自动翻译至第 ${Math.min(activePodcastCues.length, firstMissing + 25)} 句（共 ${doneCount} / ${activePodcastCues.length} 句）`;
-        setTimeout(() => { if (!podcastPretranslateRunning && !podcastAutoTransBusy && prog) prog.hidden = true; }, 3200);
+      if (tracker && !podcastPretranslateRunning) {
+        tracker.succeed(`✓ 已由 ${modelLabel} 自动翻译至第 ${Math.min(activePodcastCues.length, firstMissing + 25)} 句（共 ${doneCount} / ${activePodcastCues.length} 句）`, 3200);
       }
-    } catch {}
-    finally {
+      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+    } catch (err) {
+      podcastAutoTransBackoffUntil = Date.now() + 15000;
+      const msg = (err && err.message) || '网络或模型响应异常';
+      if (tracker && !podcastPretranslateRunning) {
+        tracker.fail(`字幕翻译失败：${msg}`);
+      }
+    } finally {
       podcastAutoTransBusy = false;
     }
   }
@@ -2463,7 +2847,8 @@
 
   function syncCurrentCueToPatrick(force = false) {
     if (!activePodcast) return;
-    const key = `${activePodcast.id}:${activeCueIndex}:${podcastAdBreak}:${Math.round(podcastSyncOffset * 10)}:${activePodcast.displayMode || 'bilingual'}:${activePodcast.targetLang || 'zh'}`;
+    const order = getPodcastPrefs().bilingualOrder;
+    const key = `${activePodcast.id}:${activeCueIndex}:${podcastAdBreak}:${Math.round(podcastSyncOffset * 10)}:${activePodcast.displayMode || 'bilingual'}:${activePodcast.targetLang || 'zh'}:${order}`;
     if (!force && key === lastPatrickCueKey) return;
     lastPatrickCueKey = key;
     if (podcastLiveActive) {
@@ -2853,13 +3238,11 @@
         if (!r.ok) return;
         const d = await r.json();
         const seq = Number(d && d.seq) || 0;
-        if (seq > lastRemoteNovelSeq) {
-          const isFirst = lastRemoteNovelSeq === 0;
+        if (lastRemoteNovelSeq < 0) {
           lastRemoteNovelSeq = seq;
-          if (!isFirst) {
-            if (d.action === 'translate') translateNovelPages(1);
-            else if (d.dir) turnNovelPage(Number(d.dir) < 0 ? -1 : 1);
-          }
+        } else if (seq > lastRemoteNovelSeq) {
+          lastRemoteNovelSeq = seq;
+          handleRemoteNovelEvent(d);
         }
       } catch {}
     }, 3000);
@@ -2885,6 +3268,10 @@
       activeNovel = res.novel; activeNovelPage = res.page;
       renderNovelDeck();
       notifyWallpaperUpdate(false);
+    });
+    $('#sel-novel-bilingual-order')?.addEventListener('change', (e) => applyBilingualOrderChange(e.target.value));
+    $('#btn-novel-swap-order')?.addEventListener('click', () => {
+      applyBilingualOrderChange(getPodcastPrefs().bilingualOrder === 'target-top' ? 'original-top' : 'target-top');
     });
     $('#btn-novel-translate')?.addEventListener('click', () => translateNovelPages(1));
     $('#btn-novel-translate-batch')?.addEventListener('click', runOneClickNovelPretranslate);
@@ -2945,6 +3332,10 @@
       activePodcast = res.podcast;
       renderPodcastDeck();
       syncCurrentCueToPatrick(true);
+    });
+    $('#sel-podcast-bilingual-order')?.addEventListener('change', (e) => applyBilingualOrderChange(e.target.value));
+    $('#btn-podcast-swap-order')?.addEventListener('click', () => {
+      applyBilingualOrderChange(getPodcastPrefs().bilingualOrder === 'target-top' ? 'original-top' : 'target-top');
     });
     $('#sel-podcast-rate')?.addEventListener('change', (e) => {
       const audio = $('#podcast-audio');
@@ -3237,7 +3628,19 @@
         return false;
       });
       if (!pendingStarts.length) return;
-      if (prog) { prog.hidden = false; prog.textContent = `正在后台翻译整集（0 / ${totalCues} 句）`; }
+      let modelLabel = aiModelCache.label || 'AI 模型';
+      let doneCues = 0;
+      const tracker = createTranslateTracker(prog, {
+        kind: 'podcast-batch',
+        initialText: `✨ 正在调用 AI（${modelLabel}）后台翻译整集（0 / ${totalCues} 句）…`,
+        onRetry: () => runPodcastPretranslate(),
+      });
+      getActiveAiModelLabel().then((lbl) => {
+        if (lbl && lbl !== modelLabel) {
+          modelLabel = lbl;
+          tracker.update(`✨ 正在调用 AI（${modelLabel}）后台翻译整集（${doneCues} / ${totalCues} 句）…`, { syncDesktop: true });
+        }
+      });
       let cursor = 0;
       const worker = async () => {
         while (cursor < pendingStarts.length) {
@@ -3256,22 +3659,39 @@
             }
           }
           if (!res || !activePodcast || activePodcast.id !== podId) break;
+          if (res.model) {
+            updateCachedAiModelLabel(res.model);
+            modelLabel = res.model;
+          }
           activePodcast = res.podcast;
           activePodcastCues = res.cues || [];
           activePodcastVocab = res.vocabMatch;
-          const doneCues = totalCues - (Number(res.remaining) || 0);
-          if (prog) prog.textContent = `正在后台翻译整集（${doneCues} / ${totalCues} 句）`;
+          doneCues = totalCues - (Number(res.remaining) || 0);
+          tracker.update(`✨ 正在调用 AI（${modelLabel}）后台翻译整集（${doneCues} / ${totalCues} 句）…`);
           refresh(false);
         }
       };
-      await Promise.all([worker(), worker()]);
-      refresh(true);
+      try {
+        await Promise.all([worker(), worker()]);
+        if (!activePodcast || activePodcast.id !== podId) {
+          tracker.cancel(true);
+        } else {
+          const doneMsg = podcastPretranslateStop
+            ? `已暂停整集翻译（${doneCues} / ${totalCues} 句）`
+            : `✓ 已由 ${modelLabel} 完成整集字幕翻译（${doneCues} / ${totalCues} 句）`;
+          tracker.succeed(doneMsg, 3000);
+          refresh(true);
+        }
+      } catch (innerErr) {
+        const msg = (innerErr && innerErr.message) || '整集预翻译中断';
+        tracker.fail(`整集字幕翻译失败：${msg}`);
+        toast(msg);
+      }
     } catch (err) {
-      toast(err.message || '整集预翻译中断');
+      toast((err && err.message) || '整集预翻译中断');
     } finally {
       podcastPretranslateRunning = false;
       podcastPretranslateStop = false;
-      if (prog) setTimeout(() => { if (!podcastPretranslateRunning) prog.hidden = true; }, 2500);
     }
   }
 
@@ -3568,6 +3988,20 @@
     const podAudio = $('#podcast-audio');
     podAudio?.addEventListener('play', () => { podcastAudioUnlocked = true; renderAppleNowBar(); applyKaraoke(); });
     podAudio?.addEventListener('pause', () => { renderAppleNowBar(); applyKaraoke(); });
+    window.addEventListener('wordpaper:model-updated', () => {
+      aiModelCache.label = '';
+      aiModelCache.at = 0;
+    });
+    window.addEventListener('wordpaper:state-applied', (ev) => {
+      const keys = ev && ev.detail && Array.isArray(ev.detail.keys) ? ev.detail.keys : [];
+      if (!keys.includes('settings')) return;
+      syncPodcastPrefsUI();
+      if (activePodcast) {
+        renderPodcastDeck();
+        syncCurrentCueToPatrick(false);
+      }
+      if (activeNovel && activeNovelPage) renderNovelDeck();
+    });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) pollAppleNow(); });
     window.addEventListener('focus', () => { pollAppleNow(); });
     startAppleNowPolling();
@@ -3578,6 +4012,9 @@
     setChannel,
     getActiveChannel: () => activeChannel,
     getWallpaperState,
+    getTranslateStatus: () => ({ ...activeTranslateState }),
+    resolveCueDisplay,
+    handleRemoteNovelEvent,
     openVocabModal,
     turnNovelPage,
     syncLiveTheme,

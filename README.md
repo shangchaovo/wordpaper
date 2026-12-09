@@ -4,7 +4,7 @@
 
 **把单词、双语小说和 Apple 播客逐词字幕铺进 macOS 动态桌面壁纸，让原装像素派大星陪你无痛背词与练听力。**
 
-[![Latest Release](https://img.shields.io/badge/Release-v2.7.6-0A84FF?style=flat-square&logo=apple)](https://github.com/shangchaovo/wordpaper/releases/latest)
+[![Latest Release](https://img.shields.io/badge/Release-v2.7.7-0A84FF?style=flat-square&logo=apple)](https://github.com/shangchaovo/wordpaper/releases/latest)
 [![macOS Universal](https://img.shields.io/badge/macOS_13+-Apple_Silicon_%26_Intel-111827?style=flat-square&logo=macos)](https://github.com/shangchaovo/wordpaper/releases/latest)
 [![Bundled Runtime](https://img.shields.io/badge/Zero_Install-Node_24_%2B_Edge_TTS_%2B_ShazamKit-17503F?style=flat-square)](#安装与一键升级)
 [![Live Showcase](https://img.shields.io/badge/Live_Demo-wordpaper.pages.dev-6366F1?style=flat-square&logo=cloudflare)](https://wordpaper.pages.dev/)
@@ -16,7 +16,7 @@
 
 ---
 
-### ⚡ 一键下载与在线体验（v2.7.6 正式版）
+### ⚡ 一键下载与在线体验（v2.7.7 正式版）
 
 | 版本 / 入口 | 适用设备 | 说明与直链 |
 | :--- | :--- | :--- |
@@ -25,7 +25,7 @@
 | **Slim 国内加速版** | 任意架构 Mac（推荐慢网速） | [**WordPaper-macOS-Slim.dmg**](https://github.com/shangchaovo/wordpaper/releases/latest/download/WordPaper-macOS-Slim.dmg) — 包体更轻，内置双架构语音与原生工具；首次打开自动走国内镜像拉取 Node 运行时并做 SHA-256 校验 |
 | **在线大片与网页工作台** | macOS / Windows / Linux 浏览器 | [**wordpaper.pages.dev**](https://wordpaper.pages.dev/) — 在线观看 1080p 实机五幕大片、直接试玩三栏壁纸排版与预览导出（镜像：[GitHub Pages](https://shangchaovo.github.io/wordpaper/)） |
 
-> 已安装 **v2.6.2 及以上版本** 的 Mac 用户，直接点击菜单栏「词」图标或工作台右上角的 **「检查更新 → 一键更新」** 即可应用内静默升级到 **v2.7.6**（**v2.7.1+** 用户升级自动走包外 `payload/` `CDHash` 无损热更新通道，已授权的「完全磁盘访问权限」永久保持不变，学习记录与本地数据库完整保留）。
+> 已安装 **v2.6.2 及以上版本** 的 Mac 用户，直接点击菜单栏「词」图标或工作台右上角的 **「检查更新 → 一键更新」** 即可应用内静默升级到 **v2.7.7**（**v2.7.1+** 用户升级自动走包外 `payload/` `CDHash` 无损热更新通道，已授权的「完全磁盘访问权限」永久保持不变，学习记录与本地数据库完整保留）。
 
 ---
 
@@ -166,7 +166,7 @@
 
 ### 安装与一键升级
 
-1. 从 [GitHub Releases 最新版 (`v2.7.6`)](https://github.com/shangchaovo/wordpaper/releases/latest) 下载对应芯片的 `.dmg`，打开后将 **WordPaper** 拖入右侧 **Applications（应用程序）** 文件夹。
+1. 从 [GitHub Releases 最新版 (`v2.7.7`)](https://github.com/shangchaovo/wordpaper/releases/latest) 下载对应芯片的 `.dmg`，打开后将 **WordPaper** 拖入右侧 **Applications（应用程序）** 文件夹。
 2. **首次打开未公证免费开源软件提示**：macOS 首次启动会弹出安全提示，点击弹窗中的「完成」（不要点移到废纸篓），打开 **「系统设置 → 隐私与安全性」** 拉到底部点击 **「仍要打开」**，指纹确认一次即可，此后双击直开不再拦截。
 3. **完全磁盘访问权限（仅扫描 Apple Books / Apple Podcasts 书库时需要）**：`WordPaper.app` 自 `v2.7.1` 起采用规范的 Bundle 级代码签名（`cc.cd.wordpaper.companion`）与包外 `payload/` `CDHash` 无损热更新通道。首次扫描 Apple 书库/播客库时，一键跳转 `系统设置 → 隐私与安全性 → 完全磁盘访问权限` 开启一次即可长期有效（若从旧版升上来后开关已开仍提示无权限，将开关关开一次并按 `⌘Q` 重启即可）；直接拖入本地 `.epub / .txt / .mp3 / .srt` 文件无需该权限。
 4. **应用内一键更新**：**v2.6.2+** 用户点击「检查更新 → 一键更新」，更新器会通过系统代理安全拉取最新正式版 `companion-vX.Y.Z` DMG，双重校验 `SHA256SUMS.txt` 与包内 `RELEASE_SHA256.json` 逐文件清单，原子替换 `MacOS/WordPaper`、`MacOS/launcher.sh`、`Resources/bin/{shazam-align,media-pause}` 及网页资源，完成后自动重启回到原工作区；中途网络异常则无损回滚并保持当前服务在线。

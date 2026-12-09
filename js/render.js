@@ -844,6 +844,9 @@
     y += Math.round(metaFs * 1.35);
 
     // Build visible paragraph pairs based on displayMode
+    var bilingualOrder = (n.bilingualOrder === 'target-top' || n.bilingualOrder === 'original-top')
+      ? n.bilingualOrder
+      : ((settings && settings.podcastPrefs && settings.podcastPrefs.bilingualOrder) === 'target-top' ? 'target-top' : 'original-top');
     var blocks = [];
     for (var pi = 0; pi < origParas.length; pi++) {
       var orig = origParas[pi] || '';
@@ -851,7 +854,11 @@
       if (displayMode === 'target') {
         blocks.push({ primary: trans || orig, secondary: '' });
       } else if (displayMode === 'bilingual') {
-        blocks.push({ primary: orig, secondary: trans });
+        if (bilingualOrder === 'target-top' && trans) {
+          blocks.push({ primary: trans, secondary: orig });
+        } else {
+          blocks.push({ primary: orig, secondary: trans });
+        }
       } else {
         blocks.push({ primary: orig, secondary: '' });
       }
@@ -1527,7 +1534,7 @@
         totalTextH = mainLines.length * Math.round(mainFs * 1.48);
         if (secondaryText) {
           ctx.font = '400 ' + subFs + 'px ' + F;
-          subLines = wrapStyledText(ctx, secondaryText, innerW).slice(0, 3);
+          subLines = wrapStyledText(ctx, secondaryText, innerW).slice(0, 4);
           totalTextH += Math.round(mainFs * 0.40) + subLines.length * Math.round(subFs * 1.44);
         } else {
           subLines = [];
