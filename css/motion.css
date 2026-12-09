@@ -36,12 +36,12 @@ html.theme-snapshot::view-transition-image-pair(*),
 html.theme-snapshot::view-transition-old(*),
 html.theme-snapshot::view-transition-new(*) { pointer-events: none; }
 html.theme-snapshot::view-transition-group(*) {
-  animation-duration: .46s;
+  animation-duration: .22s;
   animation-timing-function: cubic-bezier(.22, 1, .36, 1);
 }
 html.theme-snapshot::view-transition-image-pair(root) { isolation: isolate; }
 html.theme-snapshot::view-transition-old(root) {
-  animation: wp-theme-dissolve .46s cubic-bezier(.4, 0, .2, 1) both;
+  animation: wp-theme-dissolve .22s cubic-bezier(.32, 0, .2, 1) both;
   mix-blend-mode: normal;
   z-index: 2;
 }
@@ -53,13 +53,26 @@ html.theme-snapshot #ui-theme-picker { view-transition-name: theme-picker; }
 html.theme-snapshot::view-transition-old(theme-picker) { display: none; }
 html.theme-snapshot::view-transition-new(theme-picker) { animation: none; }
 html.theme-snapshot::view-transition-group(theme-picker) { z-index: 3; }
-html.theme-snapshot .app :is(.panel-col, .card, .stage, .topbar, .pet-dock, .lib-card, .swatch, .pattern-chip) {
+html.theme-snapshot,
+html.theme-snapshot *,
+html.theme-snapshot *::before,
+html.theme-snapshot *::after {
   transition: none !important;
+}
+html.theme-snapshot :is(.swatch.on, .pattern-chip.on) {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html.theme-snapshot #ui-theme-picker.theme-pill-ready::before {
+    transition: translate .22s cubic-bezier(.22, 1, .36, 1),
+      width .22s cubic-bezier(.22, 1, .36, 1),
+      height .22s cubic-bezier(.22, 1, .36, 1) !important;
+  }
 }
 /* Older browsers retain a bounded color fade. No animated blur or blanket
    transition:all across the thousands of elements in the word library. */
-html.theme-switching :is(body, .topbar, .panel-col, .card, .stage, .pet-dock, .lib-card, .ui-theme-option) {
-  transition: color .46s ease, border-color .46s ease, background-color .46s ease;
+html.theme-switching :is(body, .topbar, .topbar-center, .meta-actions, .panel-col, .card, .stage, .pet-dock, .lib-card, .library-current, .memory-summary, .btn, .chip, .seg-btn, .channel-tab, .ui-theme-option) {
+  transition: color .22s ease, border-color .22s ease, background-color .22s ease;
 }
 
 /* ---------- 预览换内容：旧画面虚化上飘，新画面从下方浮起 ---------- */

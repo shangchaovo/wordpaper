@@ -3,6 +3,15 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.3] - 2026-12-09
+
+### Retina 界面主题切换（Liquid ↔ 暗夜）原子化同步与丝滑性能优化
+
+- **全组件原子化主题快照（彻底消除「外框先切、内部按钮/卡片滞后跳变」）**：`css/motion.css` 将 `html.theme-snapshot` 过渡屏蔽从原先 8 个外层容器扩展至整棵 DOM 树及伪元素（`*, *::before, *::after`，仅精确豁免 `#ui-theme-picker` 滑动指示胶囊的几何位移），消除 `v2.7` 新增控件上 345 处在 `startViewTransition` 截帧瞬间停留在旧主题色、动画结束后才突变跳色的不同步问题。
+- **极致瘦身 `startViewTransition` 捕获回调并延后重型桌面同步**：`js/app.js` 在主题切换捕获回调内复用内存 `lastSel` 同步轻量重绘预览画布与色板激活态（不再销毁重建色板/纹理/艾宾浩斯记忆与学习日历 DOM），并将 `saveSettings()`（`js/store.js` 同步防抖礼让快照期）、`desktop-live-canvas.php` / `desktop-live-podcast.php` 高清画布编码推送及 `pet-sync.php` 桌面壁纸同步全部延后至 `transition.finished`（`wordpaper:ui-theme-settled`）落定后执行；`companion.js` 同步支持派大星 `cmd: 'skin'` 原地热切换深浅色皮肤，不再因切换界面主题而重启派大星进程。
+- **Retina `WKWebView` 合成减负与干脆过渡节奏**：将主题溶解动画与胶囊滑动统一收紧至干脆利落的 `220ms`（WebKit `3024×1964` Retina 实测截帧启动耗时 ~`33ms`），移除 `.logo`、`.workspace-settings-panel`、`.novel-float-bar` 等不透明实底图层上冗余的 `backdrop-filter` 采样开销。
+- **`v2.7.1` / `v2.7.2` 用户应用内 `CDHash` 无损热更新直达**：保持原生主窗口宿主二进制 `nativePreSignSha256` 与 `launcher.sh` 不变，应用内「一键更新」直走 Mode A（包外 `payload/` 热更新），100% 保留已授予的 macOS TCC「完全磁盘访问权限」。
+
 ## [2.7.2] - 2026-12-08
 
 ### 「模型接口」原生支持 Magpie 网关 & Apple 播客丝滑自动接管重构

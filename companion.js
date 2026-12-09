@@ -1297,6 +1297,19 @@ function run(argv){
   var INK = darkSkin ? rgba(0.91, 0.93, 0.97, 1) : rgba(0.16, 0.20, 0.25, 1);
   var SUB = darkSkin ? rgba(0.58, 0.63, 0.74, 1) : rgba(0.36, 0.42, 0.49, 1);
   var BG  = darkSkin ? rgba(0.06, 0.09, 0.15, 0.95) : rgba(0.99, 0.98, 0.95, 0.96);
+  function applyDarkSkin(nextDark){
+    darkSkin = nextDark === true;
+    M.dark = darkSkin;
+    INK = darkSkin ? rgba(0.91, 0.93, 0.97, 1) : rgba(0.16, 0.20, 0.25, 1);
+    SUB = darkSkin ? rgba(0.58, 0.63, 0.74, 1) : rgba(0.36, 0.42, 0.49, 1);
+    BG  = darkSkin ? rgba(0.06, 0.09, 0.15, 0.95) : rgba(0.99, 0.98, 0.95, 0.96);
+    if (podSubGlass) podSubGlass.style = darkSkin ? 3 : 0;
+    if (novelDockGlass) novelDockGlass.style = darkSkin ? 3 : 0;
+    if (podSubView) podSubView.setNeedsDisplay(true);
+    if (novelDockView) novelDockView.setNeedsDisplay(true);
+    if (speakView) speakView.setNeedsDisplay(true);
+    if (grip) grip.setNeedsDisplay(true);
+  }
   function fontAt(size, bold){
     var f = $.NSFont.fontWithNameSize(bold ? 'PingFangSC-Semibold' : 'PingFangSC-Regular', size);
     if (f && !f.isNil()) return f;
@@ -2979,6 +2992,11 @@ function run(argv){
           if (quizGripView) quizGripView.setNeedsDisplay(true);
         }
         (d.commands || []).forEach(function(c){
+          if (c.cmd === 'skin') {
+            applyDarkSkin(c.dark);
+            reloadBubblePng();
+            return;
+          }
           if (podMode.active && c.cmd !== 'words' && c.cmd !== 'quiz-end') return;
           if (c.cmd === 'bubble') {
             reloadBubblePng();
@@ -7738,12 +7756,20 @@ const server = http.createServer((req, res) => {
       const result = { ok: true, library, uiTheme: CFG.uiTheme, page: deck.index + 1, words: deck.pages[deck.index].words.length, wordEpoch: state.petWordEpoch };
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(result));
-      if (patrickVisible && (changedLibrary || changedWebOrigin || changedUITheme || payload.refresh === true)) startPet();
+      if (patrickVisible && (changedLibrary || changedWebOrigin || payload.refresh === true)) startPet();
       else if ((petVisible || petStarting) && (changedLibrary || changedWebOrigin || changedPageKeys || changedTransition || payload.refresh === true)) startPet();
-      else if (patrickVisible && (changedPageKeys || changedLibrary)) pushPatrickCmd({ cmd: 'words', words: petWordsForPatrick(), keys: currentPetKeys(), exampleLines: petWordsForPatrick().map(x => x.example).filter(Boolean) });
-      else if (petVisible && (changedUITheme || changedReminders)) {
-        const size = resolvePetSize();
-        renderPetPng(size.w, size.h);
+      else {
+        if (patrickVisible && (changedPageKeys || changedLibrary)) {
+          pushPatrickCmd({ cmd: 'words', words: petWordsForPatrick(), keys: currentPetKeys(), exampleLines: petWordsForPatrick().map(x => x.example).filter(Boolean) });
+        }
+        if (patrickVisible && changedUITheme) {
+          renderStatusBubble();
+          pushPatrickCmd({ cmd: 'skin', dark: petSkin(CFG.uiTheme).dark === true });
+        }
+        if (petVisible && (changedUITheme || changedReminders)) {
+          const size = resolvePetSize();
+          renderPetPng(size.w, size.h);
+        }
       }
       if (patrickVisible && changedReminders) {
         scheduleStatusBubble();

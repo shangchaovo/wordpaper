@@ -171,8 +171,6 @@
     radial-gradient(circle at 24% 12%, rgba(255,255,255,.42), transparent 36%),
     linear-gradient(145deg, #21a9ff, #087cf4);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.5), inset 0 -1px 0 rgba(0,76,181,.2), 0 8px 22px rgba(8,124,244,.24);
-  -webkit-backdrop-filter: blur(11px) saturate(1.18);
-  backdrop-filter: blur(11px) saturate(1.18);
   transform: none;
   animation: none;
   font: 700 20px/1 var(--font-editorial);
@@ -1553,8 +1551,8 @@
   pointer-events: none;
 }
 :root .ui-theme-picker.theme-pill-ready::before {
-  transition: translate .46s cubic-bezier(.22,1,.36,1), width .46s cubic-bezier(.22,1,.36,1),
-    height .46s cubic-bezier(.22,1,.36,1), background-color .36s ease, border-color .36s ease;
+  transition: translate .22s cubic-bezier(.22,1,.36,1), width .22s cubic-bezier(.22,1,.36,1),
+    height .22s cubic-bezier(.22,1,.36,1), background-color .18s ease, border-color .18s ease;
 }
 :root .ui-theme-picker.has-theme-pill .ui-theme-option.on {
   border-color: transparent;

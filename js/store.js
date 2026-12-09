@@ -185,7 +185,13 @@
 
   function scheduleSync(key, delay) {
     clearTimeout(timers.get(key));
-    timers.set(key, setTimeout(function () { syncKey(key); }, delay == null ? 100 : delay));
+    timers.set(key, setTimeout(function () {
+      if (typeof document !== 'undefined' && document.documentElement?.classList.contains('theme-snapshot')) {
+        scheduleSync(key, 120);
+        return;
+      }
+      syncKey(key);
+    }, delay == null ? 100 : delay));
   }
 
   async function syncKey(key) {
@@ -366,8 +372,17 @@
   const localDirty = new Set();
   let pendingDirty = false;
   let localTimer = 0;
-  function scheduleLocalFlush() {
-    if (!localTimer) localTimer = setTimeout(flushLocal, 250);
+  function scheduleLocalFlush(delay) {
+    if (!localTimer) {
+      localTimer = setTimeout(function () {
+        localTimer = 0;
+        if (typeof document !== 'undefined' && document.documentElement?.classList.contains('theme-snapshot')) {
+          scheduleLocalFlush(120);
+          return;
+        }
+        flushLocal();
+      }, delay == null ? 250 : delay);
+    }
   }
   function flushLocal() {
     clearTimeout(localTimer);

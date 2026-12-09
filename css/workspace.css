@@ -356,7 +356,7 @@ body.layout-editing .app .topbar .topbar-center:not(:has(.topbar-item:not(.modul
 .workspace-settings-panel {
   position: absolute; z-index: 30; top: calc(100% + 8px); right: 0; width: 164px;
   display: grid; gap: 2px; padding: 5px; border: 1px solid var(--lg-edge-outer, var(--line)); border-radius: 14px;
-  background: var(--lg-solid, var(--paper)); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  background: var(--lg-solid, var(--paper));
   box-shadow: 0 12px 32px rgba(0, 0, 0, .18);
 }
 .workspace-settings-panel > :is(button, a) {
@@ -1742,8 +1742,6 @@ body:not(.layout-editing) .app .workbench.right-empty > .panel-right {
   border-radius: 16px;
   border: 1px solid var(--lg-edge-outer, var(--line-strong));
   background: var(--lg-solid, var(--paper));
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
   box-shadow: 0 12px 30px -8px rgba(0, 0, 0, .20), inset 0 1px 0 var(--lg-highlight, rgba(255, 255, 255, .55));
   max-width: calc(100% - 24px);
 }

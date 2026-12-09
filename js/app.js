@@ -72,6 +72,7 @@
   let themeTransitionTimer = null;
   let themeTransition = null;
   let queuedUITheme = null;
+  const themeSideEffects = { settings: false, liveDesktop: false, companion: false };
   const MODULE_DEFAULTS = {
     left: ['module-library'],
     right: ['module-srs', 'module-plan'],
@@ -154,15 +155,48 @@
     syncDependentUI();
   }
 
-  function applyUITheme(theme, persist) {
+  function pauseMidThemeTimers() {
+    if (liveDesktopPushTimer) {
+      clearTimeout(liveDesktopPushTimer);
+      liveDesktopPushTimer = 0;
+      themeSideEffects.liveDesktop = true;
+    }
+    if (petContextTimer) {
+      clearTimeout(petContextTimer);
+      petContextTimer = null;
+      themeSideEffects.companion = true;
+    }
+  }
+
+  function flushDeferredThemeSideEffects() {
+    const needSettings = themeSideEffects.settings;
+    const needLive = themeSideEffects.liveDesktop;
+    const needCompanion = themeSideEffects.companion;
+    themeSideEffects.settings = false;
+    themeSideEffects.liveDesktop = false;
+    themeSideEffects.companion = false;
+    if (needSettings && settings) {
+      saveSettings();
+    }
+    if (needLive && lastSel) {
+      scheduleUnifiedLiveDesktop(lastSel, false);
+    }
+    if (needCompanion) {
+      syncCompanionLearningContext();
+    }
+  }
+  window.addEventListener('pagehide', flushDeferredThemeSideEffects, { capture: true });
+
+  function applyUITheme(theme, persist, options) {
+    const deferSideEffects = Boolean(options && options.deferSideEffects);
     const next = UI_THEMES.has(theme) ? theme : 'liquid';
     const root = document.documentElement;
     settings.uiTheme = next;
-    let painted = Promise.resolve();
+    let painted = null;
     if (root.dataset.uiTheme !== next && !root.classList.contains('theme-snapshot')) {
       clearTimeout(themeTransitionTimer);
       root.classList.add('theme-switching');
-      themeTransitionTimer = setTimeout(() => root.classList.remove('theme-switching'), 460);
+      themeTransitionTimer = setTimeout(() => root.classList.remove('theme-switching'), 230);
     }
     root.dataset.uiTheme = next;
     $$('.ui-theme-option').forEach(button => {
@@ -180,17 +214,34 @@
       }
       if (next === 'liquid' || next === 'darkliquid') {
         settings.bgPattern = 'none';
-        renderThemeSwatches();
-        renderPatternPicker();
+        syncThemeSwatchesState();
+        syncPatternPickerState();
       }
-      window.Store.setUITheme(next);
-      saveSettings();
-      painted = refresh(false);
-      // 界面主题同时驱动桌面小词灵；伴侣未运行时保持静默降级。
-      syncCompanionLearningContext();
+      if (deferSideEffects) {
+        try { localStorage.setItem('wp:uiTheme', JSON.stringify(next)); } catch {}
+        themeSideEffects.settings = true;
+        themeSideEffects.liveDesktop = true;
+        themeSideEffects.companion = true;
+      } else {
+        themeSideEffects.settings = false;
+        themeSideEffects.liveDesktop = false;
+        themeSideEffects.companion = false;
+        saveSettings();
+      }
+      if (lastSel) {
+        const page = (lastPaint && lastPaint.page) || 'words';
+        paintSelection(lastSel, page, '#preview-canvas', false, { skipLivePush: deferSideEffects });
+        if (liveActive) paintLive(page || cyclePage);
+      } else {
+        painted = refresh(false);
+      }
+      if (!deferSideEffects) {
+        // 界面主题同时驱动桌面小词灵；伴侣未运行时保持静默降级。
+        syncCompanionLearningContext();
+      }
     }
     document.dispatchEvent(new CustomEvent('wordpaper:ui-theme-change', { detail: { theme: next } }));
-    return painted;
+    return painted || Promise.resolve();
   }
 
   // One composed dissolve includes gradients, glass and the newly painted canvas.
@@ -204,18 +255,29 @@
     const next = queuedUITheme;
     queuedUITheme = null;
     const root = document.documentElement;
-    if (root.dataset.uiTheme === next) return;
-    const settle = () => document.dispatchEvent(new CustomEvent('wordpaper:ui-theme-settled'));
+    if (root.dataset.uiTheme === next) {
+      flushDeferredThemeSideEffects();
+      return;
+    }
+    const settle = () => {
+      flushDeferredThemeSideEffects();
+      document.dispatchEvent(new CustomEvent('wordpaper:ui-theme-settled'));
+    };
     if (!document.startViewTransition || document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       applyUITheme(next, true).then(settle);
       return;
     }
     clearTimeout(themeTransitionTimer);
+    pauseMidThemeTimers();
     root.classList.remove('theme-switching');
     root.classList.add('theme-snapshot');
     try {
-      themeTransition = document.startViewTransition(async () => {
-        await applyUITheme(next, true);
+      themeTransition = document.startViewTransition(() => {
+        if (lastSel) {
+          applyUITheme(next, true, { deferSideEffects: true });
+          return undefined;
+        }
+        return applyUITheme(next, true, { deferSideEffects: true });
       });
     } catch {
       root.classList.remove('theme-snapshot');
@@ -1230,6 +1292,7 @@
       const active = key === settings.theme;
       const b = document.createElement('button');
       b.type = 'button';
+      b.dataset.themeKey = key;
       b.className = 'swatch' + (active ? ' on' : '');
       b.setAttribute('aria-pressed', String(active));
       b.title = t.name;
@@ -1259,6 +1322,27 @@
     });
   }
 
+  function syncThemeSwatchesState() {
+    const box = $('#theme-swatches');
+    if (!box || !box.children.length) {
+      renderThemeSwatches();
+      return;
+    }
+    Array.from(box.children).forEach(b => {
+      const key = b.dataset.themeKey;
+      const active = key === settings.theme;
+      b.classList.toggle('on', active);
+      b.setAttribute('aria-pressed', String(active));
+      if (active) {
+        const t = THEMES[key];
+        const sample = $('#palette-sample');
+        const nameEl = $('#palette-name');
+        if (sample) sample.style.background = b.style.background;
+        if (nameEl && t) nameEl.textContent = t.name;
+      }
+    });
+  }
+
   function renderPatternPicker() {
     const box = $('#pattern-picker');
     const fold = $('#wallpaper-pattern');
@@ -1273,6 +1357,7 @@
       const active = p.id === settings.bgPattern;
       const b = document.createElement('button');
       b.type = 'button';
+      b.dataset.patternId = p.id;
       b.className = 'pattern-chip' + (active ? ' on' : '');
       b.setAttribute('aria-pressed', String(active));
       b.innerHTML = `<span class="pattern-chip-ic" aria-hidden="true">${p.icon}</span><span>${p.name}</span>`;
@@ -1287,6 +1372,24 @@
         commit();
       });
       box.appendChild(b);
+    });
+  }
+
+  function syncPatternPickerState() {
+    const box = $('#pattern-picker');
+    if (!box || !box.children.length) {
+      renderPatternPicker();
+      return;
+    }
+    const activePattern = BG_PATTERNS.find(p => p.id === settings.bgPattern) || BG_PATTERNS[BG_PATTERNS.length - 1];
+    const sample = $('#pattern-sample');
+    const label = $('#pattern-name');
+    if (sample) sample.textContent = activePattern.icon;
+    if (label) label.textContent = activePattern.name;
+    Array.from(box.children).forEach(b => {
+      const active = b.dataset.patternId === settings.bgPattern;
+      b.classList.toggle('on', active);
+      b.setAttribute('aria-pressed', String(active));
     });
   }
 
@@ -2178,7 +2281,7 @@
   }
 
   let lastPaint = null;
-  function paintSelection(sel, page, canvasSel, immediateLive = false) {
+  function paintSelection(sel, page, canvasSel, immediateLive = false, options = null) {
     const opts = renderOptions(sel, page, { hl: dragHl, selectedWordIndex });
     const disp = $(canvasSel);
     const playSwap = canvasSel === '#preview-canvas' && previewSwapPending ? startPreviewSwap(disp) : null;
@@ -2195,7 +2298,9 @@
     window.Render.draw(ctx, Object.assign(opts, { scale: bw / opts.width }));
     wordCells = opts.settings.wordCells || [];
     lastPaint = { sel, page };
-    if (canvasSel === '#preview-canvas') scheduleUnifiedLiveDesktop(sel, immediateLive);
+    if (canvasSel === '#preview-canvas' && !(options && options.skipLivePush)) {
+      scheduleUnifiedLiveDesktop(sel, immediateLive);
+    }
     if (playSwap) playSwap();
   }
 
