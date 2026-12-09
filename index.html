@@ -30,7 +30,7 @@ if (window.GuestWorkspace?.selected()) {
 <link rel="stylesheet" href="css/motion.css?v=20261209a">
 <link rel="stylesheet" href="css/liquid-glass.css?v=20261206b">
 <link rel="stylesheet" href="css/library.css?v=20261206b">
-<link rel="stylesheet" href="css/workspace.css?v=20261209e">
+<link rel="stylesheet" href="css/workspace.css?v=20261209g">
 <link rel="stylesheet" href="css/account-glass.css?v=20261206b">
 </head>
 <body>
@@ -298,7 +298,10 @@ if (window.GuestWorkspace?.selected()) {
           <div id="novel-reader-controls" class="media-deck" hidden>
             <div class="media-deck-head">
               <strong id="novel-active-title">未选择小说</strong>
-              <button id="btn-novel-vocab-hits" class="chip media-vocab-chip" type="button">词书命中 0</button>
+              <div class="media-deck-head-actions">
+                <button id="btn-novel-vocab-hits" class="chip media-vocab-chip" type="button">词书命中 0</button>
+                <button id="btn-novel-notes" class="chip media-notes-chip" type="button">📝 查词笔记 0</button>
+              </div>
             </div>
             <div class="media-pager">
               <button id="btn-novel-prev" class="btn small ghost" type="button">‹ 上一页</button>
@@ -335,12 +338,40 @@ if (window.GuestWorkspace?.selected()) {
               </select>
               <button id="btn-novel-swap-order" class="btn small ghost" type="button" title="互换原文与目标语言上下位置">⇅ 互换</button>
             </div>
+            <div id="novel-vocab-config" class="podcast-vocab-config">
+              <div class="pvc-row pvc-head">
+                <label class="media-inline-check pvc-main-toggle" title="控制主窗口预览与桌面实时壁纸中的「词书实时捕捉」面板显示或隐藏">
+                  <input id="chk-novel-show-vocab" type="checkbox" checked>
+                  <span>显示词书实时捕捉</span>
+                </label>
+                <div class="pvc-pos-group">
+                  <span class="pvc-pos-lbl">位置</span>
+                  <select id="sel-novel-vocab-pos" class="media-rate-select" aria-label="词书实时捕捉位置">
+                    <option value="right" selected>右侧</option>
+                    <option value="left">左侧</option>
+                    <option value="bottom">底部</option>
+                  </select>
+                </div>
+              </div>
+              <div id="novel-vocab-filter-body" class="pvc-body">
+                <div class="pvc-chips" role="group" aria-label="词书生词学习状态筛选">
+                  <label class="pvc-chip"><input type="checkbox" data-novel-vocab-state="learning" checked><span>正在记忆</span></label>
+                  <label class="pvc-chip"><input type="checkbox" data-novel-vocab-state="unlearned" checked><span>未背过</span></label>
+                  <label class="pvc-chip"><input type="checkbox" data-novel-vocab-state="mastered"><span>已记住</span></label>
+                </div>
+                <label class="media-inline-check pvc-basic-toggle" title="词书高于初中时，自动过滤初中基础常见词（如 guy / movie / test / mean 等）">
+                  <input id="chk-novel-exclude-basic" type="checkbox" checked>
+                  <span>过滤初中基础词</span>
+                </label>
+              </div>
+            </div>
             <div class="media-action-row">
               <button id="btn-novel-translate" class="btn small soft" type="button">✨ 翻译本页</button>
               <button id="btn-novel-translate-batch" class="btn small primary" type="button">🚀 一键 AI 预翻译</button>
               <button id="btn-novel-patrick" class="btn small ghost" type="button">⭐ 派大星朗读</button>
             </div>
             <div id="novel-translate-progress" class="media-progress-pill" hidden></div>
+            <div id="novel-page-notes" class="novel-page-notes" hidden></div>
             <div id="novel-live-text" class="media-interactive-text" aria-live="polite"></div>
             <div id="media-lookup-card" class="media-lookup-card" hidden>
               <div class="media-lookup-head">
@@ -352,6 +383,8 @@ if (window.GuestWorkspace?.selected()) {
               <div class="media-action-row">
                 <button id="btn-lookup-speak" class="btn small ghost" type="button">🔊 派大星朗读</button>
                 <button id="btn-lookup-add-srs" class="btn small primary" type="button">+ 加入记忆本</button>
+                <button id="btn-lookup-find-pages" class="btn small ghost" type="button" hidden>📍 找出现页</button>
+                <button id="btn-lookup-add-note" class="btn small soft" type="button" hidden>📝 标注笔记</button>
               </div>
             </div>
           </div>
@@ -1033,6 +1066,60 @@ if (window.GuestWorkspace?.selected()) {
   </div>
 </div>
 
+<!-- ============ 小说查词定位 & 标注笔记弹窗 ============ -->
+<div id="novel-notes-modal" class="modal-overlay" hidden>
+  <div class="modal-card media-modal-card novel-notes-modal-card" role="dialog" aria-modal="true" aria-labelledby="novel-notes-title">
+    <div class="modal-head">
+      <div>
+        <h2 id="novel-notes-title">📖 小说查词定位 &amp; 标注笔记</h2>
+        <p id="novel-notes-subtitle" class="hint"></p>
+      </div>
+      <button id="btn-novel-notes-close" class="modal-close" type="button" title="关闭">✕</button>
+    </div>
+    <div class="novel-notes-tabs" role="tablist">
+      <button id="tab-novel-find-word" class="novel-notes-tab on" type="button" role="tab" aria-selected="true">🔍 按词找页</button>
+      <button id="tab-novel-all-notes" class="novel-notes-tab" type="button" role="tab" aria-selected="false">📝 全部笔记</button>
+    </div>
+    <div id="novel-note-composer" class="novel-note-composer" hidden>
+      <div class="nnc-head">
+        <strong id="novel-note-composer-title">新建标注</strong>
+        <div class="nnc-colors" role="group" aria-label="标注颜色">
+          <button type="button" class="nnc-color-btn on" data-note-color="amber" title="重点（琥珀）"><span class="nnc-dot c-amber"></span>重点</button>
+          <button type="button" class="nnc-color-btn" data-note-color="blue" title="词汇（浅蓝）"><span class="nnc-dot c-blue"></span>词汇</button>
+          <button type="button" class="nnc-color-btn" data-note-color="green" title="句型（翠绿）"><span class="nnc-dot c-green"></span>句型</button>
+          <button type="button" class="nnc-color-btn" data-note-color="pink" title="易错（玫粉）"><span class="nnc-dot c-pink"></span>易错</button>
+        </div>
+      </div>
+      <div class="nnc-row">
+        <input id="inp-note-word" type="text" maxlength="80" placeholder="关联词汇或短语（选填，填后正文自动高亮）">
+      </div>
+      <div id="novel-note-quote" class="nnc-quote" hidden></div>
+      <textarea id="inp-note-body" rows="3" maxlength="2000" placeholder="写下词义、固定搭配或阅读心得…"></textarea>
+      <div class="nnc-actions">
+        <button id="btn-novel-note-save" class="btn small primary" type="button">保存标注</button>
+        <button id="btn-novel-note-cancel" class="btn small ghost" type="button">取消</button>
+      </div>
+    </div>
+    <div id="panel-novel-find-word" class="novel-notes-panel" role="tabpanel">
+      <div class="novel-word-search-bar">
+        <input id="inp-novel-word-search" type="search" placeholder="输入英文或中文词，查找全书出现页面（支持词形变化）…">
+        <button id="btn-novel-word-search" class="btn small primary" type="button">查找页面</button>
+      </div>
+      <div id="novel-quick-words" class="novel-quick-words"></div>
+      <div id="novel-word-search-meta" class="novel-search-meta hint"></div>
+      <div id="novel-word-matches" class="novel-word-matches"></div>
+    </div>
+    <div id="panel-novel-all-notes" class="novel-notes-panel" role="tabpanel" hidden>
+      <div class="novel-notes-toolbar">
+        <input id="inp-notes-filter" type="search" placeholder="筛选词汇或笔记内容…">
+        <button id="btn-novel-notes-new" class="btn small soft" type="button">+ 标注本页</button>
+        <button id="btn-novel-notes-export" class="btn small ghost" type="button">⬇ 导出 Markdown</button>
+      </div>
+      <div id="novel-notes-list" class="novel-notes-list"></div>
+    </div>
+  </div>
+</div>
+
 <!-- ============ 自定义桌宠工坊（参考 Codex 桌宠：形象导入 / 动作组合 / 行为设置） ============ -->
 <div id="pet-studio-modal" class="modal-overlay" hidden>
   <div class="modal-card pet-studio-card" role="dialog" aria-modal="true" aria-labelledby="pet-studio-title">
@@ -1131,14 +1218,14 @@ if (window.GuestWorkspace?.selected()) {
 <script src="js/ocr.js?v=20260810f"></script>
 <script src="js/reminders.js?v=20261206c"></script>
 <script src="js/review.js?v=20261029-policy"></script>
-<script src="js/render.js?v=20261209e"></script>
+<script src="js/render.js?v=20261209g"></script>
 <script src="js/engine.js?v=20261209d"></script>
 <script src="js/patrick-shortcuts.js?v=20261209f"></script>
 <script src="js/pet-shortcut-settings.js?v=20261209f"></script>
 <script src="js/model-settings.js?v=20261208b"></script>
 <script src="js/speech-settings.js?v=20261120b"></script>
 <script src="js/local-google.js?v=20261123-local-google"></script>
-<script src="js/media-channels.js?v=20261209e"></script>
+<script src="js/media-channels.js?v=20261209g"></script>
 <script src="js/pet-studio.js?v=20261206f"></script>
 <script src="js/app.js?v=20261209e"></script>
 <script src="js/support.js?v=20260814a"></script>

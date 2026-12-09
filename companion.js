@@ -5744,9 +5744,31 @@ function turnNovelDirect(dir) {
     const translatedParagraphs = (page.translations && Array.isArray(page.translations[targetLang]))
       ? page.translations[targetLang]
       : [];
-    const vocabMatches = (doc.vocabMatch && Array.isArray(doc.vocabMatch.matches) && doc.vocabMatch.matches.length)
-      ? doc.vocabMatch.matches
-      : ((prev && Array.isArray(prev.vocabMatches)) ? prev.vocabMatches : []);
+    const sameNovelPrev = Boolean(prev && (!prev.id || String(prev.id) === String(doc.id)));
+    const keepFilteredPrevVocab = sameNovelPrev
+      && Array.isArray(prev.vocabMatches)
+      && (prev.vocabMatches.length > 0 || Boolean(prev.vocabFilterLabel || podcastLiveState.vocabFilterLabel));
+    const vocabMatches = keepFilteredPrevVocab
+      ? prev.vocabMatches
+      : ((doc.vocabMatch && Array.isArray(doc.vocabMatch.matches) && doc.vocabMatch.matches.length)
+        ? doc.vocabMatch.matches
+        : ((sameNovelPrev && Array.isArray(prev.vocabMatches)) ? prev.vocabMatches : []));
+    const showVocabPanel = (prev && typeof prev.showVocabPanel === 'boolean')
+      ? prev.showVocabPanel
+      : (podcastLiveState.showVocabPanel !== false);
+    const rawPrevPos = (prev && prev.vocabPanelPosition) ? String(prev.vocabPanelPosition).trim() : '';
+    const vocabPanelPosition = ['right', 'left', 'bottom'].includes(rawPrevPos)
+      ? rawPrevPos
+      : (podcastLiveState.vocabPanelPosition || 'right');
+    const vocabFilterLabel = (prev && prev.vocabFilterLabel !== undefined)
+      ? String(prev.vocabFilterLabel || '').slice(0, 64)
+      : String(podcastLiveState.vocabFilterLabel || '');
+    const vocabLibraryLabel = (prev && prev.vocabLibraryLabel)
+      ? String(prev.vocabLibraryLabel)
+      : (podcastLiveState.vocabLibraryLabel || '词书');
+    const pageNotes = Array.isArray(result.pageNotes)
+      ? result.pageNotes
+      : (Array.isArray(doc.notes) ? doc.notes.filter(nt => nt && Number(nt.pageIndex) === updatedPageIndex) : []);
 
     podcastLiveState.active = true;
     podcastLiveState.channel = 'novel';
@@ -5762,6 +5784,11 @@ function turnNovelDirect(dir) {
       targetLang,
       bilingualOrder,
       vocabMatches,
+      vocabLibraryLabel,
+      showVocabPanel,
+      vocabPanelPosition,
+      vocabFilterLabel,
+      pageNotes,
     };
     podcastLiveState.contentVer += 1;
     broadcastLiveEvent('live', {
@@ -5770,6 +5797,9 @@ function turnNovelDirect(dir) {
       canvasVer: podcastLiveState.canvasVer || 0,
       canvasContentVer: liveCanvasFrame.contentVer || 0,
       bilingualOrder,
+      showVocabPanel,
+      vocabPanelPosition,
+      vocabFilterLabel,
       translating: Boolean(podcastLiveState.translating),
       translateStatus: String(podcastLiveState.translateStatus || ''),
     });
@@ -9680,20 +9710,70 @@ const server = http.createServer((req, res) => {
       }
       if (payload.novelData !== undefined) {
         if (payload.novelData && typeof payload.novelData === 'object') {
-          const ndOrder = payload.novelData.bilingualOrder !== undefined
-            ? payload.novelData.bilingualOrder
+          const nd = payload.novelData;
+          const ndOrder = nd.bilingualOrder !== undefined
+            ? nd.bilingualOrder
             : podcastLiveState.bilingualOrder;
-          podcastLiveState.novelData = Object.assign({}, payload.novelData, {
+          const ndShowVocab = nd.showVocabPanel !== undefined
+            ? Boolean(nd.showVocabPanel)
+            : (podcastLiveState.showVocabPanel !== false);
+          const rawNdPos = nd.vocabPanelPosition !== undefined ? String(nd.vocabPanelPosition || '').trim() : '';
+          const ndVocabPos = ['right', 'left', 'bottom'].includes(rawNdPos)
+            ? rawNdPos
+            : (podcastLiveState.vocabPanelPosition || 'right');
+          const ndFilterLabel = nd.vocabFilterLabel !== undefined
+            ? String(nd.vocabFilterLabel || '').slice(0, 64)
+            : String(podcastLiveState.vocabFilterLabel || '');
+          const ndLibLabel = nd.vocabLibraryLabel !== undefined
+            ? String(nd.vocabLibraryLabel || '词书')
+            : (podcastLiveState.vocabLibraryLabel || '词书');
+          const ndPageNotes = Array.isArray(nd.pageNotes) ? nd.pageNotes : [];
+          if (payload.showVocabPanel === undefined && nd.showVocabPanel !== undefined) {
+            podcastLiveState.showVocabPanel = ndShowVocab;
+          }
+          if (payload.vocabPanelPosition === undefined && ['right', 'left', 'bottom'].includes(rawNdPos)) {
+            podcastLiveState.vocabPanelPosition = ndVocabPos;
+          }
+          if (payload.vocabFilterLabel === undefined && nd.vocabFilterLabel !== undefined) {
+            podcastLiveState.vocabFilterLabel = ndFilterLabel;
+          }
+          if (payload.vocabLibraryLabel === undefined && nd.vocabLibraryLabel !== undefined) {
+            podcastLiveState.vocabLibraryLabel = ndLibLabel;
+          }
+          podcastLiveState.novelData = Object.assign({}, nd, {
             bilingualOrder: ndOrder === 'target-top' ? 'target-top' : 'original-top',
+            showVocabPanel: ndShowVocab,
+            vocabPanelPosition: ndVocabPos,
+            vocabFilterLabel: ndFilterLabel,
+            vocabLibraryLabel: ndLibLabel,
+            pageNotes: ndPageNotes,
           });
         } else {
           podcastLiveState.novelData = payload.novelData;
         }
         podcastLiveState.contentVer += 1;
-      } else if (payload.bilingualOrder !== undefined && podcastLiveState.novelData && typeof podcastLiveState.novelData === 'object') {
-        const nextOrder = podcastLiveState.bilingualOrder || 'original-top';
-        if (podcastLiveState.novelData.bilingualOrder !== nextOrder) {
-          podcastLiveState.novelData = Object.assign({}, podcastLiveState.novelData, { bilingualOrder: nextOrder });
+      } else if (podcastLiveState.novelData && typeof podcastLiveState.novelData === 'object') {
+        const curNd = podcastLiveState.novelData;
+        const ndPatch = {};
+        let ndChanged = false;
+        if (payload.bilingualOrder !== undefined) {
+          const nextOrder = podcastLiveState.bilingualOrder || 'original-top';
+          if (curNd.bilingualOrder !== nextOrder) { ndPatch.bilingualOrder = nextOrder; ndChanged = true; }
+        }
+        if (payload.showVocabPanel !== undefined && curNd.showVocabPanel !== podcastLiveState.showVocabPanel) {
+          ndPatch.showVocabPanel = podcastLiveState.showVocabPanel; ndChanged = true;
+        }
+        if (payload.vocabPanelPosition !== undefined && curNd.vocabPanelPosition !== podcastLiveState.vocabPanelPosition) {
+          ndPatch.vocabPanelPosition = podcastLiveState.vocabPanelPosition; ndChanged = true;
+        }
+        if (payload.vocabFilterLabel !== undefined && curNd.vocabFilterLabel !== podcastLiveState.vocabFilterLabel) {
+          ndPatch.vocabFilterLabel = podcastLiveState.vocabFilterLabel; ndChanged = true;
+        }
+        if (payload.vocabLibraryLabel !== undefined && curNd.vocabLibraryLabel !== podcastLiveState.vocabLibraryLabel) {
+          ndPatch.vocabLibraryLabel = podcastLiveState.vocabLibraryLabel; ndChanged = true;
+        }
+        if (ndChanged) {
+          podcastLiveState.novelData = Object.assign({}, curNd, ndPatch);
           podcastLiveState.contentVer += 1;
         }
       }

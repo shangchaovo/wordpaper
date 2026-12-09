@@ -2091,6 +2091,449 @@ async function testV277BilingualOrderNovelPagingAndPatrick() {
   }
 }
 
+
+async function testV279NovelVocabCaptureAndWordNotes() {
+  const http = require('http');
+  const vm = require('vm');
+  const net = require('net');
+  const { spawn } = require('child_process');
+  const Render = require('../js/render');
+  const { createMediaRoutes } = require('../lib/media/media-routes');
+
+  const freePort = () => new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+    s.on('error', reject);
+  });
+
+  const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-v279-'));
+  let routeSrv = null;
+  let compChild = null;
+  try {
+    const store = novelStoreMod.createNovelStore(tmpData);
+    const content = [
+      'Chapter 1',
+      'She refused to deviate from her conviction even when the storm grew fierce. '.repeat(14),
+      '',
+      'Chapter 2',
+      'They deviated slightly near the harbor and spoke of 命运 and a turning point. '.repeat(14),
+      '',
+      'Chapter 3',
+      'By deviating carefully, the crew preserved their resilience and ephemeral calm. '.repeat(14),
+    ].join('\n');
+    const doc = store.importNovel({
+      title: 'Chronicles of Resilience',
+      content,
+      format: 'txt',
+      targetLang: 'zh',
+      vocabLibrary: 'ielts',
+    });
+    assert.ok(doc.pages.length >= 3, `expected >= 3 pages, got ${doc.pages.length}`);
+    // Seed a translation containing an English/Chinese match on page 2
+    const loaded = store.get(doc.id);
+    loaded.pages[2].translations.zh = ['船员谨慎地偏离航线，守住了韧性与脆弱的平静，迎来了新的命运。'];
+    store.save(loaded);
+
+    // ---- 1 & 2. novel-store findWordPages + notes CRUD + HTTP routes + CSRF + rematch preservation ----
+    let csrfAllowed = true;
+    const handleMedia = createMediaRoutes({
+      dataDir: tmpData,
+      storage: null,
+      upstream: null,
+      mirroring: () => false,
+      mode: 'local',
+      isSameMachineRequest: () => true,
+      requestSession: () => ({ user: { id: 'u1', username: 'tester' } }),
+      requireCsrf: (req, res) => {
+        if (!csrfAllowed) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'invalid csrf' }));
+          return false;
+        }
+        return true;
+      },
+      readBody: (req) => new Promise((resolve) => {
+        const chunks = [];
+        req.on('data', c => chunks.push(c));
+        req.on('end', () => resolve(Buffer.concat(chunks)));
+      }),
+      json: (res, code, obj) => {
+        res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(obj));
+      },
+    });
+    routeSrv = http.createServer(async (req, res) => {
+      const u = new URL(req.url, 'http://127.0.0.1');
+      const handled = await handleMedia(req, res, u.pathname);
+      if (!handled && !res.headersSent) { res.writeHead(404); res.end('not found'); }
+    });
+    await new Promise(r => routeSrv.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${routeSrv.address().port}`;
+
+    // Blank query -> 400
+    const rBlank = await fetch(`${base}/api/media/novels/${doc.id}/find-word?q=%20%20`);
+    assert.strictEqual(rBlank.status, 400);
+
+    // Inflected English reverse search (`deviate` matches `deviate`, `deviated`, `deviating`)
+    const rDev = await fetch(`${base}/api/media/novels/${doc.id}/find-word?q=deviate`).then(r => r.json());
+    assert.strictEqual(rDev.ok, true);
+    assert.ok(rDev.totalPagesMatched >= 3, `expected >= 3 pages matched for deviate, got ${rDev.totalPagesMatched}`);
+    assert.ok(rDev.totalOccurrences >= 3);
+    assert.ok(rDev.matches.every(m => m.snippet.length <= 140), 'all snippets must be <= 140 chars');
+    assert.ok(rDev.matches.some(m => /deviated/i.test(m.matchedText)), 'inflection deviated must be matched');
+    assert.ok(rDev.matches.some(m => /deviating/i.test(m.matchedText)), 'inflection deviating must be matched');
+
+    // CJK search across both original & translation + multi-word phrase search
+    const rCjk = await fetch(`${base}/api/media/novels/${doc.id}/find-word?q=${encodeURIComponent('命运')}`).then(r => r.json());
+    assert.strictEqual(rCjk.ok, true);
+    assert.ok(rCjk.matches.some(m => m.source === 'original'), 'CJK original match expected');
+    assert.ok(rCjk.matches.some(m => m.source === 'translation'), 'CJK translation match expected');
+
+    const rPhrase = await fetch(`${base}/api/media/novels/${doc.id}/find-word?q=${encodeURIComponent('turning point')}`).then(r => r.json());
+    assert.strictEqual(rPhrase.ok, true);
+    assert.ok(rPhrase.totalPagesMatched >= 1);
+
+    // CSRF rejection on POST /notes
+    csrfAllowed = false;
+    const rCsrf = await fetch(`${base}/api/media/novels/${doc.id}/notes`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ word: 'deviate', pageIndex: 1, note: 'blocked' }),
+    });
+    assert.strictEqual(rCsrf.status, 403);
+    csrfAllowed = true;
+
+    // Empty word + empty note -> 400
+    const rEmptyNote = await fetch(`${base}/api/media/novels/${doc.id}/notes`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ word: '', note: '' }),
+    });
+    assert.strictEqual(rEmptyNote.status, 400);
+
+    // Create note on Page 1 while active pageIndex is still 0 (must NOT pollute Page 0's pageNotes!)
+    const rAdd1 = await fetch(`${base}/api/media/novels/${doc.id}/notes`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ word: 'deviate', pageIndex: 1, note: 'v. 偏离；常与 from 搭配', color: 'blue' }),
+    }).then(r => r.json());
+    assert.strictEqual(rAdd1.ok, true);
+    assert.strictEqual(rAdd1.note.color, 'blue');
+    assert.strictEqual(rAdd1.note.pageIndex, 1);
+    assert.ok(rAdd1.note.quote.length > 0 && rAdd1.note.quote.length <= 180, 'auto-extracted quote must be populated');
+    assert.strictEqual(rAdd1.novel.notesCount, 1);
+    assert.strictEqual(rAdd1.pageNotes.length, 0, 'active pageIndex=0 pageNotes must remain empty when annotating page 1');
+
+    // Create note on Page 0 with invalid color -> defaults to amber
+    const rAdd0 = await fetch(`${base}/api/media/novels/${doc.id}/notes`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ word: 'conviction', pageIndex: 0, note: 'n. 信念', color: 'neon-invalid' }),
+    }).then(r => r.json());
+    assert.strictEqual(rAdd0.ok, true);
+    assert.strictEqual(rAdd0.note.color, 'amber');
+    assert.strictEqual(rAdd0.novel.notesCount, 2);
+    assert.strictEqual(rAdd0.pageNotes.length, 1);
+
+    // findWordPages reflects wordNoteCount / noteCount on Page 1
+    const rDevAfter = await fetch(`${base}/api/media/novels/${doc.id}/find-word?q=deviate`).then(r => r.json());
+    const p1Match = rDevAfter.matches.find(m => m.pageIndex === 1);
+    assert.ok(p1Match && p1Match.noteCount === 1 && p1Match.wordNoteCount === 1, 'findWordPages must report noteCount=1 on page 1');
+
+    // PATCH note color & body
+    const rPatch = await fetch(`${base}/api/media/novels/${doc.id}/notes/${rAdd1.note.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ color: 'pink', note: 'v. 偏离正轨（易错拼写）' }),
+    }).then(r => r.json());
+    assert.strictEqual(rPatch.ok, true);
+    assert.strictEqual(rPatch.note.color, 'pink');
+    assert.strictEqual(rPatch.note.note, 'v. 偏离正轨（易错拼写）');
+
+    // Reload from fresh store instance: persistence + turnPage returns pageNotes + rematch preserves notes
+    const freshStore = novelStoreMod.createNovelStore(tmpData);
+    assert.strictEqual(freshStore.listNotes(doc.id).length, 2);
+    const turned = freshStore.turnPage(doc.id, 1);
+    assert.strictEqual(turned.novel.pageIndex, 1);
+    assert.strictEqual(turned.pageNotes.length, 1);
+    assert.strictEqual(turned.pageNotes[0].word, 'deviate');
+    assert.strictEqual(turned.pageNotes[0].color, 'pink');
+
+    freshStore.rematchVocabPages(doc.id, [1], 'ielts', []);
+    assert.strictEqual(freshStore.listNotes(doc.id).length, 2, 'rematchVocabPages must preserve notes');
+    freshStore.rematchVocab(doc.id, 'ielts', []);
+    assert.strictEqual(freshStore.listNotes(doc.id).length, 2, 'rematchVocab must preserve notes');
+
+    // DELETE note on Page 0
+    const rDel = await fetch(`${base}/api/media/novels/${doc.id}/notes/${rAdd0.note.id}`, { method: 'DELETE' }).then(r => r.json());
+    assert.strictEqual(rDel.ok, true);
+    assert.strictEqual(rDel.novel.notesCount, 1);
+    assert.strictEqual(rDel.notes.length, 1);
+
+    // ---- 3. Render.draw novel mode: showVocabPanel=false, right, left, bottom, vocabFilterLabel, 4-color pageNotes ----
+    {
+      function makeSpy() {
+        const texts = [];
+        const fillRects = [];
+        let nanSeen = false;
+        const chk = (...vals) => { for (const v of vals) if (typeof v === 'number' && !Number.isFinite(v)) nanSeen = true; };
+        const ctx = {
+          font: '20px sans-serif', fillStyle: '#000', strokeStyle: '#000',
+          lineWidth: 1, globalAlpha: 1, textAlign: 'left', textBaseline: 'top',
+          shadowColor: '', shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0,
+          save() {}, restore() {}, beginPath() {}, closePath() {},
+          moveTo(x, y) { chk(x, y); }, lineTo(x, y) { chk(x, y); },
+          quadraticCurveTo() {}, bezierCurveTo() {}, arc() {}, arcTo() {}, rect() {}, roundRect() {},
+          setLineDash() {}, translate() {}, scale() {}, rotate() {},
+          clip() {}, fill() {}, stroke() {},
+          fillRect(x, y, w, h) { chk(x, y, w, h); fillRects.push(this.fillStyle); }, strokeRect() {}, clearRect() {},
+          measureText(t) { return { width: String(t || '').length * 10 }; },
+          fillText(t, x, y) { chk(x, y); texts.push({ text: String(t || ''), x, y }); },
+          createLinearGradient() { return { addColorStop() {} }; },
+          createRadialGradient() { return { addColorStop() {} }; },
+          drawImage() {},
+        };
+        return { ctx, texts, fillRects, hasNaN: () => nanSeen };
+      }
+      const theme = { bg: '#f7f8fa', bg2: '#eef1f6', ink: '#141923', sub: '#5c6677', accent: '#2b6cb0', line: '#d8dee9', card: '#ffffff' };
+      const baseSettings = { fontScale: 1, bgPattern: 'none', overlayPos: { x: 0, y: 0 }, podcastPrefs: { bilingualOrder: 'original-top', showVocabPanel: true, vocabPanelPosition: 'right' } };
+      const sampleVocab = [
+        { word: 'deviate', phonetic: '/ˈdiːvieɪt/', meaning: 'v. 偏离', forms: ['deviate', 'deviated'] },
+        { word: 'resilience', phonetic: '/rɪˈzɪliəns/', meaning: 'n. 韧性', forms: ['resilience'] },
+      ];
+      const sampleNotes = [
+        { id: 'n1', word: 'deviate', wordKey: 'deviate', pageIndex: 1, note: '偏离重点', color: 'amber' },
+        { id: 'n2', word: 'resilience', wordKey: 'resilience', pageIndex: 1, note: '高频雅思词', color: 'blue' },
+        { id: 'n3', word: 'harbor', wordKey: 'harbor', pageIndex: 1, note: '海港', color: 'green' },
+        { id: 'n4', word: 'ephemeral', wordKey: 'ephemeral', pageIndex: 1, note: '短暂的', color: 'pink' },
+      ];
+      const baseNovel = {
+        title: 'Chronicles', chapterTitle: 'Ch 2', pageIndex: 1, totalPages: 3,
+        displayMode: 'original', targetLang: 'zh', bilingualOrder: 'original-top',
+        paragraphs: ['They deviated near the harbor with resilience and ephemeral calm.'],
+        translatedParagraphs: [],
+        vocabLibraryLabel: '雅思',
+        vocabFilterLabel: '正在记忆 · 过滤基础词',
+        vocabMatches: sampleVocab,
+        pageNotes: sampleNotes,
+      };
+
+      // right
+      const spyR = makeSpy();
+      Render.draw(spyR.ctx, { page: 'novel', width: 1920, height: 1080, theme, settings: baseSettings, novel: Object.assign({}, baseNovel, { showVocabPanel: true, vocabPanelPosition: 'right' }) });
+      assert.strictEqual(spyR.hasNaN(), false);
+      const rHead = spyR.texts.find(t => t.text.includes('词书实时捕捉'));
+      assert.ok(rHead && rHead.x > 1920 * 0.55, `novel right vocab panel expected on right half, got x=${rHead && rHead.x}`);
+      assert.ok(spyR.texts.some(t => t.text.includes('正在记忆')), 'vocabFilterLabel must render in novel panel');
+      assert.ok(spyR.texts.some(t => t.text.includes('本页标注') && t.text.includes('4')), 'pageNotes footer summary must render');
+      assert.ok(spyR.fillRects.includes('#f59e0b') && spyR.fillRects.includes('#3b82f6') && spyR.fillRects.includes('#10b981') && spyR.fillRects.includes('#ec4899'), 'all 4 note highlight colors must render underlines');
+
+      // left
+      const spyL = makeSpy();
+      Render.draw(spyL.ctx, { page: 'novel', width: 1920, height: 1080, theme, settings: baseSettings, novel: Object.assign({}, baseNovel, { showVocabPanel: true, vocabPanelPosition: 'left' }) });
+      assert.strictEqual(spyL.hasNaN(), false);
+      const lHead = spyL.texts.find(t => t.text.includes('词书实时捕捉'));
+      assert.ok(lHead && lHead.x < 1920 * 0.35, `novel left vocab panel expected on left half, got x=${lHead && lHead.x}`);
+
+      // bottom
+      const spyB = makeSpy();
+      Render.draw(spyB.ctx, { page: 'novel', width: 1920, height: 1080, theme, settings: baseSettings, novel: Object.assign({}, baseNovel, { showVocabPanel: true, vocabPanelPosition: 'bottom' }) });
+      assert.strictEqual(spyB.hasNaN(), false);
+      const bHead = spyB.texts.find(t => t.text.includes('词书实时捕捉'));
+      assert.ok(bHead && bHead.y > 1080 * 0.55, `novel bottom vocab strip expected in lower half, got y=${bHead && bHead.y}`);
+
+      // showVocabPanel = false
+      const spyOff = makeSpy();
+      Render.draw(spyOff.ctx, { page: 'novel', width: 1920, height: 1080, theme, settings: baseSettings, novel: Object.assign({}, baseNovel, { showVocabPanel: false }) });
+      assert.strictEqual(spyOff.hasNaN(), false);
+      assert.strictEqual(spyOff.texts.some(t => t.text.includes('词书实时捕捉')), false, 'hidden novel vocab panel must not render');
+    }
+
+    // ---- 4. companion.js novel vocab preservation + disk pageNotes on browser-less turn + SSE ----
+    // Reset disk novel back to pageIndex=0 (note on page 1 is pink `deviate`)
+    const resetDoc = store.get(doc.id);
+    resetDoc.pageIndex = 0;
+    store.save(resetDoc);
+
+    const compPort = await freePort();
+    const compBase = `http://127.0.0.1:${compPort}`;
+    compChild = spawn(process.execPath, [path.join(__dirname, '..', 'companion.js')], {
+      cwd: path.join(__dirname, '..'),
+      stdio: 'ignore',
+      env: Object.assign({}, process.env, {
+        WORDPAPER_TEST_MODE: '1',
+        WORDPAPER_PORT: String(compPort),
+        WORDPAPER_DATA_DIR: tmpData,
+        WORDPAPER_COMPANION_DATA_DIR: tmpData,
+        WORDPAPER_STATE_PATH: path.join(tmpData, 'state.json'),
+        WORDPAPER_CONFIG_PATH: path.join(tmpData, 'config.json'),
+        WORDPAPER_CUSTOM_WORDS_PATH: path.join(tmpData, 'custom-words.json'),
+      }),
+    });
+    let compReady = false;
+    for (let i = 0; i < 60; i++) {
+      try { const r = await fetch(`${compBase}/status.json`); if (r.ok) { compReady = true; break; } } catch {}
+      await new Promise(r => setTimeout(r, 120));
+    }
+    assert.strictEqual(compReady, true, 'v2.7.9 companion server failed to start');
+
+    const filteredOnly = [{ word: 'deviate', phonetic: '/ˈdiːvieɪt/', meaning: 'v. 偏离', forms: ['deviate', 'deviated'] }];
+    await fetch(`${compBase}/desktop-live-podcast.php`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        active: true, channel: 'novel', desktopWallpaper: true,
+        novelData: {
+          id: doc.id, title: doc.title, chapterTitle: 'Ch 1', pageIndex: 0, totalPages: doc.pages.length,
+          paragraphs: doc.pages[0].paragraphs, translatedParagraphs: [], displayMode: 'original',
+          vocabMatches: filteredOnly, vocabLibraryLabel: '雅思',
+          showVocabPanel: true, vocabPanelPosition: 'left', vocabFilterLabel: '正在记忆 · 过滤基础词',
+          pageNotes: [],
+        },
+      }),
+    }).then(r => r.json());
+
+    const sseEvents = [];
+    const sseReq = http.get(`${compBase}/desktop-live-events`, (res) => {
+      let buf = '';
+      res.on('data', (chunk) => {
+        buf += chunk.toString('utf8');
+        let sep;
+        while ((sep = buf.indexOf('\n\n')) >= 0) {
+          const block = buf.slice(0, sep); buf = buf.slice(sep + 2);
+          const evLine = block.split('\n').find(l => l.startsWith('event:'));
+          const dataLine = block.split('\n').find(l => l.startsWith('data:'));
+          if (evLine && dataLine) {
+            try { sseEvents.push({ event: evLine.slice(6).trim(), data: JSON.parse(dataLine.slice(5).trim()) }); } catch {}
+          }
+        }
+      });
+    });
+    await new Promise(r => setTimeout(r, 120));
+
+    // Browser-less desktop page turn to Page 1
+    const turnResp = await fetch(`${compBase}/pet-novel-page.php?dir=1`, { method: 'POST' }).then(r => r.json());
+    assert.strictEqual(turnResp.ok, true);
+    assert.strictEqual(turnResp.pageIndex, 1);
+    await new Promise(r => setTimeout(r, 80));
+    sseReq.destroy();
+
+    const liveJson = await fetch(`${compBase}/desktop-live-podcast.json?ver=0&cver=0`).then(r => r.json());
+    assert.strictEqual(liveJson.novelData.pageIndex, 1);
+    assert.strictEqual(liveJson.novelData.vocabMatches.length, 1, 'browser-less turn must preserve user filtered vocabMatches');
+    assert.strictEqual(liveJson.novelData.vocabMatches[0].word, 'deviate');
+    assert.strictEqual(liveJson.novelData.showVocabPanel, true);
+    assert.strictEqual(liveJson.novelData.vocabPanelPosition, 'left');
+    assert.strictEqual(liveJson.novelData.vocabFilterLabel, '正在记忆 · 过滤基础词');
+    assert.strictEqual(liveJson.novelData.pageNotes.length, 1, 'browser-less turn must load Page 1 disk pageNotes');
+    assert.strictEqual(liveJson.novelData.pageNotes[0].color, 'pink');
+    assert.ok(sseEvents.some(e => e.event === 'live' && e.data.showVocabPanel === true && e.data.vocabPanelPosition === 'left' && e.data.vocabFilterLabel === '正在记忆 · 过滤基础词'), 'SSE live must carry novel vocab panel prefs');
+
+    // ---- 5. desktop-live-wallpaper.html VM: #nov-main-grid pos-right/left/bottom/no-vocab, filter tag, .note-hl & #nov-page-notes ----
+    {
+      const html = fs.readFileSync(path.join(__dirname, '..', 'desktop-live-wallpaper.html'), 'utf8');
+      const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(scriptMatch);
+      new vm.Script(scriptMatch[1]);
+      const els = new Map();
+      function makeEl(id) {
+        const classes = new Set();
+        let inner = '';
+        const el = {
+          id, hidden: false, textContent: '',
+          style: { setProperty() {}, backgroundImage: '', opacity: '', width: '' },
+          dataset: {}, offsetWidth: 100, src: '', complete: true, naturalWidth: 10,
+          get innerHTML() { return inner; },
+          set innerHTML(v) { inner = String(v || ''); },
+          classList: {
+            add(...cs) { cs.forEach(c => classes.add(c)); },
+            remove(...cs) { cs.forEach(c => classes.delete(c)); },
+            toggle(c, v) { if (v === undefined) { if (classes.has(c)) classes.delete(c); else classes.add(c); } else if (v) classes.add(c); else classes.delete(c); },
+            contains(c) { return classes.has(c); },
+          },
+          querySelectorAll: () => [], querySelector: () => null,
+          addEventListener() {}, removeAttribute() {}, setAttribute() {},
+        };
+        els.set(id, el);
+        return el;
+      }
+      [
+        'view-podcast', 'view-novel', 'view-words', 'view-canvas', 'canvas-frame-a', 'canvas-frame-b',
+        'canvas-img-a', 'canvas-img-b', 'nov-main-grid', 'nov-vocab-panel', 'nov-vocab-list',
+        'nov-vocab-badge', 'nov-vocab-filter-tag', 'nov-page-notes', 'nov-card', 'nov-book-title',
+        'nov-chapter', 'nov-page-meta', 'nov-progress-fill', 'nov-translate-pill', 'pod-translate-pill',
+        'bg-layer', 'bg-photo', 'bg-pattern', 'bg-scrim',
+      ].forEach(makeEl);
+
+      const sseHandlers = {};
+      let payload = {
+        ok: true, ownerPid: '555', active: true, channel: 'novel',
+        contentVer: 1, canvasVer: 0, canvasContentVer: 0,
+        vocabLibraryLabel: '雅思', showVocabPanel: true, vocabPanelPosition: 'right',
+        vocabFilterLabel: '正在记忆 · 过滤基础词',
+        novelData: {
+          id: 'nov1', title: 'Chronicles', chapterTitle: 'Ch 2', pageIndex: 1, totalPages: 3,
+          displayMode: 'original', targetLang: 'zh', bilingualOrder: 'original-top',
+          paragraphs: ['They deviated near the harbor and spoke of 命运.'],
+          translatedParagraphs: [],
+          vocabLibraryLabel: '雅思', showVocabPanel: true, vocabPanelPosition: 'right',
+          vocabFilterLabel: '正在记忆 · 过滤基础词',
+          vocabMatches: [
+            { word: 'deviate', phonetic: '/ˈdiːvieɪt/', meaning: 'v. 偏离', forms: ['deviate', 'deviated'] },
+            { word: 'resilience', phonetic: '/rɪˈzɪliəns/', meaning: 'n. 韧性', forms: ['resilience'] },
+          ],
+          pageNotes: [
+            { id: 'n1', word: 'deviate', wordKey: 'deviate', pageIndex: 1, note: '偏离正轨', color: 'pink' },
+            { id: 'n2', word: '命运', wordKey: '命运', pageIndex: 1, note: '核心意象', color: 'blue' },
+          ],
+        },
+      };
+      const sandbox = {
+        console, Date, Math, JSON, Object, Array, Set, Map, String, Number, Boolean, RegExp, Promise,
+        URL, URLSearchParams, encodeURIComponent, decodeURIComponent,
+        setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 1, clearInterval: () => {},
+        requestAnimationFrame: (fn) => fn(),
+        fetch: async () => ({ ok: true, json: async () => payload }),
+        EventSource: function MockES() { this.addEventListener = (n, fn) => { sseHandlers[n] = fn; }; this.close = () => {}; },
+        location: { search: '', origin: 'http://127.0.0.1:17321' },
+        document: {
+          documentElement: { style: { setProperty() {} } },
+          body: makeEl('body'),
+          querySelector: (sel) => (sel && sel.startsWith('#') ? (els.get(sel.slice(1)) || makeEl(sel.slice(1))) : null),
+          querySelectorAll: () => [], addEventListener() {},
+        },
+        window: null,
+      };
+      sandbox.window = sandbox;
+      const instrumented = scriptMatch[1].replace(/\}\)\(\);\s*$/, 'window.__testPoll = pollState;\n})();');
+      vm.runInNewContext(instrumented, sandbox, { filename: 'desktop-live-wallpaper.html' });
+      await new Promise(r => setTimeout(r, 20));
+      await sandbox.__testPoll();
+
+      // pos-right + filter tag + .note-hl (inflected deviated + CJK 命运) + #nov-page-notes
+      assert.strictEqual(els.get('nov-main-grid').classList.contains('pos-right'), true);
+      assert.strictEqual(els.get('nov-main-grid').classList.contains('no-vocab'), false);
+      assert.strictEqual(els.get('nov-vocab-panel').hidden, false);
+      assert.strictEqual(els.get('nov-vocab-filter-tag').hidden, false);
+      assert.strictEqual(els.get('nov-vocab-filter-tag').textContent, '正在记忆 · 过滤基础词');
+      assert.ok(els.get('nov-card').innerHTML.includes('note-hl note-pink'), 'inflected deviated must render note-pink highlight');
+      assert.ok(els.get('nov-card').innerHTML.includes('note-hl note-blue'), 'CJK 命运 must render note-blue highlight');
+      assert.strictEqual(els.get('nov-page-notes').hidden, false);
+      assert.ok(els.get('nov-page-notes').innerHTML.includes('偏离正轨'));
+
+      // SSE live switches pos-left -> pos-bottom -> showVocabPanel=false (no-vocab)
+      sseHandlers.live({ data: JSON.stringify({ channel: 'novel', showVocabPanel: true, vocabPanelPosition: 'left', vocabFilterLabel: '未背过' }) });
+      assert.strictEqual(els.get('nov-main-grid').classList.contains('pos-left'), true);
+      assert.strictEqual(els.get('nov-vocab-filter-tag').textContent, '未背过');
+
+      sseHandlers.live({ data: JSON.stringify({ channel: 'novel', showVocabPanel: true, vocabPanelPosition: 'bottom' }) });
+      assert.strictEqual(els.get('nov-main-grid').classList.contains('pos-bottom'), true);
+
+      sseHandlers.live({ data: JSON.stringify({ channel: 'novel', showVocabPanel: false }) });
+      assert.strictEqual(els.get('nov-vocab-panel').hidden, true);
+      assert.strictEqual(els.get('nov-main-grid').classList.contains('no-vocab'), true);
+    }
+  } finally {
+    if (compChild) { try { compChild.kill('SIGTERM'); } catch {} await new Promise(r => setTimeout(r, 150)); }
+    if (routeSrv) await new Promise(r => routeSrv.close(r));
+    fs.rmSync(tmpData, { recursive: true, force: true });
+  }
+}
+
 (async () => {
   testVocabMatcher();
   testBasicWordFilterAndVocabMatcher();
@@ -2106,6 +2549,7 @@ async function testV277BilingualOrderNovelPagingAndPatrick() {
   await testCompanionAndLiveWallpaperIntegration();
   await testApplePodcastsSeamlessTakeover();
   await testV277BilingualOrderNovelPagingAndPatrick();
+  await testV279NovelVocabCaptureAndWordNotes();
   console.log('✓ test_media_channels passed');
 })().catch((err) => {
   console.error(err);

@@ -3,6 +3,18 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.9] - 2026-12-09
+
+### 小说模式 1:1「词书实时捕捉」面板 & 全书「按词找页 / 标注笔记」闭环
+
+- **小说模式 1:1 复刻播客「词书实时捕捉」全链路控件与桌面联动（`index.html` / `js/media-channels.js` / `js/render.js` / `companion.js` / `desktop-live-wallpaper.html`）**：
+  - 在小说控制栏新增与播客完全一致的 `#novel-vocab-config`（显示/隐藏、位置 `右侧 / 左侧 / 底部`、`正在记忆 / 未背过 / 已记住` 状态筛选与「过滤初中基础词」，与播客共享 `podcastPrefs` 实时同步；存量旧小说自动一次性补齐 `isBasic` 标注），词书命中弹窗同步支持单字「置顶 / 忽略」及一键 `📍 查页/笔记`。
+  - 升级主工作台 Canvas 预览（`js/render.js`）与实时动态桌面壁纸（`desktop-live-wallpaper.html` `#nov-main-grid`）：1:1 支持 `右侧 / 左侧 / 底部 / 隐藏` 四态布局与筛选标签（优先展示当前页命中词，底部横排最多 5 词、侧栏最多 6 词），`companion.js` 桌面直接翻页时完整保留用户已筛选 `vocabMatches` 与布局偏好并实时加载新页磁盘标注。
+- **小说「按词找页 & 标注笔记」全书检索、四色高亮与导出（`lib/media/novel-store.js` / `lib/media/media-routes.js` / `index.html` / `css/workspace.css` / `js/media-channels.js` / `js/render.js` / `desktop-live-wallpaper.html`）**：
+  - 后端新增 `findWordPages()` 全书极速反向查页（自动展开英语词形变化如 `deviate → deviated / deviating / deviates`，同步扫描原文与译文及中文/短语，返回 `<=140` 字居中摘要与该页标注计数）及原子化 `notes` CRUD（`GET/POST/PATCH/DELETE /api/media/novels/:id/notes` + `GET /find-word`，完整 CSRF 校验，翻页与词书重匹配全程保留笔记）。
+  - 主工作台新增「📝 查词笔记」弹窗（快捷键 `N`、`🔍 按词找页` 快捷芯片与 `<mark>` 摘要直达跳转、`📝 全部笔记` 筛选与 Markdown `.md` 一键导出）、取词卡「📍 找出现页 / 📝 标注笔记」入口、阅读区顶部 `#novel-page-notes` 紧凑标注条与四色（重点琥珀 / 词汇浅蓝 / 句型翠绿 / 易错玫粉）行内高亮，并同步渲染到 Canvas 预览画布底栏与桌面动态壁纸（`.note-hl` + `#nov-page-notes`）。
+- **`v2.7.1–v2.7.8` 用户应用内 `CDHash` 无损热更新直达**：保持 `scripts/native_app.m`、`scripts/macos-launcher.sh` 与 `scripts/shazam-align.swift` 零改动，应用内「一键更新」直走 Mode A 包外 `payload/` 热更新，100% 保留已授予的 macOS TCC「完全磁盘访问权限」。
+
 ## [2.7.8] - 2026-12-09
 
 ### 桌面派大星「小说阅读」可自定义快捷键 & 零乱跑原生按键直达

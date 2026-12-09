@@ -257,6 +257,62 @@
   }
   #pod-main-grid.pos-bottom:not(.no-vocab) .vocab-word { font-size: 15.5px; }
   #pod-main-grid.pos-bottom:not(.no-vocab) .vocab-phonetic { font-size: 11px; }
+  #nov-main-grid.pos-right:not(.no-vocab) {
+    grid-template-columns: minmax(0, 1.58fr) minmax(270px, 0.60fr);
+    padding-right: clamp(32px, 5vw, 88px);
+  }
+  #nov-main-grid.pos-right:not(.no-vocab) #nov-vocab-panel {
+    align-self: center;
+    max-height: 68vh;
+  }
+  #nov-main-grid.pos-left:not(.no-vocab) {
+    grid-template-columns: minmax(270px, 0.60fr) minmax(0, 1.58fr);
+    padding-left: clamp(56px, 7.5vw, 128px);
+  }
+  #nov-main-grid.pos-left:not(.no-vocab) #nov-vocab-panel {
+    order: -1;
+    align-self: center;
+    max-height: 68vh;
+  }
+  #nov-main-grid.pos-bottom:not(.no-vocab) {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 18px;
+    align-items: center;
+    align-content: center;
+    max-width: 1260px;
+    margin: 0 auto;
+    width: 100%;
+  }
+  #nov-main-grid.pos-bottom:not(.no-vocab) .novel-card {
+    max-height: 49vh;
+    padding: 24px 34px;
+    gap: 12px;
+  }
+  #nov-main-grid.pos-bottom:not(.no-vocab) #nov-vocab-panel {
+    width: 100%;
+    max-height: none;
+    padding: 14px 18px 16px;
+    gap: 10px;
+    border-radius: 22px;
+  }
+  #nov-main-grid.pos-bottom:not(.no-vocab) #nov-vocab-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 10px;
+  }
+  #nov-main-grid.pos-bottom:not(.no-vocab) .vocab-card {
+    padding: 10px 13px;
+    min-width: 0;
+  }
+  #nov-main-grid.pos-bottom:not(.no-vocab) .vocab-word,
+  #nov-main-grid.pos-bottom:not(.no-vocab) .vocab-phonetic {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #nov-main-grid.pos-bottom:not(.no-vocab) .vocab-word { font-size: 15.5px; }
+  #nov-main-grid.pos-bottom:not(.no-vocab) .vocab-phonetic { font-size: 11px; }
   .main-grid.no-vocab {
     grid-template-columns: 1fr;
     max-width: 1120px;
@@ -441,6 +497,13 @@
   }
 
   /* ---------- NOVEL VIEW ---------- */
+  .novel-column {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+    width: 100%;
+  }
   .novel-card {
     background: var(--glass-strong);
     border: 1.5px solid var(--glass-border);
@@ -465,6 +528,68 @@
     font-weight: 450;
     line-height: 1.55;
     color: var(--sub);
+  }
+  .note-hl {
+    border-radius: 6px;
+    padding: 0 4px 1px;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+    border-bottom: 2.5px solid #f59e0b;
+    background: rgba(245, 158, 11, 0.16);
+  }
+  .note-hl.note-amber { border-bottom-color: #f59e0b; background: rgba(245, 158, 11, 0.17); }
+  .note-hl.note-blue  { border-bottom-color: #3b82f6; background: rgba(59, 130, 246, 0.16); }
+  .note-hl.note-green { border-bottom-color: #10b981; background: rgba(16, 185, 129, 0.16); }
+  .note-hl.note-pink  { border-bottom-color: #ec4899; background: rgba(236, 72, 153, 0.16); }
+  .nov-page-notes {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    padding: 10px 16px;
+    border-radius: 16px;
+    background: var(--glass);
+    border: 1px solid var(--glass-border);
+    box-shadow: 0 8px 22px rgba(15, 23, 42, 0.06);
+    min-width: 0;
+  }
+  .nov-page-notes[hidden] { display: none !important; }
+  .nov-note-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    max-width: 100%;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: var(--glass-strong);
+    border: 1px solid var(--line);
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--ink);
+    min-width: 0;
+  }
+  .nov-note-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex: 0 0 auto;
+    background: #f59e0b;
+  }
+  .nov-note-dot.note-amber { background: #f59e0b; }
+  .nov-note-dot.note-blue  { background: #3b82f6; }
+  .nov-note-dot.note-green { background: #10b981; }
+  .nov-note-dot.note-pink  { background: #ec4899; }
+  .nov-note-word {
+    font-weight: 750;
+    color: var(--ink);
+    flex: 0 0 auto;
+  }
+  .nov-note-text {
+    color: var(--sub);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 34vw;
   }
 
   /* ---------- WORDS VIEW ---------- */
@@ -641,12 +766,18 @@
         <span id="nov-page-meta">第 1 / 1 页</span>
       </div>
     </header>
-    <div id="nov-main-grid" class="main-grid">
-      <div id="nov-card" class="novel-card"></div>
+    <div id="nov-main-grid" class="main-grid pos-right">
+      <div class="novel-column">
+        <div id="nov-card" class="novel-card"></div>
+        <div id="nov-page-notes" class="nov-page-notes" hidden></div>
+      </div>
       <aside id="nov-vocab-panel" class="vocab-panel" hidden>
         <div class="vocab-panel-head">
-          <span>本页词书命中</span>
-          <span id="nov-vocab-badge" class="badge">IELTS</span>
+          <span>词书实时捕捉</span>
+          <div class="vocab-head-badges">
+            <span id="nov-vocab-filter-tag" class="filter-tag" hidden></span>
+            <span id="nov-vocab-badge" class="badge">IELTS</span>
+          </div>
         </div>
         <div id="nov-vocab-list" class="vocab-list"></div>
       </aside>
@@ -857,14 +988,45 @@
     }
   }
 
-  function highlightTextHtml(text, dict) {
+  function normalizeNoteColor(c) {
+    return (c === 'blue' || c === 'green' || c === 'pink' || c === 'amber') ? c : 'amber';
+  }
+
+  function escapeRegExp(s) {
+    return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function highlightTextHtml(text, dict, noteWordMap, noteExtraTerms) {
     const map = dict || {};
-    return String(text || '').replace(/[A-Za-z][A-Za-z'-]{1,}|[^A-Za-z]+/g, (tok) => {
-      if (/^[A-Za-z]/.test(tok) && map[tok.toLowerCase()]) {
-        return `<span class="vocab-hl">${escapeHtml(tok)}</span>`;
+    const notes = noteWordMap || null;
+    let html = String(text || '').replace(/[A-Za-z][A-Za-z'-]{1,}|[^A-Za-z]+/g, (tok) => {
+      if (/^[A-Za-z]/.test(tok)) {
+        const lower = tok.toLowerCase();
+        const isVocab = Boolean(map[lower]);
+        const noteColor = notes ? notes[lower] : '';
+        if (isVocab && noteColor) {
+          return `<span class="vocab-hl note-hl note-${noteColor}">${escapeHtml(tok)}</span>`;
+        }
+        if (noteColor) {
+          return `<span class="note-hl note-${noteColor}">${escapeHtml(tok)}</span>`;
+        }
+        if (isVocab) {
+          return `<span class="vocab-hl">${escapeHtml(tok)}</span>`;
+        }
       }
       return escapeHtml(tok);
     });
+    if (Array.isArray(noteExtraTerms) && noteExtraTerms.length) {
+      for (const item of noteExtraTerms) {
+        const escTerm = escapeHtml(item.term);
+        if (!escTerm) continue;
+        const re = new RegExp(escapeRegExp(escTerm), 'gi');
+        html = html.split(/(<[^>]+>)/g).map((seg, i) => (
+          i % 2 === 1 ? seg : seg.replace(re, (m) => `<span class="note-hl note-${item.color}">${m}</span>`)
+        )).join('');
+      }
+    }
+    return html;
   }
 
   function extractMatchedWords(text, dict) {
@@ -1341,12 +1503,22 @@
     karaTimer = setTimeout(tickKaraoke, Math.max(16, Math.min(400, delay)));
   }
 
-  /* ---- NOVEL RENDER (only on page/translation change -> 0% idle CPU!) ---- */
+  /* ---- NOVEL RENDER (only on page/translation/layout/note change -> 0% idle CPU!) ---- */
   function renderNovelView() {
     if (state.channel !== 'novel' || !state.novelData) return;
     const n = state.novelData;
     const order = normalizeBilingualOrder(n.bilingualOrder || state.bilingualOrder);
-    const novelRenderKey = `${state.contentVer}|${order}`;
+    const showVocab = (typeof n.showVocabPanel === 'boolean')
+      ? n.showVocabPanel
+      : (state.showVocabPanel !== false);
+    const pos = normalizeVocabPos(n.vocabPanelPosition || state.vocabPanelPosition);
+    const filterLabel = String(
+      n.vocabFilterLabel !== undefined ? n.vocabFilterLabel : (state.vocabFilterLabel || '')
+    ).trim();
+    const libLabel = String(n.vocabLibraryLabel || state.vocabLibraryLabel || '词书');
+    const pageNotes = Array.isArray(n.pageNotes) ? n.pageNotes.filter(Boolean) : [];
+    const notesSig = pageNotes.map(nt => `${nt.id || ''}|${nt.word || ''}|${nt.color || ''}|${nt.updatedAt || ''}|${String(nt.note || '').slice(0, 24)}`).join(';');
+    const novelRenderKey = `${state.contentVer}|${order}|${showVocab ? 1 : 0}|${pos}|${filterLabel}|${libLabel}|${pageNotes.length}|${notesSig}`;
     if (lastNovelVer === novelRenderKey) return;
     lastNovelVer = novelRenderKey;
     $('#nov-book-title').textContent = `📖 ${n.title || '小说阅读'}`;
@@ -1357,11 +1529,43 @@
     $('#nov-progress-fill').style.width = `${((pageNum / total) * 100).toFixed(1)}%`;
 
     const dict = Object.create(null);
+    const vocabOrdered = [];
+    const seenOrdered = new Set();
     (n.vocabMatches || []).forEach(it => {
       if (!it || !it.word) return;
-      const entry = { word: it.word, phonetic: it.phonetic || '', meaning: (it.pos ? it.pos + ' ' : '') + (it.meaning || '') };
-      dict[it.word.toLowerCase()] = entry;
-      (it.forms || []).forEach(f => { if (f) dict[f.toLowerCase()] = entry; });
+      const entry = {
+        word: it.word,
+        phonetic: it.phonetic || '',
+        meaning: (it.pos ? it.pos + ' ' : '') + (it.meaning || ''),
+        forms: Array.isArray(it.forms) ? it.forms : [],
+      };
+      const wl = it.word.toLowerCase();
+      dict[wl] = entry;
+      entry.forms.forEach(f => { if (f) dict[String(f).toLowerCase()] = entry; });
+      if (!seenOrdered.has(wl)) { seenOrdered.add(wl); vocabOrdered.push(entry); }
+    });
+
+    const noteWordMap = Object.create(null);
+    const noteExtraTerms = [];
+    pageNotes.forEach(nt => {
+      const w = String(nt.word || '').trim();
+      if (!w) return;
+      const col = normalizeNoteColor(nt.color);
+      const wl = w.toLowerCase();
+      if (/^[A-Za-z][A-Za-z'-]*$/.test(w)) {
+        if (!noteWordMap[wl]) noteWordMap[wl] = col;
+        const vEntry = dict[wl];
+        if (vEntry) {
+          const baseKey = vEntry.word.toLowerCase();
+          if (!noteWordMap[baseKey]) noteWordMap[baseKey] = col;
+          (vEntry.forms || []).forEach(f => {
+            const fl = String(f || '').toLowerCase();
+            if (fl && !noteWordMap[fl]) noteWordMap[fl] = col;
+          });
+        }
+      } else {
+        noteExtraTerms.push({ term: w, color: col });
+      }
     });
 
     const paras = Array.isArray(n.paragraphs) ? n.paragraphs : [];
@@ -1387,25 +1591,71 @@
       }
       pageTextAll.push(main, sub);
       return `<div class="novel-para-group">
-        <div class="novel-p-main">${highlightTextHtml(main, dict)}</div>
-        ${sub ? `<div class="novel-p-sub">${highlightTextHtml(sub, dict)}</div>` : ''}
+        <div class="novel-p-main">${highlightTextHtml(main, dict, noteWordMap, noteExtraTerms)}</div>
+        ${sub ? `<div class="novel-p-sub">${highlightTextHtml(sub, dict, noteWordMap, noteExtraTerms)}</div>` : ''}
       </div>`;
     }).join('');
 
+    const notesEl = $('#nov-page-notes');
+    if (notesEl) {
+      if (pageNotes.length) {
+        notesEl.hidden = false;
+        notesEl.innerHTML = pageNotes.slice(0, 3).map(nt => {
+          const col = normalizeNoteColor(nt.color);
+          const w = String(nt.word || '').trim();
+          const body = String(nt.note || '').trim();
+          const wordHtml = w ? `<span class="nov-note-word">${escapeHtml(w)}</span>` : '';
+          const sep = (w && body) ? '：' : '';
+          const bodyHtml = body ? `<span class="nov-note-text">${escapeHtml(sep + body)}</span>` : '';
+          return `<div class="nov-note-pill"><span class="nov-note-dot note-${col}"></span>${wordHtml}${bodyHtml}</div>`;
+        }).join('');
+      } else {
+        notesEl.hidden = true;
+        notesEl.innerHTML = '';
+      }
+    }
+
     const panel = $('#nov-vocab-panel'), grid = $('#nov-main-grid'), list = $('#nov-vocab-list');
-    const hits = extractMatchedWords(pageTextAll.join(' '), dict).slice(0, 6);
-    if (!hits.length) {
-      panel.hidden = true; grid.classList.add('no-vocab');
+    grid.classList.remove('pos-right', 'pos-left', 'pos-bottom');
+    grid.classList.add(`pos-${pos}`);
+    const maxCards = pos === 'bottom' ? 5 : 6;
+    const hits = [];
+    const seenHit = new Set();
+    for (const it of extractMatchedWords(pageTextAll.join(' '), dict)) {
+      const k = String(it.word || '').toLowerCase();
+      if (!k || seenHit.has(k)) continue;
+      seenHit.add(k);
+      hits.push({ ...it, isNow: true });
+      if (hits.length >= maxCards) break;
+    }
+    if (hits.length < maxCards) {
+      for (const it of vocabOrdered) {
+        const k = String(it.word || '').toLowerCase();
+        if (!k || seenHit.has(k)) continue;
+        seenHit.add(k);
+        hits.push({ ...it, isNow: false });
+        if (hits.length >= maxCards) break;
+      }
+    }
+    if (!showVocab || !hits.length) {
+      panel.hidden = true;
+      grid.classList.add('no-vocab');
     } else {
-      panel.hidden = false; grid.classList.remove('no-vocab');
-      $('#nov-vocab-badge').textContent = state.vocabLibraryLabel || '词书';
+      panel.hidden = false;
+      grid.classList.remove('no-vocab');
+      $('#nov-vocab-badge').textContent = libLabel;
+      const filterTag = $('#nov-vocab-filter-tag');
+      if (filterTag) {
+        filterTag.textContent = filterLabel;
+        filterTag.hidden = !filterLabel;
+      }
       list.innerHTML = hits.map(it => `
-        <div class="vocab-card is-now">
+        <div class="vocab-card${it.isNow ? ' is-now' : ''}">
           <div class="vocab-word-row">
             <span class="vocab-word">${escapeHtml(it.word)}</span>
             <span class="vocab-phonetic">${escapeHtml(it.phonetic || '')}</span>
           </div>
-          <div class="vocab-meaning">${escapeHtml(it.meaning || '')}</div>
+          <div class="vocab-meaning">${escapeHtml(it.meaning || '目标词书核心词')}</div>
         </div>
       `).join('');
     }
@@ -1555,12 +1805,47 @@
     es.addEventListener('live', (ev) => {
       try {
         const d = JSON.parse(ev.data || '{}');
+        let novSseDirty = false;
         if (d) {
           if (d.translating !== undefined) state.translating = Boolean(d.translating);
           if (d.translateStatus !== undefined) state.translateStatus = String(d.translateStatus || '');
           if (d.translating !== undefined || d.translateStatus !== undefined) syncTranslatePills();
           if (d.contentVer !== undefined) state.remoteContentVer = Math.max(Number(state.remoteContentVer) || 0, Number(d.contentVer) || 0);
           if (d.canvasContentVer !== undefined) state.canvasContentVer = Number(d.canvasContentVer) || 0;
+          if (d.channel === 'novel') {
+            if (d.bilingualOrder !== undefined) {
+              const nextOrder = normalizeBilingualOrder(d.bilingualOrder);
+              if (state.bilingualOrder !== nextOrder) { state.bilingualOrder = nextOrder; novSseDirty = true; }
+              if (state.novelData && typeof state.novelData === 'object' && state.novelData.bilingualOrder !== nextOrder) {
+                state.novelData = Object.assign({}, state.novelData, { bilingualOrder: nextOrder });
+                novSseDirty = true;
+              }
+            }
+            if (d.showVocabPanel !== undefined) {
+              const nextShow = Boolean(d.showVocabPanel);
+              if (state.showVocabPanel !== nextShow) { state.showVocabPanel = nextShow; novSseDirty = true; }
+              if (state.novelData && typeof state.novelData === 'object' && state.novelData.showVocabPanel !== nextShow) {
+                state.novelData = Object.assign({}, state.novelData, { showVocabPanel: nextShow });
+                novSseDirty = true;
+              }
+            }
+            if (d.vocabPanelPosition !== undefined) {
+              const nextPos = normalizeVocabPos(d.vocabPanelPosition);
+              if (state.vocabPanelPosition !== nextPos) { state.vocabPanelPosition = nextPos; novSseDirty = true; }
+              if (state.novelData && typeof state.novelData === 'object' && state.novelData.vocabPanelPosition !== nextPos) {
+                state.novelData = Object.assign({}, state.novelData, { vocabPanelPosition: nextPos });
+                novSseDirty = true;
+              }
+            }
+            if (d.vocabFilterLabel !== undefined) {
+              const nextFl = String(d.vocabFilterLabel || '');
+              if (state.vocabFilterLabel !== nextFl) { state.vocabFilterLabel = nextFl; novSseDirty = true; }
+              if (state.novelData && typeof state.novelData === 'object' && state.novelData.vocabFilterLabel !== nextFl) {
+                state.novelData = Object.assign({}, state.novelData, { vocabFilterLabel: nextFl });
+                novSseDirty = true;
+              }
+            }
+          }
         }
         if (d && (d.channel === 'words' || d.channel === 'novel') && Number(d.canvasVer) > 0) {
           const channelChanged = state.channel !== d.channel;
@@ -1584,6 +1869,9 @@
             // Direct novel page turn advanced contentVer past canvasContentVer: drop stale canvas immediately!
             switchView(state.channel);
           }
+        }
+        if (d && d.channel === 'novel' && novSseDirty && state.channel === 'novel' && !shouldUseCanvas('novel')) {
+          renderNovelView();
         }
         if (d && d.channel === 'podcast') {
           let podDirty = false;

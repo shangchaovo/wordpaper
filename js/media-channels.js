@@ -14,6 +14,15 @@
   let activeNovel = null;       // summary
   let activeNovelPage = null;   // { index, chapterTitle, paragraphs, translations }
   let activeNovelVocab = null;  // { totalHits, uniqueCount, matches }
+  let activeNovelNotes = [];    // all notes for activeNovel
+  let activeNovelPageNotes = []; // notes on activeNovel.pageIndex
+  let novelVocabRematchBusy = false;
+  let lastNovelVocabFilterSig = '';
+  let currentLookupContext = '';
+  let novelNotesActiveTab = 'find';
+  let lastNovelWordSearchQuery = '';
+  let lastNovelWordSearchResult = null;
+  let noteComposerState = { editingId: null, pageIndex: 0, quote: '', color: 'amber' };
   let novelAutoTimer = null;
   let lastRemoteNovelSeq = -1;
   let novelPageReqSeq = 0;
@@ -455,12 +464,24 @@
     return filterVocabMatches(activePodcastVocab, currentVocabLibrary(), prefs || getPodcastPrefs());
   }
 
+  function getFilteredNovelVocab(prefs) {
+    return filterVocabMatches(activeNovelVocab, currentVocabLibrary(), prefs || getPodcastPrefs());
+  }
+
   function computePodcastVocabFilterSig(prefs, filtered) {
     const p = prefs || getPodcastPrefs();
     const f = filtered || getFilteredPodcastVocab(p);
     const lib = currentVocabLibrary();
     const wordsSig = f.matches.map(m => `${m.word}:${m.learningState}:${m.isPinned ? 1 : 0}`).join(',');
     return `${activePodcast ? activePodcast.id : ''}|${lib}|${p.showVocabPanel ? 1 : 0}|${p.vocabPanelPosition}|${p.vocabFilterStates.join(',')}|${p.excludeBasicWords ? 1 : 0}|${wordsSig}`;
+  }
+
+  function computeNovelVocabFilterSig(prefs, filtered) {
+    const p = prefs || getPodcastPrefs();
+    const f = filtered || getFilteredNovelVocab(p);
+    const lib = currentVocabLibrary();
+    const wordsSig = f.matches.map(m => `${m.word}:${m.learningState}:${m.isPinned ? 1 : 0}`).join(',');
+    return `${activeNovel ? activeNovel.id : ''}|${lib}|${p.showVocabPanel ? 1 : 0}|${p.vocabPanelPosition}|${p.vocabFilterStates.join(',')}|${p.excludeBasicWords ? 1 : 0}|${wordsSig}`;
   }
 
   function needsBasicWordAnnotation(vocabMatch) {
@@ -490,6 +511,24 @@
     });
     const basicEl = $('#chk-podcast-exclude-basic');
     if (basicEl) basicEl.checked = Boolean(prefs.excludeBasicWords);
+    const novelShowVocabEl = $('#chk-novel-show-vocab');
+    if (novelShowVocabEl) novelShowVocabEl.checked = Boolean(prefs.showVocabPanel);
+    const novelPosEl = $('#sel-novel-vocab-pos');
+    if (novelPosEl) {
+      novelPosEl.value = prefs.vocabPanelPosition;
+      novelPosEl.disabled = !prefs.showVocabPanel;
+    }
+    const novelFilterBody = $('#novel-vocab-filter-body');
+    if (novelFilterBody) {
+      novelFilterBody.hidden = !prefs.showVocabPanel;
+      novelFilterBody.style.display = prefs.showVocabPanel ? '' : 'none';
+    }
+    $$('#novel-vocab-config input[data-novel-vocab-state]').forEach((chk) => {
+      const st = chk.dataset.novelVocabState;
+      chk.checked = prefs.vocabFilterStates.includes(st);
+    });
+    const novelBasicEl = $('#chk-novel-exclude-basic');
+    if (novelBasicEl) novelBasicEl.checked = Boolean(prefs.excludeBasicWords);
     const podOrderEl = $('#sel-podcast-bilingual-order');
     if (podOrderEl) podOrderEl.value = prefs.bilingualOrder;
     const novelOrderEl = $('#sel-novel-bilingual-order');
@@ -538,6 +577,21 @@
     }
   }
 
+  function updateNovelVocabHitsButton(filtered) {
+    const hitBtn = $('#btn-novel-vocab-hits');
+    if (!hitBtn) return;
+    const f = filtered || getFilteredNovelVocab();
+    const rawCount = f.rawUniqueCount || 0;
+    const activeCount = f.uniqueCount || 0;
+    if (rawCount > 0 && activeCount !== rawCount) {
+      hitBtn.textContent = `词书命中 ${activeCount}/${rawCount}`;
+      hitBtn.title = `原命中 ${rawCount} 词，按当前筛选实时捕捉 ${activeCount} 词（点击管理逐词置顶、屏蔽或查页）`;
+    } else {
+      hitBtn.textContent = `词书命中 ${activeCount}`;
+      hitBtn.title = `当前实时捕捉 ${activeCount} 个词书词汇（点击管理逐词置顶、屏蔽或查页）`;
+    }
+  }
+
   function applyPodcastVocabPrefsChange({ refreshModal = false } = {}) {
     syncPodcastPrefsUI();
     const prefs = getPodcastPrefs();
@@ -547,6 +601,12 @@
       renderPodcastDeck();
       if (activeChannel === 'podcast') notifyWallpaperUpdate(false, true);
       if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+    }
+    if (activeNovel && activeNovelPage) {
+      const nFiltered = getFilteredNovelVocab(prefs);
+      lastNovelVocabFilterSig = computeNovelVocabFilterSig(prefs, nFiltered);
+      renderNovelDeck();
+      if (activeChannel === 'novel') notifyWallpaperUpdate(true, true);
     }
     const modal = $('#media-vocab-modal');
     if (refreshModal && modal && !modal.hidden && currentVocabModalData) {
@@ -584,9 +644,10 @@
   }
 
   async function rematchActiveNovelVocab(lib) {
-    if (!activeNovel) return false;
+    if (!activeNovel || novelVocabRematchBusy) return false;
     const novelId = activeNovel.id;
     const targetLib = lib || currentVocabLibrary();
+    novelVocabRematchBusy = true;
     try {
       const res = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}/match-vocab`, {
         method: 'POST',
@@ -595,12 +656,19 @@
       if (!activeNovel || activeNovel.id !== novelId) return false;
       if (res && res.novel) activeNovel = res.novel;
       if (res && res.vocabMatch) activeNovelVocab = res.vocabMatch;
+      if (currentVocabModalData && currentVocabModalData.sourceTitle === activeNovel.title) {
+        currentVocabModalData.vocabMatch = activeNovelVocab;
+      }
       renderNovelShelf();
       renderNovelDeck();
-      if (activeChannel === 'novel') notifyWallpaperUpdate(false, true);
+      if (activeChannel === 'novel') notifyWallpaperUpdate(true, true);
+      const modal = $('#media-vocab-modal');
+      if (modal && !modal.hidden && currentVocabModalData) renderVocabModalBody();
       return true;
     } catch {
       return false;
+    } finally {
+      novelVocabRematchBusy = false;
     }
   }
 
@@ -619,32 +687,52 @@
   function onLearningStateChanged() {
     const modal = $('#media-vocab-modal');
     const modalOpen = Boolean(modal && !modal.hidden && currentVocabModalData);
-    if (!activePodcast && !modalOpen) return;
+    if (!activePodcast && !activeNovel && !modalOpen) return;
     const prefs = getPodcastPrefs();
-    const filtered = getFilteredPodcastVocab(prefs);
-    const sig = computePodcastVocabFilterSig(prefs, filtered);
-    if (activePodcast && sig !== lastPodcastVocabFilterSig) {
-      lastPodcastVocabFilterSig = sig;
-      renderPodcastDeck();
-      if (activeChannel === 'podcast') notifyWallpaperUpdate(false, true);
-      if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+    if (activePodcast) {
+      const filtered = getFilteredPodcastVocab(prefs);
+      const sig = computePodcastVocabFilterSig(prefs, filtered);
+      if (sig !== lastPodcastVocabFilterSig) {
+        lastPodcastVocabFilterSig = sig;
+        renderPodcastDeck();
+        if (activeChannel === 'podcast') notifyWallpaperUpdate(false, true);
+        if (podcastLiveActive) syncPodcastLiveDesktop({ forceFull: true });
+      }
+    }
+    if (activeNovel && activeNovelPage) {
+      const nFiltered = getFilteredNovelVocab(prefs);
+      const nSig = computeNovelVocabFilterSig(prefs, nFiltered);
+      if (nSig !== lastNovelVocabFilterSig) {
+        lastNovelVocabFilterSig = nSig;
+        renderNovelDeck();
+        if (activeChannel === 'novel') notifyWallpaperUpdate(false, true);
+      }
     }
     if (modalOpen) {
       renderVocabModalBody();
     }
   }
 
-  /* Render interactive clickable text with target vocabulary highlighted. */
-  function renderInteractiveParagraph(text, hitSet, contextText) {
+  /* Render interactive clickable text with target vocabulary and page notes highlighted. */
+  function renderInteractiveParagraph(text, hitSet, contextText, noteMap) {
     const wrap = document.createElement('div');
     const tokens = String(text || '').match(/[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]*|[^A-Za-zÀ-ÿ]+/g) || [String(text || '')];
     for (const tok of tokens) {
       if (/^[A-Za-zÀ-ÿ]/.test(tok)) {
         const span = document.createElement('span');
-        const hit = hitSet[tok.toLowerCase()];
-        span.className = 'media-word' + (hit ? ' hit' : '');
+        const lower = tok.toLowerCase();
+        const hit = hitSet[lower];
+        const noted = noteMap ? (noteMap[lower] || (hit && noteMap[String(hit.word || '').toLowerCase()])) : null;
+        span.className = 'media-word' + (hit ? ' hit' : '') + (noted ? ' noted' : '');
         span.textContent = tok;
-        if (hit && hit.meaning) span.title = `${hit.word} ${hit.phonetic || ''} · ${hit.meaning}`;
+        if (noted) {
+          span.dataset.noteColor = noted.color || 'amber';
+        }
+        const tipParts = [];
+        if (noted && noted.note) tipParts.push(`📝 ${noted.note}`);
+        else if (noted) tipParts.push('📝 已标注');
+        if (hit && hit.meaning) tipParts.push(`${hit.word} ${hit.phonetic || ''} · ${hit.meaning}`);
+        if (tipParts.length) span.title = tipParts.join(' ｜ ');
         span.addEventListener('click', (e) => {
           e.stopPropagation();
           lookupWord(hit ? hit.word : tok, contextText || text);
@@ -729,6 +817,7 @@
       novelPendingTargetIdx = null;
       activeNovel = data.novel;
       activeNovelPage = data.page;
+      syncActiveNovelNotesFromResponse(data);
       renderNovelShelf();
       renderNovelDeck();
       notifyWallpaperUpdate(false, true);
@@ -755,6 +844,8 @@
   function getWallpaperState() {
     if (activeChannel === 'novel' && activeNovel && activeNovelPage) {
       const prefs = getPodcastPrefs();
+      const filtered = getFilteredNovelVocab(prefs);
+      const style = (appBridge && appBridge.getWallpaperStyle && appBridge.getWallpaperStyle()) || {};
       const targetLang = activeNovel.targetLang || 'en';
       const translatedParagraphs = (activeNovelPage.translations && activeNovelPage.translations[targetLang]) || [];
       return {
@@ -770,7 +861,12 @@
           targetLang,
           paragraphs: activeNovelPage.paragraphs || [],
           translatedParagraphs,
-          vocabMatches: (activeNovelVocab && activeNovelVocab.matches) || [],
+          vocabMatches: filtered.matches,
+          vocabLibraryLabel: style.vocabLibraryLabel || '词书',
+          showVocabPanel: Boolean(prefs.showVocabPanel),
+          vocabPanelPosition: prefs.vocabPanelPosition,
+          vocabFilterLabel: buildVocabFilterLabel(prefs),
+          pageNotes: activeNovelPageNotes.slice(),
         },
         metaLabel: `小说 · ${activeNovel.title} · 第 ${(activeNovel.pageIndex || 0) + 1}/${activeNovel.totalPages || 1} 页`,
       };
@@ -957,7 +1053,21 @@
         }
       });
 
-      actions.append(pinBtn, hideBtn, srsBtn);
+      if (activeChannel === 'novel' && activeNovel) {
+        const locateBtn = document.createElement('button');
+        locateBtn.type = 'button';
+        locateBtn.className = 'btn small ghost';
+        locateBtn.textContent = '📍 查页/笔记';
+        locateBtn.title = '在全书中查找此词出现页面并标注笔记';
+        locateBtn.addEventListener('click', () => {
+          const vm = $('#media-vocab-modal');
+          if (vm) vm.hidden = true;
+          openNovelNotesModal({ tab: 'find', query: item.word });
+        });
+        actions.append(pinBtn, hideBtn, locateBtn, srsBtn);
+      } else {
+        actions.append(pinBtn, hideBtn, srsBtn);
+      }
       row.append(left, actions);
       list.appendChild(row);
     });
@@ -982,6 +1092,12 @@
     const card = $('#media-lookup-card');
     if (!card) return;
     card.hidden = false;
+    currentLookupContext = String(context || '').trim();
+    const isNovel = activeChannel === 'novel' && Boolean(activeNovel);
+    const findBtn = $('#btn-lookup-find-pages');
+    if (findBtn) findBtn.hidden = !isNovel;
+    const noteBtn = $('#btn-lookup-add-note');
+    if (noteBtn) noteBtn.hidden = !isNovel;
     $('#lookup-word').textContent = word;
     $('#lookup-phonetic').textContent = '查询中…';
     $('#lookup-meaning').textContent = '';
@@ -1069,6 +1185,7 @@
         activeNovel = data.novel;
         activeNovelPage = data.page;
         if (data.vocabMatch) activeNovelVocab = data.vocabMatch;
+        syncActiveNovelNotesFromResponse(data);
         renderNovelShelf();
         renderNovelDeck();
         notifyWallpaperUpdate(false, true);
@@ -1126,12 +1243,118 @@
       del.addEventListener('click', async (e) => {
         e.stopPropagation();
         await apiJson(`/api/media/novels/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
-        if (activeNovel && activeNovel.id === item.id) { activeNovel = null; activeNovelPage = null; activeNovelVocab = null; }
+        if (activeNovel && activeNovel.id === item.id) { activeNovel = null; activeNovelPage = null; activeNovelVocab = null; activeNovelNotes = []; activeNovelPageNotes = []; }
         await loadNovels();
         toast(`已移除《${item.title}》`);
       });
       row.append(body, del);
       box.appendChild(row);
+    });
+  }
+
+  function syncActiveNovelNotesFromResponse(data) {
+    if (!data || typeof data !== 'object') return;
+    if (Array.isArray(data.notes)) {
+      activeNovelNotes = data.notes.slice();
+    }
+    if (Array.isArray(data.pageNotes)) {
+      activeNovelPageNotes = data.pageNotes.slice();
+    } else if (activeNovel) {
+      const curPage = Number(activeNovel.pageIndex) || 0;
+      activeNovelPageNotes = activeNovelNotes.filter(n => n && Number(n.pageIndex) === curPage);
+    }
+  }
+
+  function buildPageNoteWordMap(pageNotes) {
+    const map = Object.create(null);
+    const list = Array.isArray(pageNotes) ? pageNotes : [];
+    const vocabMatches = (activeNovelVocab && Array.isArray(activeNovelVocab.matches)) ? activeNovelVocab.matches : [];
+    for (const n of list) {
+      if (!n) continue;
+      const key = String(n.wordKey || n.word || '').trim().toLowerCase();
+      if (!key) continue;
+      if (!map[key]) map[key] = n;
+      // Also highlight inflected forms if the noted word appears in vocabMatch
+      const matched = vocabMatches.find(m => m && (String(m.word || '').toLowerCase() === key || (Array.isArray(m.forms) && m.forms.some(f => String(f || '').toLowerCase() === key))));
+      if (matched) {
+        const base = String(matched.word || '').toLowerCase();
+        if (base && !map[base]) map[base] = n;
+        for (const f of (matched.forms || [])) {
+          const fl = String(f || '').toLowerCase();
+          if (fl && !map[fl]) map[fl] = n;
+        }
+      }
+    }
+    return map;
+  }
+
+  function renderNovelPageNotes() {
+    const strip = $('#novel-page-notes');
+    const notesBtn = $('#btn-novel-notes');
+    const totalCount = activeNovelNotes.length || (activeNovel && Number(activeNovel.notesCount)) || 0;
+    if (notesBtn) {
+      notesBtn.textContent = `📝 查词笔记 ${totalCount}`;
+      notesBtn.title = `按词查找全书页码，或管理 ${totalCount} 条阅读标注（快捷键 N）`;
+    }
+    if (!strip) return;
+    if (!activeNovel || !activeNovelPageNotes.length) {
+      strip.hidden = true;
+      strip.innerHTML = '';
+      return;
+    }
+    strip.hidden = false;
+    strip.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'npn-head';
+    head.innerHTML = `<span>📝 本页标注（${activeNovelPageNotes.length}）</span>`;
+    const addMore = document.createElement('button');
+    addMore.type = 'button';
+    addMore.className = 'npn-mini-btn';
+    addMore.textContent = '+ 标注本页';
+    addMore.addEventListener('click', () => {
+      openNovelNotesModal({
+        tab: 'notes',
+        compose: { pageIndex: activeNovel.pageIndex || 0, word: '', quote: ((activeNovelPage && activeNovelPage.paragraphs && activeNovelPage.paragraphs[0]) || '').slice(0, 180), note: '', color: 'amber' },
+      });
+    });
+    head.appendChild(addMore);
+    strip.appendChild(head);
+
+    activeNovelPageNotes.forEach((n) => {
+      const item = document.createElement('div');
+      item.className = 'npn-item';
+      const dot = document.createElement('span');
+      dot.className = 'nnc-dot c-' + (['amber', 'blue', 'green', 'pink'].includes(n.color) ? n.color : 'amber');
+      dot.style.marginTop = '5px';
+      const main = document.createElement('div');
+      main.className = 'npn-item-main';
+      if (n.word) {
+        const pill = document.createElement('span');
+        pill.className = 'npn-word-pill';
+        pill.textContent = n.word;
+        main.appendChild(pill);
+      }
+      main.appendChild(document.createTextNode(n.note || '（已标注）'));
+      const acts = document.createElement('div');
+      acts.className = 'npn-item-actions';
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'npn-mini-btn';
+      editBtn.textContent = '编辑';
+      editBtn.addEventListener('click', () => {
+        openNovelNotesModal({
+          tab: 'notes',
+          compose: { editingId: n.id, pageIndex: n.pageIndex, word: n.word || '', quote: n.quote || '', note: n.note || '', color: n.color || 'amber' },
+        });
+      });
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'npn-mini-btn';
+      delBtn.textContent = '删除';
+      delBtn.addEventListener('click', () => deleteNovelNoteById(n.id));
+      acts.append(editBtn, delBtn);
+      item.append(dot, main, acts);
+      strip.appendChild(item);
     });
   }
 
@@ -1141,9 +1364,16 @@
       activeNovel = data.novel;
       activeNovelPage = data.page;
       activeNovelVocab = data.vocabMatch;
+      activeNovelNotes = Array.isArray(data.notes) ? data.notes.slice() : [];
+      activeNovelPageNotes = Array.isArray(data.pageNotes)
+        ? data.pageNotes.slice()
+        : activeNovelNotes.filter(n => n && Number(n.pageIndex) === (activeNovel.pageIndex || 0));
       renderNovelShelf();
       renderNovelDeck();
       notifyWallpaperUpdate(Boolean(pushDesktop));
+      if (needsBasicWordAnnotation(activeNovelVocab)) {
+        rematchActiveNovelVocab(currentVocabLibrary());
+      }
     } catch (err) {
       toast(err.message || '打开小说失败');
     }
@@ -1157,8 +1387,11 @@
     syncNovelFloatBar();
     $('#novel-active-title').textContent = activeNovel.title;
     $('#novel-page-label').textContent = `${(activeNovel.pageIndex || 0) + 1} / ${activeNovel.totalPages || 1}`;
-    const hitBtn = $('#btn-novel-vocab-hits');
-    if (hitBtn) hitBtn.textContent = `词书命中 ${(activeNovelVocab && activeNovelVocab.uniqueCount) || 0}`;
+    const prefs = getPodcastPrefs();
+    const filteredVocab = getFilteredNovelVocab(prefs);
+    lastNovelVocabFilterSig = computeNovelVocabFilterSig(prefs, filteredVocab);
+    updateNovelVocabHitsButton(filteredVocab);
+    renderNovelPageNotes();
     $('#sel-novel-mode').value = activeNovel.displayMode || 'original';
     $('#sel-novel-lang').value = activeNovel.targetLang || 'en';
     syncPodcastPrefsUI();
@@ -1167,9 +1400,10 @@
 
     const textBox = $('#novel-live-text');
     textBox.innerHTML = '';
-    const hitSet = buildHitSet(activeNovelVocab);
+    const hitSet = buildHitSet(filteredVocab);
+    const noteMap = buildPageNoteWordMap(activeNovelPageNotes);
     const mode = activeNovel.displayMode || 'original';
-    const order = getPodcastPrefs().bilingualOrder;
+    const order = prefs.bilingualOrder;
     const trans = (activeNovelPage.translations && activeNovelPage.translations[activeNovel.targetLang || 'en']) || [];
     (activeNovelPage.paragraphs || []).forEach((para, idx) => {
       const tPara = trans[idx] || '';
@@ -1182,14 +1416,462 @@
         else { primary = para; secondary = tPara; }
       }
       const block = document.createElement('div');
-      block.appendChild(renderInteractiveParagraph(primary, hitSet, primary));
+      block.appendChild(renderInteractiveParagraph(primary, hitSet, primary, noteMap));
       if (secondary) {
-        const sub = renderInteractiveParagraph(secondary, hitSet, secondary);
+        const sub = renderInteractiveParagraph(secondary, hitSet, secondary, noteMap);
         sub.className = 'media-para-sub';
         block.appendChild(sub);
       }
       textBox.appendChild(block);
     });
+  }
+
+  /* ---------------- Novel Word-to-Page Search & Notes Modal (v2.7.9) ---------------- */
+  const NOTE_COLOR_LABELS = { amber: '重点', blue: '词汇', green: '句型', pink: '易错' };
+
+  function escapeRegExp(s) {
+    return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function highlightSnippetHtml(snippet, matchedText, fallbackQuery) {
+    const raw = String(snippet || '');
+    const target = String(matchedText || fallbackQuery || '').trim();
+    if (!raw || !target) return escapeHtml(raw);
+    const rx = new RegExp(escapeRegExp(target), 'ig');
+    let out = '';
+    let last = 0;
+    let m;
+    while ((m = rx.exec(raw)) !== null) {
+      if (m.index > last) out += escapeHtml(raw.slice(last, m.index));
+      out += `<mark>${escapeHtml(m[0])}</mark>`;
+      last = m.index + m[0].length;
+      if (!m[0].length) rx.lastIndex++;
+    }
+    if (last < raw.length) out += escapeHtml(raw.slice(last));
+    return out;
+  }
+
+  function updateNovelNotesModalHeader() {
+    const sub = $('#novel-notes-subtitle');
+    if (sub && activeNovel) {
+      sub.textContent = `《${activeNovel.title}》· 共 ${activeNovel.totalPages || 1} 页 · 已有 ${activeNovelNotes.length} 条标注`;
+    }
+  }
+
+  function switchNovelNotesTab(tab) {
+    novelNotesActiveTab = tab === 'notes' ? 'notes' : 'find';
+    const findTab = $('#tab-novel-find-word');
+    const allTab = $('#tab-novel-all-notes');
+    const findPanel = $('#panel-novel-find-word');
+    const allPanel = $('#panel-novel-all-notes');
+    if (findTab) {
+      findTab.classList.toggle('on', novelNotesActiveTab === 'find');
+      findTab.setAttribute('aria-selected', String(novelNotesActiveTab === 'find'));
+    }
+    if (allTab) {
+      allTab.classList.toggle('on', novelNotesActiveTab === 'notes');
+      allTab.setAttribute('aria-selected', String(novelNotesActiveTab === 'notes'));
+    }
+    if (findPanel) findPanel.hidden = novelNotesActiveTab !== 'find';
+    if (allPanel) allPanel.hidden = novelNotesActiveTab !== 'notes';
+    if (novelNotesActiveTab === 'notes') renderNovelNotesList();
+  }
+
+  function renderNovelQuickWords() {
+    const box = $('#novel-quick-words');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!activeNovel) return;
+    const filtered = getFilteredNovelVocab(getPodcastPrefs());
+    const matches = filtered.matches || [];
+    if (!matches.length) return;
+    const pageText = [
+      ...((activeNovelPage && activeNovelPage.paragraphs) || []),
+      ...((activeNovelPage && activeNovelPage.translations && activeNovelPage.translations[activeNovel.targetLang || 'en']) || []),
+    ].join(' ').toLowerCase();
+    const onPage = [];
+    const others = [];
+    for (const m of matches) {
+      if (!m || !m.word) continue;
+      const terms = [m.word, ...(m.forms || [])].filter(Boolean).map(s => String(s).toLowerCase());
+      const hitPage = pageText && terms.some(t => pageText.includes(t));
+      if (hitPage) onPage.push(m);
+      else others.push(m);
+    }
+    const picked = [...onPage.slice(0, 8), ...others.slice(0, Math.max(0, 14 - Math.min(8, onPage.length)))];
+    picked.forEach((m, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'novel-quick-chip' + (i < Math.min(8, onPage.length) ? ' on-page' : '');
+      btn.textContent = m.word;
+      btn.title = `点击查找「${m.word}」在全书出现的页面`;
+      btn.addEventListener('click', () => {
+        const inp = $('#inp-novel-word-search');
+        if (inp) inp.value = m.word;
+        searchNovelWordPages(m.word);
+      });
+      box.appendChild(btn);
+    });
+  }
+
+  function setNoteComposerColor(color) {
+    const c = ['amber', 'blue', 'green', 'pink'].includes(color) ? color : 'amber';
+    noteComposerState.color = c;
+    $$('#novel-note-composer .nnc-color-btn').forEach((btn) => {
+      btn.classList.toggle('on', btn.dataset.noteColor === c);
+    });
+  }
+
+  function openNoteComposer({ editingId = null, pageIndex = null, word = '', quote = '', note = '', color = 'amber' } = {}) {
+    const box = $('#novel-note-composer');
+    if (!box || !activeNovel) return;
+    const targetPage = Number.isInteger(Number(pageIndex)) ? Number(pageIndex) : (activeNovel.pageIndex || 0);
+    noteComposerState = {
+      editingId: editingId || null,
+      pageIndex: targetPage,
+      quote: String(quote || '').trim(),
+      color: ['amber', 'blue', 'green', 'pink'].includes(color) ? color : 'amber',
+    };
+    const titleEl = $('#novel-note-composer-title');
+    if (titleEl) titleEl.textContent = `${noteComposerState.editingId ? '编辑标注' : '新建标注'} · 第 ${targetPage + 1} 页`;
+    const wordInp = $('#inp-note-word');
+    if (wordInp) wordInp.value = String(word || '');
+    const bodyInp = $('#inp-note-body');
+    if (bodyInp) bodyInp.value = String(note || '');
+    const quoteEl = $('#novel-note-quote');
+    if (quoteEl) {
+      if (noteComposerState.quote) {
+        quoteEl.textContent = `“${noteComposerState.quote}”`;
+        quoteEl.hidden = false;
+      } else {
+        quoteEl.textContent = '';
+        quoteEl.hidden = true;
+      }
+    }
+    setNoteComposerColor(noteComposerState.color);
+    box.hidden = false;
+    setTimeout(() => { (bodyInp || wordInp)?.focus(); }, 20);
+  }
+
+  function closeNoteComposer() {
+    const box = $('#novel-note-composer');
+    if (box) box.hidden = true;
+    noteComposerState.editingId = null;
+  }
+
+  async function saveNovelNoteFromComposer() {
+    if (!activeNovel) return;
+    const word = String($('#inp-note-word')?.value || '').trim();
+    const note = String($('#inp-note-body')?.value || '').trim();
+    if (!word && !note) {
+      toast('请至少填写关联词汇或标注内容');
+      return;
+    }
+    const saveBtn = $('#btn-novel-note-save');
+    if (saveBtn) saveBtn.disabled = true;
+    const novelId = activeNovel.id;
+    try {
+      let res;
+      if (noteComposerState.editingId) {
+        res = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}/notes/${encodeURIComponent(noteComposerState.editingId)}`, {
+          method: 'PATCH',
+          body: { word, note, quote: noteComposerState.quote, color: noteComposerState.color },
+        });
+      } else {
+        res = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}/notes`, {
+          method: 'POST',
+          body: { word, pageIndex: noteComposerState.pageIndex, note, quote: noteComposerState.quote, color: noteComposerState.color },
+        });
+      }
+      if (!activeNovel || activeNovel.id !== novelId) return;
+      if (res && res.novel) activeNovel = res.novel;
+      syncActiveNovelNotesFromResponse(res);
+      closeNoteComposer();
+      updateNovelNotesModalHeader();
+      renderNovelDeck();
+      renderNovelNotesList();
+      if (lastNovelWordSearchQuery && novelNotesActiveTab === 'find') {
+        searchNovelWordPages(lastNovelWordSearchQuery, { silentEmpty: true });
+      }
+      notifyWallpaperUpdate(true, true);
+      toast('✓ 标注已保存');
+    } catch (err) {
+      toast((err && err.message) || '保存标注失败');
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  }
+
+  async function deleteNovelNoteById(noteId) {
+    if (!activeNovel || !noteId) return;
+    const novelId = activeNovel.id;
+    try {
+      const res = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}/notes/${encodeURIComponent(noteId)}`, {
+        method: 'DELETE',
+      });
+      if (!activeNovel || activeNovel.id !== novelId) return;
+      if (res && res.novel) activeNovel = res.novel;
+      syncActiveNovelNotesFromResponse(res);
+      updateNovelNotesModalHeader();
+      renderNovelDeck();
+      renderNovelNotesList();
+      if (lastNovelWordSearchQuery && !$('#novel-notes-modal')?.hidden && novelNotesActiveTab === 'find') {
+        searchNovelWordPages(lastNovelWordSearchQuery, { silentEmpty: true });
+      }
+      notifyWallpaperUpdate(true, true);
+      toast('已删除标注');
+    } catch (err) {
+      toast((err && err.message) || '删除标注失败');
+    }
+  }
+
+  function renderNovelWordMatches(res, query) {
+    const metaEl = $('#novel-word-search-meta');
+    const listEl = $('#novel-word-matches');
+    if (!listEl) return;
+    listEl.innerHTML = '';
+    const matches = (res && Array.isArray(res.matches)) ? res.matches : [];
+    const totalPages = Number(res && res.totalPagesMatched) || 0;
+    const totalOcc = Number(res && res.totalOccurrences) || 0;
+    if (metaEl) {
+      if (!totalPages) {
+        metaEl.textContent = `未在《${activeNovel ? activeNovel.title : ''}》中找到「${query}」`;
+      } else {
+        const extra = matches.length < totalPages ? `（展示前 ${matches.length} 页）` : '';
+        metaEl.textContent = `全书共 ${totalPages} 页命中「${query}」，累计 ${totalOcc} 处${extra}`;
+      }
+    }
+    if (!matches.length) {
+      listEl.innerHTML = '<div class="muted" style="padding:12px 4px">试试英文原形、中文释义关键词，或点击上方词书快捷词。</div>';
+      return;
+    }
+    matches.forEach((m) => {
+      const card = document.createElement('div');
+      card.className = 'novel-match-card';
+      const head = document.createElement('div');
+      head.className = 'nmc-head';
+      const meta = document.createElement('div');
+      meta.className = 'nmc-meta';
+      const noteCnt = Number(m.wordNoteCount || m.noteCount || m.pageNoteCount) || 0;
+      meta.innerHTML = `<span class="nmc-page">第 ${Number(m.pageIndex) + 1} 页</span>`
+        + (m.chapterTitle ? `<span>${escapeHtml(m.chapterTitle)}</span>` : '')
+        + (m.source === 'translation' ? '<span class="nmc-badge">译文</span>' : '')
+        + `<span>${Number(m.occurrencesOnPage) || 1} 处</span>`
+        + (noteCnt > 0 ? `<span class="nmc-badge">📝 ${noteCnt} 条标注</span>` : '');
+
+      const acts = document.createElement('div');
+      acts.className = 'nmc-actions';
+      const jumpBtn = document.createElement('button');
+      jumpBtn.type = 'button';
+      jumpBtn.className = 'btn small primary';
+      jumpBtn.textContent = '直达该页 ↗';
+      jumpBtn.addEventListener('click', async () => {
+        closeNovelNotesModal();
+        await jumpNovelPage(Number(m.pageIndex) + 1);
+      });
+      const noteBtn = document.createElement('button');
+      noteBtn.type = 'button';
+      noteBtn.className = 'btn small soft';
+      noteBtn.textContent = '✏️ 标注笔记';
+      noteBtn.addEventListener('click', () => {
+        openNoteComposer({
+          pageIndex: Number(m.pageIndex),
+          word: query,
+          quote: m.snippet || '',
+          note: '',
+          color: 'amber',
+        });
+      });
+      acts.append(noteBtn, jumpBtn);
+      head.append(meta, acts);
+
+      const snip = document.createElement('div');
+      snip.className = 'nmc-snippet';
+      snip.innerHTML = highlightSnippetHtml(m.snippet || '', m.matchedText || '', query);
+
+      card.append(head, snip);
+      listEl.appendChild(card);
+    });
+  }
+
+  async function searchNovelWordPages(rawQuery, { silentEmpty = false } = {}) {
+    if (!activeNovel) return;
+    const query = String(rawQuery || '').trim();
+    const metaEl = $('#novel-word-search-meta');
+    const listEl = $('#novel-word-matches');
+    if (!query) {
+      if (!silentEmpty && metaEl) metaEl.textContent = '请输入要查找的英文或中文词汇';
+      if (listEl) listEl.innerHTML = '';
+      return;
+    }
+    lastNovelWordSearchQuery = query;
+    const novelId = activeNovel.id;
+    if (metaEl) metaEl.textContent = `正在全书检索「${query}」…`;
+    try {
+      const res = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}/find-word?q=${encodeURIComponent(query)}&limit=80`);
+      if (!activeNovel || activeNovel.id !== novelId || lastNovelWordSearchQuery !== query) return;
+      lastNovelWordSearchResult = res;
+      renderNovelWordMatches(res, query);
+    } catch (err) {
+      if (metaEl) metaEl.textContent = `检索失败：${(err && err.message) || '请稍后重试'}`;
+    }
+  }
+
+  function renderNovelNotesList() {
+    const listEl = $('#novel-notes-list');
+    if (!listEl) return;
+    listEl.innerHTML = '';
+    const filterQ = String($('#inp-notes-filter')?.value || '').trim().toLowerCase();
+    const notes = activeNovelNotes.filter((n) => {
+      if (!n) return false;
+      if (!filterQ) return true;
+      return [n.word, n.note, n.quote, n.chapterTitle]
+        .filter(Boolean).join(' ').toLowerCase().includes(filterQ);
+    });
+    if (!notes.length) {
+      listEl.innerHTML = `<div class="muted" style="padding:14px 4px">${activeNovelNotes.length ? '没有匹配筛选条件的笔记。' : '还没有阅读标注。点击「+ 标注本页」或在正文点词查词后即可添加！'}</div>`;
+      return;
+    }
+    notes.forEach((n) => {
+      const card = document.createElement('div');
+      const color = ['amber', 'blue', 'green', 'pink'].includes(n.color) ? n.color : 'amber';
+      card.className = 'novel-note-card';
+      card.dataset.noteColor = color;
+      const head = document.createElement('div');
+      head.className = 'nmc-head';
+      const meta = document.createElement('div');
+      meta.className = 'nmc-meta';
+      const dot = document.createElement('span');
+      dot.className = 'nnc-dot c-' + color;
+      meta.appendChild(dot);
+      if (n.word) {
+        const pill = document.createElement('span');
+        pill.className = 'npn-word-pill';
+        pill.textContent = n.word;
+        meta.appendChild(pill);
+      }
+      const tag = document.createElement('span');
+      tag.textContent = NOTE_COLOR_LABELS[color] || '重点';
+      meta.appendChild(tag);
+      const jumpBtn = document.createElement('button');
+      jumpBtn.type = 'button';
+      jumpBtn.className = 'npn-mini-btn';
+      jumpBtn.textContent = `第 ${Number(n.pageIndex) + 1} 页 ↗`;
+      jumpBtn.addEventListener('click', async () => {
+        closeNovelNotesModal();
+        await jumpNovelPage(Number(n.pageIndex) + 1);
+      });
+      meta.appendChild(jumpBtn);
+
+      const acts = document.createElement('div');
+      acts.className = 'nmc-actions';
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'btn small ghost';
+      editBtn.textContent = '编辑';
+      editBtn.addEventListener('click', () => {
+        openNoteComposer({
+          editingId: n.id,
+          pageIndex: n.pageIndex,
+          word: n.word || '',
+          quote: n.quote || '',
+          note: n.note || '',
+          color,
+        });
+      });
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn small ghost';
+      delBtn.textContent = '删除';
+      delBtn.addEventListener('click', () => deleteNovelNoteById(n.id));
+      acts.append(editBtn, delBtn);
+      head.append(meta, acts);
+      card.appendChild(head);
+
+      if (n.quote) {
+        const quoteEl = document.createElement('div');
+        quoteEl.className = 'nnc-quote';
+        quoteEl.textContent = `“${n.quote}”`;
+        card.appendChild(quoteEl);
+      }
+      if (n.note) {
+        const bodyEl = document.createElement('div');
+        bodyEl.className = 'nnc-note-body';
+        bodyEl.textContent = n.note;
+        card.appendChild(bodyEl);
+      }
+      listEl.appendChild(card);
+    });
+  }
+
+  function exportNovelNotesMarkdown() {
+    if (!activeNovel) return;
+    if (!activeNovelNotes.length) {
+      toast('当前小说还没有可导出的笔记');
+      return;
+    }
+    const lines = [`# 《${activeNovel.title}》阅读标注与查词笔记`, ''];
+    for (const n of activeNovelNotes) {
+      const colorName = NOTE_COLOR_LABELS[n.color] || '重点';
+      const header = `## 第 ${Number(n.pageIndex) + 1} 页${n.chapterTitle ? ` · ${n.chapterTitle}` : ''}${n.word ? ` · ${n.word}` : ''} [${colorName}]`;
+      lines.push(header);
+      if (n.quote) lines.push(`> ${String(n.quote).replace(/\n+/g, ' ')}`);
+      if (n.note) lines.push('', n.note);
+      lines.push('');
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const safeTitle = String(activeNovel.title || 'novel').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 48);
+    a.download = `wordpaper-${safeTitle}-notes.md`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast(`已导出 ${activeNovelNotes.length} 条 Markdown 笔记 ✓`);
+  }
+
+  function closeNovelNotesModal() {
+    const modal = $('#novel-notes-modal');
+    if (modal) modal.hidden = true;
+    closeNoteComposer();
+  }
+
+  async function openNovelNotesModal({ tab = 'find', query = '', compose = null } = {}) {
+    if (!activeNovel) {
+      toast('请先选择一本小说');
+      return;
+    }
+    const modal = $('#novel-notes-modal');
+    if (!modal) return;
+    const novelId = activeNovel.id;
+    updateNovelNotesModalHeader();
+    renderNovelQuickWords();
+    switchNovelNotesTab(tab);
+    if (compose) {
+      openNoteComposer(compose);
+    } else {
+      closeNoteComposer();
+    }
+    modal.hidden = false;
+    // Refresh latest notes from server in background
+    apiJson(`/api/media/novels/${encodeURIComponent(novelId)}/notes`).then((res) => {
+      if (!activeNovel || activeNovel.id !== novelId || !res || !Array.isArray(res.notes)) return;
+      syncActiveNovelNotesFromResponse(res);
+      updateNovelNotesModalHeader();
+      renderNovelPageNotes();
+      if (novelNotesActiveTab === 'notes') renderNovelNotesList();
+    }).catch(() => {});
+
+    const searchInp = $('#inp-novel-word-search');
+    if (query) {
+      if (searchInp) searchInp.value = String(query);
+      searchNovelWordPages(query);
+    } else if (!compose && novelNotesActiveTab === 'find') {
+      if (searchInp) setTimeout(() => searchInp.focus(), 20);
+      if (lastNovelWordSearchQuery && lastNovelWordSearchResult) {
+        renderNovelWordMatches(lastNovelWordSearchResult, lastNovelWordSearchQuery);
+      }
+    }
   }
 
   async function turnNovelPage(delta) {
@@ -1209,6 +1891,7 @@
       novelPendingTargetIdx = null;
       activeNovel = data.novel;
       activeNovelPage = data.page;
+      syncActiveNovelNotesFromResponse(data);
       renderNovelShelf();
       renderNovelDeck();
       notifyWallpaperUpdate(false, true);
@@ -1284,6 +1967,7 @@
         activeNovel = data.novel;
         activeNovelPage = data.page;
         activeNovelVocab = data.vocabMatch;
+        syncActiveNovelNotesFromResponse(data);
         if (offset === 0 && activeNovel.displayMode === 'original') {
           const patched = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}`, {
             method: 'PATCH',
@@ -1384,6 +2068,7 @@
       activeNovel = data.novel;
       activeNovelPage = data.page;
       activeNovelVocab = data.vocabMatch;
+      syncActiveNovelNotesFromResponse(data);
       if (activeNovel.displayMode === 'original') {
         const patched = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}`, {
           method: 'PATCH',
@@ -3150,6 +3835,26 @@
       $('#btn-lookup-add-srs').disabled = true;
       toast(`已将「${currentLookupEntry.word}」加入记忆本`);
     });
+    $('#btn-lookup-find-pages')?.addEventListener('click', () => {
+      if (!currentLookupEntry || !activeNovel) return;
+      openNovelNotesModal({ tab: 'find', query: currentLookupEntry.word });
+    });
+    $('#btn-lookup-add-note')?.addEventListener('click', () => {
+      if (!currentLookupEntry || !activeNovel) return;
+      const defaultMeaning = currentLookupEntry.meaning
+        ? ((currentLookupEntry.pos ? currentLookupEntry.pos + ' ' : '') + currentLookupEntry.meaning)
+        : '';
+      openNovelNotesModal({
+        tab: 'notes',
+        compose: {
+          pageIndex: activeNovel.pageIndex || 0,
+          word: currentLookupEntry.word || '',
+          quote: currentLookupContext.slice(0, 180),
+          note: defaultMeaning,
+          color: 'amber',
+        },
+      });
+    });
 
     // Novel controls
     $('#btn-novel-apple-books')?.addEventListener('click', openAppleBooksPicker);
@@ -3210,7 +3915,15 @@
       } else if (e.key === 'r' || e.key === 'R') {
         e.preventDefault();
         pushNovelToPatrick(true);
+      } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        openNovelNotesModal({ tab: 'find' });
       }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const modal = $('#novel-notes-modal');
+      if (modal && !modal.hidden) closeNovelNotesModal();
     });
 
     // Click left / right 18% edge of preview canvas to turn novel pages effortlessly
@@ -3249,6 +3962,37 @@
     $('#btn-novel-vocab-hits')?.addEventListener('click', () => {
       if (activeNovel) openVocabModal(activeNovel.title, activeNovelVocab);
     });
+    $('#btn-novel-notes')?.addEventListener('click', () => {
+      if (activeNovel) openNovelNotesModal({ tab: activeNovelNotes.length ? 'notes' : 'find' });
+    });
+    $('#btn-novel-notes-close')?.addEventListener('click', closeNovelNotesModal);
+    $('#novel-notes-modal')?.addEventListener('click', (e) => {
+      if (e.target && e.target.id === 'novel-notes-modal') closeNovelNotesModal();
+    });
+    $('#tab-novel-find-word')?.addEventListener('click', () => switchNovelNotesTab('find'));
+    $('#tab-novel-all-notes')?.addEventListener('click', () => switchNovelNotesTab('notes'));
+    $('#btn-novel-word-search')?.addEventListener('click', () => searchNovelWordPages($('#inp-novel-word-search')?.value || ''));
+    $('#inp-novel-word-search')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); searchNovelWordPages(e.target.value); }
+    });
+    $('#inp-notes-filter')?.addEventListener('input', () => renderNovelNotesList());
+    $('#btn-novel-notes-new')?.addEventListener('click', () => {
+      if (!activeNovel) return;
+      openNoteComposer({
+        pageIndex: activeNovel.pageIndex || 0,
+        word: '',
+        quote: ((activeNovelPage && activeNovelPage.paragraphs && activeNovelPage.paragraphs[0]) || '').slice(0, 180),
+        note: '',
+        color: 'amber',
+      });
+    });
+    $('#btn-novel-notes-export')?.addEventListener('click', exportNovelNotesMarkdown);
+    $$('#novel-note-composer .nnc-color-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setNoteComposerColor(btn.dataset.noteColor));
+    });
+    $('#btn-novel-note-save')?.addEventListener('click', saveNovelNoteFromComposer);
+    $('#btn-novel-note-cancel')?.addEventListener('click', closeNoteComposer);
+
     $('#sel-novel-mode')?.addEventListener('change', async (e) => {
       if (!activeNovel) return;
       const res = await apiJson(`/api/media/novels/${encodeURIComponent(activeNovel.id)}`, {
@@ -3256,6 +4000,7 @@
         body: { displayMode: e.target.value },
       });
       activeNovel = res.novel; activeNovelPage = res.page;
+      syncActiveNovelNotesFromResponse(res);
       renderNovelDeck();
       notifyWallpaperUpdate(true);
     });
@@ -3266,12 +4011,38 @@
         body: { targetLang: e.target.value },
       });
       activeNovel = res.novel; activeNovelPage = res.page;
+      syncActiveNovelNotesFromResponse(res);
       renderNovelDeck();
       notifyWallpaperUpdate(false);
     });
     $('#sel-novel-bilingual-order')?.addEventListener('change', (e) => applyBilingualOrderChange(e.target.value));
     $('#btn-novel-swap-order')?.addEventListener('click', () => {
       applyBilingualOrderChange(getPodcastPrefs().bilingualOrder === 'target-top' ? 'original-top' : 'target-top');
+    });
+    $('#chk-novel-show-vocab')?.addEventListener('change', (e) => {
+      const show = Boolean(e.target.checked);
+      savePodcastPrefs({ showVocabPanel: show });
+      applyPodcastVocabPrefsChange({ refreshModal: true });
+      toast(show ? '已开启词书实时捕捉面板' : '已隐藏词书实时捕捉面板');
+    });
+    $('#sel-novel-vocab-pos')?.addEventListener('change', (e) => {
+      const pos = ['right', 'left', 'bottom'].includes(e.target.value) ? e.target.value : 'right';
+      savePodcastPrefs({ vocabPanelPosition: pos });
+      applyPodcastVocabPrefsChange({ refreshModal: false });
+    });
+    $$('#novel-vocab-config input[data-novel-vocab-state]').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const states = $$('#novel-vocab-config input[data-novel-vocab-state]')
+          .filter(el => el.checked)
+          .map(el => el.dataset.novelVocabState)
+          .filter(x => ['learning', 'unlearned', 'mastered'].includes(x));
+        savePodcastPrefs({ vocabFilterStates: states });
+        applyPodcastVocabPrefsChange({ refreshModal: true });
+      });
+    });
+    $('#chk-novel-exclude-basic')?.addEventListener('change', (e) => {
+      savePodcastPrefs({ excludeBasicWords: Boolean(e.target.checked) });
+      applyPodcastVocabPrefsChange({ refreshModal: true });
     });
     $('#btn-novel-translate')?.addEventListener('click', () => translateNovelPages(1));
     $('#btn-novel-translate-batch')?.addEventListener('click', runOneClickNovelPretranslate);
@@ -4016,6 +4787,7 @@
     resolveCueDisplay,
     handleRemoteNovelEvent,
     openVocabModal,
+    openNovelNotesModal,
     turnNovelPage,
     syncLiveTheme,
     notifyCompanionState,

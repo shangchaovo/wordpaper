@@ -754,40 +754,216 @@
     return lines;
   }
 
-  function drawHighlightedLine(ctx, line, x, y, fs, fontWeight, fontFamily, baseColor, accentColor, accentSoft, vocabSet, pageHits) {
-    var tokens = String(line || '').match(/[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]*|[^A-Za-zÀ-ÿ]+/g) || [line];
+  var NOTE_HIGHLIGHT_COLORS = {
+    amber: { color: '#f59e0b', soft: 'rgba(245, 158, 11, 0.22)' },
+    blue:  { color: '#3b82f6', soft: 'rgba(59, 130, 246, 0.20)' },
+    green: { color: '#10b981', soft: 'rgba(16, 185, 129, 0.20)' },
+    pink:  { color: '#ec4899', soft: 'rgba(236, 72, 153, 0.20)' },
+  };
+
+  function buildNoteHighlightSpec(pageNotes, vocabSet) {
+    if (!Array.isArray(pageNotes) || !pageNotes.length) return null;
+    var wordMap = Object.create(null);
+    var phraseMap = Object.create(null);
+    var phrases = [];
+    for (var i = 0; i < pageNotes.length; i++) {
+      var nt = pageNotes[i];
+      if (!nt) continue;
+      var rawWord = String(nt.word || nt.wordKey || '').trim();
+      if (!rawWord) continue;
+      var key = rawWord.toLowerCase();
+      var col = NOTE_HIGHLIGHT_COLORS[nt.color] ? nt.color : 'amber';
+      if (/^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]*$/.test(rawWord)) {
+        if (!wordMap[key]) wordMap[key] = col;
+        var hit = vocabSet ? vocabSet[key] : null;
+        if (hit) {
+          if (hit.word) {
+            var wk = String(hit.word).toLowerCase();
+            if (!wordMap[wk]) wordMap[wk] = col;
+          }
+          if (Array.isArray(hit.forms)) {
+            for (var fi = 0; fi < hit.forms.length; fi++) {
+              var fk = String(hit.forms[fi] || '').toLowerCase();
+              if (fk && !wordMap[fk]) wordMap[fk] = col;
+            }
+          }
+        }
+      } else if (!phraseMap[key]) {
+        phraseMap[key] = true;
+        phrases.push({ lower: key, color: col });
+      }
+    }
+    phrases.sort(function (a, b) { return b.lower.length - a.lower.length; });
+    return { wordMap: wordMap, phrases: phrases };
+  }
+
+  function splitLineByNotePhrases(str, phrases) {
+    if (!phrases || !phrases.length || !str) return [{ text: str, noteStyle: null }];
+    var lower = str.toLowerCase();
+    var out = [];
+    var pos = 0;
+    while (pos < str.length) {
+      var bestIdx = -1;
+      var bestPhrase = null;
+      for (var pi = 0; pi < phrases.length; pi++) {
+        var ph = phrases[pi];
+        var found = lower.indexOf(ph.lower, pos);
+        if (found !== -1 && (bestIdx === -1 || found < bestIdx || (found === bestIdx && ph.lower.length > bestPhrase.lower.length))) {
+          bestIdx = found;
+          bestPhrase = ph;
+        }
+      }
+      if (bestIdx === -1 || !bestPhrase) {
+        out.push({ text: str.slice(pos), noteStyle: null });
+        break;
+      }
+      if (bestIdx > pos) out.push({ text: str.slice(pos, bestIdx), noteStyle: null });
+      out.push({
+        text: str.slice(bestIdx, bestIdx + bestPhrase.lower.length),
+        noteStyle: NOTE_HIGHLIGHT_COLORS[bestPhrase.color] || NOTE_HIGHLIGHT_COLORS.amber,
+      });
+      pos = bestIdx + bestPhrase.lower.length;
+    }
+    return out;
+  }
+
+  function drawHighlightedSpan(ctx, text, cx, y, fs, tw, col, softBg) {
+    ctx.save();
+    ctx.fillStyle = softBg;
+    rr(ctx, cx - Math.round(fs * 0.14), y - Math.round(fs * 0.06), tw + Math.round(fs * 0.28), Math.round(fs * 1.24), Math.round(fs * 0.22));
+    ctx.fill();
+    ctx.fillStyle = col;
+    ctx.fillRect(cx, y + Math.round(fs * 1.12), tw, Math.max(2, Math.round(fs * 0.08)));
+    ctx.fillText(text, cx, y);
+    ctx.restore();
+  }
+
+  function drawHighlightedLine(ctx, line, x, y, fs, fontWeight, fontFamily, baseColor, accentColor, accentSoft, vocabSet, pageHits, noteColorMap) {
+    var wordMap = null;
+    var phrases = null;
+    if (noteColorMap && typeof noteColorMap === 'object') {
+      if (noteColorMap.wordMap || noteColorMap.phrases) {
+        wordMap = noteColorMap.wordMap || null;
+        phrases = Array.isArray(noteColorMap.phrases) && noteColorMap.phrases.length ? noteColorMap.phrases : null;
+      } else {
+        wordMap = noteColorMap;
+      }
+    }
+    var segments = phrases ? splitLineByNotePhrases(String(line || ''), phrases) : [{ text: String(line || ''), noteStyle: null }];
     var cx = x;
     ctx.textBaseline = 'top';
-    for (var i = 0; i < tokens.length; i++) {
-      var tok = tokens[i];
-      var lower = tok.toLowerCase();
-      var hit = /^[A-Za-zÀ-ÿ]/.test(tok) && vocabSet ? vocabSet[lower] : null;
-      ctx.font = (hit ? '700 ' : fontWeight + ' ') + fs + 'px ' + fontFamily;
-      var tw = ctx.measureText(tok).width;
-      if (hit) {
-        if (pageHits && hit.word && !pageHits[hit.word]) pageHits[hit.word] = hit;
-        ctx.save();
-        ctx.fillStyle = accentSoft || 'rgba(0,122,255,0.16)';
-        rr(ctx, cx - Math.round(fs * 0.14), y - Math.round(fs * 0.06), tw + Math.round(fs * 0.28), Math.round(fs * 1.24), Math.round(fs * 0.22));
-        ctx.fill();
-        ctx.fillStyle = accentColor;
-        ctx.fillRect(cx, y + Math.round(fs * 1.12), tw, Math.max(2, Math.round(fs * 0.08)));
-        ctx.fillText(tok, cx, y);
-        ctx.restore();
-      } else {
-        ctx.fillStyle = baseColor;
-        ctx.fillText(tok, cx, y);
+    for (var si = 0; si < segments.length; si++) {
+      var seg = segments[si];
+      if (!seg.text) continue;
+      if (seg.noteStyle) {
+        if (vocabSet && pageHits) {
+          var subHits = extractVocabMatchesInText(seg.text, vocabSet);
+          for (var hi = 0; hi < subHits.length; hi++) {
+            if (subHits[hi] && subHits[hi].word && !pageHits[subHits[hi].word]) pageHits[subHits[hi].word] = subHits[hi];
+          }
+        }
+        ctx.font = '700 ' + fs + 'px ' + fontFamily;
+        var stw = ctx.measureText(seg.text).width;
+        drawHighlightedSpan(ctx, seg.text, cx, y, fs, stw, seg.noteStyle.color, seg.noteStyle.soft);
+        cx += stw;
+        continue;
       }
-      cx += tw;
+      var tokens = seg.text.match(/[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]*|[^A-Za-zÀ-ÿ]+/g) || [seg.text];
+      for (var i = 0; i < tokens.length; i++) {
+        var tok = tokens[i];
+        var isLatin = /^[A-Za-zÀ-ÿ]/.test(tok);
+        var lower = isLatin ? tok.toLowerCase() : '';
+        var hit = (isLatin && vocabSet) ? vocabSet[lower] : null;
+        if (hit && pageHits && hit.word && !pageHits[hit.word]) pageHits[hit.word] = hit;
+        var noteColKey = (isLatin && wordMap)
+          ? (wordMap[lower] || (hit && hit.word ? wordMap[String(hit.word).toLowerCase()] : null))
+          : null;
+        var noteStyle = noteColKey ? NOTE_HIGHLIGHT_COLORS[noteColKey] : null;
+        ctx.font = ((noteStyle || hit) ? '700 ' : fontWeight + ' ') + fs + 'px ' + fontFamily;
+        var tw = ctx.measureText(tok).width;
+        if (noteStyle) {
+          drawHighlightedSpan(ctx, tok, cx, y, fs, tw, noteStyle.color, noteStyle.soft);
+        } else if (hit) {
+          drawHighlightedSpan(ctx, tok, cx, y, fs, tw, accentColor, accentSoft || 'rgba(0,122,255,0.16)');
+        } else {
+          ctx.fillStyle = baseColor;
+          ctx.fillText(tok, cx, y);
+        }
+        cx += tw;
+      }
     }
   }
 
-  function renderNovelPage(ctx, W, H, theme, novel, settings) {
-    var margin = Math.round(W * 0.065);
-    var F = fontStack(settings);
-    drawBackground(ctx, W, H, theme, settings);
-    drawCustomBlocks(ctx, W, H, theme, settings, margin);
+  function pickNovelPanelVocab(blocks, vocabList, vocabSet, limit) {
+    var maxItems = Math.max(1, limit | 0);
+    var picked = [];
+    var seen = Object.create(null);
 
+    function pushItem(item, isNow) {
+      if (!item || !item.word || picked.length >= maxItems) return;
+      var k = String(item.word).toLowerCase();
+      if (seen[k]) return;
+      seen[k] = true;
+      picked.push({
+        word: item.word,
+        phonetic: String(item.phonetic || '').trim(),
+        meaning: String(item.meaning || '').trim(),
+        isNow: Boolean(isNow),
+        pinned: Boolean(item.pinned),
+        state: item.state || '',
+      });
+    }
+
+    function pushFromText(txt, isNow) {
+      if (!txt || picked.length >= maxItems) return;
+      var hits = extractVocabMatchesInText(txt, vocabSet);
+      for (var i = 0; i < hits.length && picked.length < maxItems; i++) {
+        pushItem(hits[i], isNow);
+      }
+    }
+
+    // 1. Prioritize words appearing on the current page (marked isNow = true)
+    if (Array.isArray(blocks)) {
+      for (var bi = 0; bi < blocks.length && picked.length < maxItems; bi++) {
+        if (blocks[bi].primary) pushFromText(blocks[bi].primary, true);
+        if (blocks[bi].secondary) pushFromText(blocks[bi].secondary, true);
+      }
+    }
+
+    // 2. Fill remaining slots from the book's filtered vocabMatches order
+    for (var fi = 0; fi < vocabList.length && picked.length < maxItems; fi++) {
+      pushItem(vocabList[fi], vocabList[fi].isNow);
+    }
+    return picked;
+  }
+
+  function renderNovelPage(ctx, W, H, theme, novel, settings) {
+    W = Math.max(1, finiteNum(W, 1920));
+    H = Math.max(1, finiteNum(H, 1080));
+    var s = settings || {};
+    var t = theme || {
+      bg: '#f8fbff', bg2: '#dce7f0', ink: '#223242', sub: '#6a7f92',
+      accent: '#3d7cf0', accentSoft: 'rgba(61,124,240,0.16)', line: 'rgba(30,45,61,0.11)',
+    };
+    var margin = Math.round(W * 0.065);
+    var F = fontStack(s);
+    drawBackground(ctx, W, H, t, s);
+    drawCustomBlocks(ctx, W, H, t, s, margin);
+
+    var dark = isThemeDark(t);
+    var accent = t.accent || '#3d7cf0';
+    var accentSoft = t.accentSoft || (dark ? 'rgba(122,162,247,0.18)' : 'rgba(61,124,240,0.15)');
+    var primaryInk = ink(t, s) || (dark ? '#f2f5fc' : '#223242');
+    var secondaryInk = subInk(t, s) || (dark ? '#93a0bd' : '#6a7f92');
+    var lineCol = t.line || (dark ? 'rgba(242, 245, 252, 0.14)' : 'rgba(30, 45, 61, 0.11)');
+
+    var glassPanelFill = dark ? 'rgba(20, 29, 48, 0.78)' : 'rgba(255, 255, 255, 0.74)';
+    var glassStrongFill = dark ? 'rgba(14, 20, 36, 0.78)' : 'rgba(255, 255, 255, 0.80)';
+    var glassWordFill = dark ? 'rgba(22, 32, 54, 0.90)' : 'rgba(255, 255, 255, 0.88)';
+    var glassBorder = dark ? 'rgba(170, 198, 255, 0.22)' : 'rgba(18, 30, 52, 0.11)';
+    var glassShadow = dark ? 'rgba(0, 0, 0, 0.42)' : 'rgba(15, 23, 42, 0.10)';
+
+    var U = Math.min(W, H * (16 / 9));
     var n = novel || {};
     var title = n.title || '小说阅读';
     var chapter = n.chapterTitle || '';
@@ -797,56 +973,14 @@
     var displayMode = n.displayMode || 'original';
     var origParas = Array.isArray(n.paragraphs) ? n.paragraphs : [];
     var transParas = Array.isArray(n.translatedParagraphs) ? n.translatedParagraphs : [];
-    var vocabSet = buildVocabLookupSet(n.vocabMatches || []);
+    var pageNotes = Array.isArray(n.pageNotes) ? n.pageNotes.filter(Boolean) : [];
 
-    var offX = Math.round(((settings.offWords && settings.offWords.x) || 0) * W);
-    var offY = Math.round(((settings.offWords && settings.offWords.y) || 0) * H);
-    var cardW = Math.round(W - margin * 2);
-    var cardX = margin + offX;
-    var cardY = Math.round(H * 0.09) + offY;
-    var cardH = Math.round(H * 0.82);
-
-    // Translucent reading card surface so prose stays crisp over photos & textures
-    ctx.save();
-    ctx.fillStyle = theme.dark ? 'rgba(14, 20, 36, 0.72)' : 'rgba(255, 255, 255, 0.74)';
-    ctx.strokeStyle = theme.dark ? 'rgba(170, 198, 255, 0.22)' : 'rgba(18, 30, 52, 0.10)';
-    ctx.lineWidth = Math.max(1.5, W * 0.0012);
-    rr(ctx, cardX, cardY, cardW, cardH, Math.round(W * 0.018));
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-
-    var padX = Math.round(cardW * 0.055);
-    var padY = Math.round(cardH * 0.06);
-    var innerX = cardX + padX;
-    var innerW = cardW - padX * 2;
-    var y = cardY + padY;
-
-    // Header eyebrow + progress bar
-    var metaFs = Math.max(18, Math.round(W * 0.0145));
-    ctx.textBaseline = 'top';
-    ctx.font = '600 ' + metaFs + 'px ' + F;
-    ctx.fillStyle = theme.accent;
-    var headerLeft = '📖 ' + title + (chapter ? ' · ' + chapter : '');
-    ctx.fillText(headerLeft, innerX, y, innerW * 0.72);
-
-    var headerRight = '第 ' + pageNum + ' / ' + totalPages + ' 页 · ' + pct + '%';
-    var rw = ctx.measureText(headerRight).width;
-    ctx.fillStyle = subInk(theme, settings);
-    ctx.fillText(headerRight, innerX + innerW - rw, y);
-    y += Math.round(metaFs * 1.55);
-
-    var barH = Math.max(3, Math.round(H * 0.004));
-    ctx.fillStyle = theme.line || 'rgba(128,128,128,0.2)';
-    rr(ctx, innerX, y, innerW, barH, barH / 2); ctx.fill();
-    ctx.fillStyle = theme.accent;
-    rr(ctx, innerX, y, Math.max(barH * 2, Math.round(innerW * pct / 100)), barH, barH / 2); ctx.fill();
-    y += Math.round(metaFs * 1.35);
-
-    // Build visible paragraph pairs based on displayMode
+    var prefs = (s.podcastPrefs && typeof s.podcastPrefs === 'object') ? s.podcastPrefs : {};
     var bilingualOrder = (n.bilingualOrder === 'target-top' || n.bilingualOrder === 'original-top')
       ? n.bilingualOrder
-      : ((settings && settings.podcastPrefs && settings.podcastPrefs.bilingualOrder) === 'target-top' ? 'target-top' : 'original-top');
+      : (prefs.bilingualOrder === 'target-top' ? 'target-top' : 'original-top');
+
+    // Build visible paragraph pairs based on displayMode
     var blocks = [];
     for (var pi = 0; pi < origParas.length; pi++) {
       var orig = origParas[pi] || '';
@@ -864,35 +998,193 @@
       }
     }
 
-    var footerReserve = Math.round(cardH * 0.11);
+    var showVocabPanel = typeof n.showVocabPanel === 'boolean'
+      ? n.showVocabPanel
+      : (prefs.showVocabPanel !== false);
+    var rawPos = (typeof n.vocabPanelPosition === 'string' && n.vocabPanelPosition)
+      ? n.vocabPanelPosition
+      : prefs.vocabPanelPosition;
+    var vocabPos = (rawPos === 'left' || rawPos === 'bottom' || rawPos === 'right') ? rawPos : 'right';
+
+    var vocabList = normalizeVocabList(n.vocabMatches || []);
+    var vocabSet = buildVocabLookupSet(vocabList);
+    var noteHighlight = buildNoteHighlightSpec(pageNotes, vocabSet);
+    var hasVocabPanel = Boolean(showVocabPanel && vocabList.length > 0);
+    var isSideLayout = Boolean(hasVocabPanel && (vocabPos === 'right' || vocabPos === 'left'));
+    var isBottomLayout = Boolean(hasVocabPanel && vocabPos === 'bottom');
+
+    var offX = Math.round(finiteNum(s.offWords && s.offWords.x, 0) * W);
+    var offY = Math.round(finiteNum(s.offWords && s.offWords.y, 0) * H);
+
+    var cardX, cardY, cardW, cardH;
+    var panelX = 0, panelY = 0, panelW = 0, panelH = 0;
+    var sideCards = null;
+    var panelPadX = 0, panelPadY = 0, panelHeadH = 0, panelHeadGap = 0, panelCardGap = 0;
+    var sideCardStyle = null;
+
+    if (!hasVocabPanel) {
+      cardW = Math.round(W - margin * 2);
+      cardH = Math.round(H * 0.82);
+      cardX = margin + offX;
+      cardY = Math.round(H * 0.09) + offY;
+    } else if (isSideLayout) {
+      var safeTop = Math.round(H * 0.09);
+      var safeBottom = Math.round(H * 0.09);
+      var safeBandH = Math.max(160, H - safeTop - safeBottom);
+      var gap = Math.round(W * 0.020);
+      cardW = Math.round(W * 0.61);
+      panelW = Math.round(W * 0.29);
+      var nearMargin = Math.round(W * 0.032);
+      var farSafeMargin = Math.max(nearMargin, W - nearMargin - cardW - gap - panelW);
+      if (vocabPos === 'right') {
+        cardX = nearMargin + offX;
+        panelX = cardX + cardW + gap;
+      } else {
+        panelX = farSafeMargin + offX;
+        cardX = panelX + panelW + gap;
+      }
+      cardH = safeBandH;
+      cardY = safeTop + offY;
+
+      // Pre-measure side vocab panel cards (up to 6, prioritizing current page words)
+      panelPadX = Math.round(panelW * 0.052);
+      panelPadY = Math.round(H * 0.021);
+      var sideHeadFs = Math.max(14, Math.round(U * 0.0122));
+      panelHeadH = Math.round(sideHeadFs * 1.65);
+      panelHeadGap = Math.round(H * 0.014);
+      panelCardGap = Math.round(H * 0.010);
+      var cardPadX = Math.round(panelW * 0.042);
+      var cardPadY = Math.max(8, Math.round(H * 0.0105));
+      var wordFs = Math.max(15, Math.round(U * 0.0138));
+      var phonFs = Math.max(11, Math.round(U * 0.0094));
+      var meanFs = Math.max(12, Math.round(U * 0.0102));
+      var meanLh = Math.round(meanFs * 1.34);
+      var wordRowH = Math.round(wordFs * 1.24);
+      var meanGap = Math.round(wordFs * 0.22);
+      var panelInnerW = Math.max(40, panelW - panelPadX * 2);
+      var cardInnerW = Math.max(30, panelInnerW - cardPadX * 2);
+      var availListH = Math.max(80, safeBandH - panelPadY * 2 - panelHeadH - panelHeadGap);
+
+      var pickedSide = pickNovelPanelVocab(blocks, vocabList, vocabSet, 6);
+      ctx.font = '400 ' + meanFs + 'px ' + F;
+      sideCards = pickedSide.map(function (item) {
+        var mLines = wrapClampedLines(ctx, item.meaning || '目标词书核心词', cardInnerW, 2);
+        var ch = cardPadY * 2 + wordRowH + meanGap + mLines.length * meanLh;
+        return { item: item, meaningLines: mLines, h: ch };
+      });
+      function sumSideHeight(list) {
+        var total = 0;
+        for (var i = 0; i < list.length; i++) {
+          total += list[i].h + (i > 0 ? panelCardGap : 0);
+        }
+        return total;
+      }
+      while (sideCards.length > 1 && sumSideHeight(sideCards) > availListH) {
+        sideCards.pop();
+      }
+      if (sideCards.length === 1 && sideCards[0].h > availListH) {
+        ctx.font = '400 ' + meanFs + 'px ' + F;
+        sideCards[0].meaningLines = wrapClampedLines(ctx, sideCards[0].item.meaning || '目标词书核心词', cardInnerW, 1);
+        sideCards[0].h = Math.min(availListH, cardPadY * 2 + wordRowH + meanGap + meanLh);
+      }
+      panelH = Math.min(safeBandH, panelPadY * 2 + panelHeadH + panelHeadGap + sumSideHeight(sideCards));
+      panelY = Math.round(safeTop + (safeBandH - panelH) / 2) + offY;
+      sideCardStyle = {
+        headFs: sideHeadFs, cardPadX: cardPadX, cardPadY: cardPadY,
+        wordFs: wordFs, phonFs: phonFs, meanFs: meanFs, meanLh: meanLh,
+        cardR: Math.round(U * 0.0095),
+      };
+    } else {
+      // bottom: reading card in upper ~58% height, horizontal vocab strip (~24%) below
+      var sideM = Math.round(W * 0.055);
+      cardW = Math.round(W - sideM * 2);
+      panelW = cardW;
+      var topM = Math.round(H * 0.075);
+      cardH = Math.round(H * 0.58);
+      var vGap = Math.round(H * 0.022);
+      panelH = Math.round(H * 0.245);
+      cardX = sideM + offX;
+      cardY = topM + offY;
+      panelX = sideM + offX;
+      panelY = cardY + cardH + vGap;
+    }
+
+    // Translucent reading card surface so prose stays crisp over photos & textures
+    drawGlassSurface(ctx, cardX, cardY, cardW, cardH, Math.round(U * 0.016), {
+      fill: glassStrongFill,
+      stroke: glassBorder,
+      lineWidth: Math.max(1.5, U * 0.0011),
+      shadowColor: glassShadow,
+      shadowBlur: U * 0.022,
+      shadowOffsetY: U * 0.008,
+    });
+
+    var padX = Math.round(cardW * (isSideLayout ? 0.048 : 0.052));
+    var padY = Math.round(cardH * (isBottomLayout ? 0.055 : 0.055));
+    var innerX = cardX + padX;
+    var innerW = Math.max(80, cardW - padX * 2);
+    var y = cardY + padY;
+
+    // Header eyebrow + progress bar
+    var metaFs = Math.max(15, Math.round(U * (isSideLayout ? 0.0132 : 0.0140)));
+    ctx.textBaseline = 'top';
+    ctx.font = '600 ' + metaFs + 'px ' + F;
+    var headerRight = '第 ' + pageNum + ' / ' + totalPages + ' 页 · ' + pct + '%';
+    var rw = ctx.measureText(headerRight).width;
+    var headerLeftMaxW = Math.max(60, innerW - rw - Math.round(metaFs * 1.1));
+    ctx.fillStyle = accent;
+    var headerLeft = truncateText(ctx, '📖 ' + title + (chapter ? ' · ' + chapter : ''), headerLeftMaxW);
+    ctx.fillText(headerLeft, innerX, y);
+
+    ctx.fillStyle = secondaryInk;
+    ctx.fillText(headerRight, innerX + innerW - rw, y);
+    y += Math.round(metaFs * 1.50);
+
+    var barH = Math.max(3, Math.round(H * 0.0038));
+    ctx.fillStyle = lineCol;
+    rr(ctx, innerX, y, innerW, barH, barH / 2); ctx.fill();
+    ctx.fillStyle = accent;
+    rr(ctx, innerX, y, Math.max(barH * 2, Math.round(innerW * pct / 100)), barH, barH / 2); ctx.fill();
+    y += Math.round(metaFs * 1.25);
+
+    var hasNotesRow = pageNotes.length > 0;
+    var footFs = Math.max(13, Math.round(metaFs * 0.92));
+    var notesRowGap = Math.round(footFs * 1.48);
+    var footerContentH = hasNotesRow ? (notesRowGap + Math.round(footFs * 1.30)) : Math.round(footFs * 1.30);
+    var footerReserve = Math.max(
+      Math.round(cardH * (hasNotesRow ? 0.135 : 0.09)),
+      footerContentH + Math.round(footFs * 0.95)
+    );
     var maxY = cardY + cardH - padY - footerReserve;
-    var scale = Math.max(0.75, Math.min(1.4, Number(settings.fontScale) || 1));
-    var baseFs = Math.round(W * (displayMode === 'bilingual' ? 0.0195 : 0.0235) * scale);
+    var scale = Math.max(0.75, Math.min(1.4, finiteNum(s.fontScale, 1)));
+    var baseRatio = displayMode === 'bilingual'
+      ? (isSideLayout ? 0.0172 : (isBottomLayout ? 0.0168 : 0.0195))
+      : (isSideLayout ? 0.0205 : (isBottomLayout ? 0.0195 : 0.0235));
+    var baseFs = Math.round(U * baseRatio * scale);
     var subFs = Math.round(baseFs * 0.80);
-    var primaryInk = ink(theme, settings);
-    var secondaryInk = subInk(theme, settings);
-    var primaryWeight = Math.min(700, Math.max(400, Number(settings.fontWeight) || 500));
+    var primaryWeight = Math.min(700, Math.max(400, finiteNum(s.fontWeight, 500)));
     var pageHits = Object.create(null);
 
-    // Auto-shrink slightly if bilingual blocks are dense
+    // Auto-shrink slightly if bilingual blocks or narrower/shorter layout are dense
     function measureTotalHeight(fsMain, fsSub) {
       var h = 0;
       for (var bi = 0; bi < blocks.length; bi++) {
         ctx.font = primaryWeight + ' ' + fsMain + 'px ' + F;
         var l1 = wrapStyledText(ctx, blocks[bi].primary, innerW);
-        h += l1.length * Math.round(fsMain * 1.58);
+        h += l1.length * Math.round(fsMain * 1.54);
         if (blocks[bi].secondary) {
           ctx.font = '400 ' + fsSub + 'px ' + F;
           var l2 = wrapStyledText(ctx, blocks[bi].secondary, innerW);
-          h += Math.round(fsMain * 0.25) + l2.length * Math.round(fsSub * 1.52);
+          h += Math.round(fsMain * 0.22) + l2.length * Math.round(fsSub * 1.48);
         }
-        h += Math.round(fsMain * 0.72);
+        h += Math.round(fsMain * 0.65);
       }
       return h;
     }
-    var availTextH = Math.max(120, maxY - y);
-    while (baseFs > Math.round(W * 0.013) && measureTotalHeight(baseFs, subFs) > availTextH) {
-      baseFs -= Math.max(1, Math.round(W * 0.0012));
+    var availTextH = Math.max(96, maxY - y);
+    var minFs = Math.max(13, Math.round(U * 0.0115));
+    while (baseFs > minFs && measureTotalHeight(baseFs, subFs) > availTextH) {
+      baseFs -= Math.max(1, Math.round(U * 0.0011));
       subFs = Math.round(baseFs * 0.80);
     }
 
@@ -900,43 +1192,164 @@
       var blk = blocks[bIdx];
       ctx.font = primaryWeight + ' ' + baseFs + 'px ' + F;
       var lines1 = wrapStyledText(ctx, blk.primary, innerW);
-      var lh1 = Math.round(baseFs * 1.58);
+      var lh1 = Math.round(baseFs * 1.54);
       for (var li = 0; li < lines1.length; li++) {
         if (y + lh1 > maxY) break;
-        drawHighlightedLine(ctx, lines1[li], innerX, y, baseFs, primaryWeight, F, primaryInk, theme.accent, theme.accentSoft, vocabSet, pageHits);
+        drawHighlightedLine(ctx, lines1[li], innerX, y, baseFs, primaryWeight, F, primaryInk, accent, accentSoft, vocabSet, pageHits, noteHighlight);
         y += lh1;
       }
       if (blk.secondary) {
-        y += Math.round(baseFs * 0.22);
+        y += Math.round(baseFs * 0.20);
         ctx.font = '400 ' + subFs + 'px ' + F;
         var lines2 = wrapStyledText(ctx, blk.secondary, innerW);
-        var lh2 = Math.round(subFs * 1.52);
+        var lh2 = Math.round(subFs * 1.48);
         for (var lj = 0; lj < lines2.length; lj++) {
           if (y + lh2 > maxY) break;
-          drawHighlightedLine(ctx, lines2[lj], innerX, y, subFs, 400, F, secondaryInk, theme.accent, theme.accentSoft, vocabSet, pageHits);
+          drawHighlightedLine(ctx, lines2[lj], innerX, y, subFs, 400, F, secondaryInk, accent, accentSoft, vocabSet, pageHits, noteHighlight);
           y += lh2;
         }
       }
-      y += Math.round(baseFs * 0.72);
+      y += Math.round(baseFs * 0.65);
       if (y > maxY) break;
     }
 
-    // Bottom matched-vocabulary glossary bar
-    var hitList = Object.values(pageHits).slice(0, 4);
-    var footY = cardY + cardH - padY - Math.round(metaFs * 1.3);
-    ctx.strokeStyle = theme.line || 'rgba(128,128,128,0.2)';
+    // Footer inside reading card: optional page notes bar + matched-vocabulary glossary bar
+    var footBottomY = cardY + cardH - padY - Math.round(footFs * 1.20);
+    var footTopY = hasNotesRow ? (footBottomY - notesRowGap) : footBottomY;
+    ctx.save();
+    ctx.strokeStyle = lineCol;
     ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(innerX, footY - Math.round(metaFs * 0.6)); ctx.lineTo(innerX + innerW, footY - Math.round(metaFs * 0.6)); ctx.stroke();
-    ctx.font = '500 ' + Math.round(metaFs * 0.94) + 'px ' + F;
+    ctx.beginPath();
+    ctx.moveTo(innerX, footTopY - Math.round(footFs * 0.55));
+    ctx.lineTo(innerX + innerW, footTopY - Math.round(footFs * 0.55));
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.textBaseline = 'top';
+    if (hasNotesRow) {
+      var firstNote = pageNotes[0];
+      var firstCol = (firstNote && NOTE_HIGHLIGHT_COLORS[firstNote.color]) ? NOTE_HIGHLIGHT_COLORS[firstNote.color] : NOTE_HIGHLIGHT_COLORS.amber;
+      var firstWord = String((firstNote && firstNote.word) || '').trim();
+      var firstBody = String((firstNote && (firstNote.note || firstNote.quote)) || '').replace(/\s+/g, ' ').trim();
+      var firstSnippet = firstWord && firstBody
+        ? (firstWord + '：' + firstBody)
+        : (firstWord || firstBody);
+      var noteSummary = '📝 本页标注 ' + pageNotes.length + ' 条' + (firstSnippet ? ' · ' + firstSnippet : '');
+      var dotR = Math.max(3, Math.round(footFs * 0.24));
+      ctx.save();
+      ctx.fillStyle = firstCol.color;
+      ctx.beginPath();
+      ctx.arc(innerX + dotR, footTopY + Math.round(footFs * 0.58), dotR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      var noteTextX = innerX + dotR * 2 + Math.round(footFs * 0.45);
+      var noteTextW = Math.max(40, innerW - (noteTextX - innerX));
+      ctx.font = '600 ' + footFs + 'px ' + F;
+      ctx.fillStyle = firstCol.color;
+      ctx.fillText(truncateText(ctx, noteSummary, noteTextW), noteTextX, footTopY);
+    }
+
+    var hitList = Object.values(pageHits).slice(0, 4);
+    ctx.font = '500 ' + footFs + 'px ' + F;
     if (hitList.length) {
       var summary = '★ 本页命中词书：' + hitList.map(function (h) {
-        return h.word + (h.meaning ? ' ' + h.meaning.slice(0, 14) : '');
+        return h.word + (h.meaning ? ' ' + String(h.meaning).slice(0, 14) : '');
       }).join('   ·   ');
-      ctx.fillStyle = theme.accent;
-      ctx.fillText(summary, innerX, footY, innerW);
+      ctx.fillStyle = accent;
+      ctx.fillText(truncateText(ctx, summary, innerW), innerX, footBottomY);
     } else {
       ctx.fillStyle = secondaryInk;
-      ctx.fillText(displayMode === 'bilingual' && !transParas.length ? '提示：点击「翻译本页」即可生成双语对照壁纸' : 'WordPaper · 沉浸式小说壁纸', innerX, footY, innerW);
+      var fallbackHint = displayMode === 'bilingual' && !transParas.length
+        ? '提示：点击「翻译本页」即可生成双语对照壁纸'
+        : 'WordPaper · 沉浸式小说壁纸';
+      ctx.fillText(truncateText(ctx, fallbackHint, innerW), innerX, footBottomY);
+    }
+
+    // ---- Draw 1:1 Real-Time Vocab Capture Glass Panel ----
+    if (hasVocabPanel) {
+      var panelR = Math.round(U * 0.0145);
+      drawGlassSurface(ctx, panelX, panelY, panelW, panelH, panelR, {
+        fill: glassPanelFill,
+        stroke: glassBorder,
+        lineWidth: Math.max(1.2, U * 0.0010),
+        shadowColor: glassShadow,
+        shadowBlur: U * 0.020,
+        shadowOffsetY: U * 0.007,
+      });
+
+      if (isSideLayout && sideCards && sideCardStyle) {
+        var pInnerX = panelX + panelPadX;
+        var pInnerW = Math.max(40, panelW - panelPadX * 2);
+        var headMidY = panelY + panelPadY + panelHeadH / 2;
+        drawVocabPanelHeader(ctx, pInnerX, headMidY, pInnerW, sideCardStyle.headFs, U, F, n, dark, accent, accentSoft, secondaryInk);
+
+        var cy = panelY + panelPadY + panelHeadH + panelHeadGap;
+        for (var sci = 0; sci < sideCards.length; sci++) {
+          var sc = sideCards[sci];
+          drawVocabWordCard(ctx, pInnerX, cy, pInnerW, sc.h, sc.item, {
+            U: U, F: F, accent: accent, accentSoft: accentSoft,
+            primaryInk: primaryInk, secondaryInk: secondaryInk,
+            cardFill: glassWordFill, cardBorder: lineCol,
+            cardR: sideCardStyle.cardR,
+            cardPadX: sideCardStyle.cardPadX, cardPadY: sideCardStyle.cardPadY,
+            wordFs: sideCardStyle.wordFs, phonFs: sideCardStyle.phonFs, meanFs: sideCardStyle.meanFs,
+            meanLh: sideCardStyle.meanLh,
+            meaningLines: sc.meaningLines,
+            allowStackedPhonetic: false,
+          });
+          cy += sc.h + panelCardGap;
+        }
+      } else if (isBottomLayout) {
+        var bPadX = Math.round(panelW * 0.022);
+        var bPadY = Math.round(panelH * 0.08);
+        var bHeadFs = Math.max(14, Math.round(U * 0.0122));
+        var bHeadH = Math.round(bHeadFs * 1.65);
+        var bHeadGap = Math.round(panelH * 0.05);
+        var bInnerX = panelX + bPadX;
+        var bInnerW = Math.max(60, panelW - bPadX * 2);
+        var bHeadMidY = panelY + bPadY + bHeadH / 2;
+        drawVocabPanelHeader(ctx, bInnerX, bHeadMidY, bInnerW, bHeadFs, U, F, n, dark, accent, accentSoft, secondaryInk);
+
+        var maxStrip = (W / H) >= 1.45 ? 5 : 4;
+        var pickedBottom = pickNovelPanelVocab(blocks, vocabList, vocabSet, maxStrip);
+        var slotCount = Math.max(Math.min(pickedBottom.length, maxStrip), Math.min(3, maxStrip));
+        var hGap = Math.max(10, Math.round(U * 0.0085));
+        var stripCardW = Math.floor((bInnerW - hGap * (slotCount - 1)) / slotCount);
+        var stripCardY = panelY + bPadY + bHeadH + bHeadGap;
+        var stripCardH = Math.max(56, (panelY + panelH - bPadY) - stripCardY);
+        var stripCardPadX = Math.max(10, Math.round(stripCardW * 0.068));
+        var stripCardPadY = Math.max(8, Math.round(stripCardH * 0.09));
+        var stripWordFs = Math.max(14, Math.round(U * 0.0130));
+        var stripPhonFs = Math.max(11, Math.round(U * 0.0088));
+        var stripMeanFs = Math.max(12, Math.round(U * 0.0098));
+
+        for (var bi = 0; bi < pickedBottom.length; bi++) {
+          var bcx = bInnerX + bi * (stripCardW + hGap);
+          drawVocabWordCard(ctx, bcx, stripCardY, stripCardW, stripCardH, pickedBottom[bi], {
+            U: U, F: F, accent: accent, accentSoft: accentSoft,
+            primaryInk: primaryInk, secondaryInk: secondaryInk,
+            cardFill: glassWordFill, cardBorder: lineCol,
+            cardR: Math.round(U * 0.0095),
+            cardPadX: stripCardPadX, cardPadY: stripCardPadY,
+            wordFs: stripWordFs, phonFs: stripPhonFs, meanFs: stripMeanFs,
+            maxMeanLines: 3,
+            allowStackedPhonetic: true,
+          });
+        }
+      }
+    }
+
+    // Live drag feedback highlight when dragging in preview
+    if (s.hl) {
+      if (s.hl.kind === 'background') {
+        drawBackgroundDragCue(ctx, W, H, t);
+      } else if (s.hl.kind === 'words') {
+        var bx0 = hasVocabPanel ? Math.min(cardX, panelX) : cardX;
+        var by0 = hasVocabPanel ? Math.min(cardY, panelY) : cardY;
+        var bx1 = hasVocabPanel ? Math.max(cardX + cardW, panelX + panelW) : (cardX + cardW);
+        var by1 = hasVocabPanel ? Math.max(cardY + cardH, panelY + panelH) : (cardY + cardH);
+        drawHlRect(ctx, t, bx0, by0, bx1 - bx0, by1 - by0);
+      }
     }
   }
 
