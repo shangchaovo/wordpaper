@@ -3,6 +3,21 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.13] - 2026-12-10
+
+### 第 2 波体验修疵与后台性能降耗：暗夜对比度止血、派大星空转降频与缓存/事件委托优化
+
+- **暗夜主题 3 处 P0 可读性修复与窄屏/弹窗/无障碍打磨（`css/*` / `index.html` / `js/app.js`）**：
+  - 修复暗夜模式下记忆本搜索框白底白字（补齐深蓝底亮字 + `:focus-within` 蓝环）与「模糊」按钮亮米色刺眼问题；修复「下载 Mac 桌面伴侣」卡片 `.dl-opt` 白字浅灰底；将 `#mini-account` 微信小程序卡片改为竖向 Flex 布局，彻底消除单字竖排挤压。
+  - 补齐暗夜 `url`/`password`/`email` 输入框底色与弹窗 `.btn.primary` 配色统一；修复 `1280×800` 顶栏错位与第二行工具文字过早隐藏；`.toast` 上移至 `bottom: 132px` 并补 `aria-live="polite"` 不再遮挡 `#pet-dock`；修复查词弹窗第 3 行腰斩、双语下拉文案截断、快捷键底栏透明压字与桌宠输入框贴边；为 4 个自定义弹窗补齐 `Escape`/遮罩关闭与回焦，补全缺失 `aria-label` 与 `type="button"`；移除静态面板常驻 `will-change: transform`。
+- **派大星 JXA 空转降耗、ObjC 类泄漏根治与热路径减负（`companion.js` / `lib/patrick-*-native.js` / `server.js` / `lib/review-policy-store.js` / `desktop-live-wallpaper.html`）**：
+  - `lib/patrick-keyboard-native.js` 将快捷键帮助窗改为预注册单例 `DWPatrickKeysView` 复用，永久消除动态注册 ObjC 类的原生内存泄漏；`idlePosition` 增加坐标缓存防无意义重绘，超过 20s 稳态空闲自动降频至 `1.0s` / 指令轮询 `2.5s` 并合并 `/pet-patrick.json` 心跳、`ownerTimer` 退化为 `8s` 兜底。
+  - `server.js` 为全部静态资源（HTML/JS/CSS/PNG/SVG）启用弱 `ETag` + `304 Not Modified` 协商缓存；`lib/review-policy-store.js` 30s 维护改为只读 `nextDeadline` 快路径（无到期变更时 0 次 `BEGIN IMMEDIATE` 写锁）；`companion.js` 复用持久 SQLite 连接并缓存 `loadWords()`/`srsIndex`；实时壁纸新增 `bgVer` 跳过重复回传自定义背景照片且 SSE 在线时兜底轮询放宽至 `60s`。
+- **小说/播客/TTS 缓存有界化、字幕事件委托与全应用零 Emoji 闭环（`lib/media/*` / `lib/speech.js` / `js/media-channels.js`）**：
+  - `novel-store.js` 的 `docCache` 改为上限 3 本 LRU，`turnPage`/`saveFast` 改写约 50B 的 `<id>.progress.json` sidecar（告别每次翻页同步重写 3 MB 整书 JSON）；`vocab-matcher.js` 缓存词库小写 `Map`；`shazam-aligner.js` 缓存限制 32 条并过期淘汰；`lib/speech.js` 为 `tts-cache/` 增加异步非阻塞 30 天 / 100 MB LRU 清理。
+  - 播客长字幕列表改为单容器事件委托 + `DocumentFragment` + `content-visibility: auto` + O(1) 活跃句缓存；清零 `js/media-channels.js` 与 `js/app.js` 全部剩余运行态 Emoji，并通过 `setButtonLabel()` 保护液态玻璃 `.wp-ic` 图标不被状态文本覆盖。
+- **100% Mode A 无损热更新**：`scripts/native_app.m`、`scripts/macos-launcher.sh`、`scripts/*.swift` 零改动，应用内「一键更新」自动冻结 `.app` `CDHash` 与完全磁盘访问权限。
+
 ## [2.7.12] - 2026-12-10
 
 ### 第 1 波安全加固：本机回环信任边界、媒体鉴权/SSRF 防护、原型链防护与 `apple-now` 防放大
