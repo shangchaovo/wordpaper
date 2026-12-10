@@ -3,6 +3,21 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.11] - 2026-12-10
+
+### Apple Liquid Glass 全量图标体系升级、全应用零 Emoji 化与多处 UI 排版/对比度修疵
+
+- **全新品牌主图标与全套 35 枚液态玻璃徽章（`assets/icon.icns` / `assets/icon-1024.png` / `assets/favicon-*.png` / `assets/icons/*.png`）**：
+  - 全应用主图标、macOS `.icns` 包图标、Favicon 与菜单栏状态面板（`assets/pet-voices.html` 内联 Base64 零破图）统一升级为深海蓝鎏金书签 Liquid Glass 主图标。
+  - 左侧 13 类内置/自定义词书与小说/播客/查词笔记/AI 翻译/桌宠工坊/Magpie 网关/支持反馈页全部换装统一材质的 3D 液态玻璃图标，彻底清零所有界面与动态状态提示中的生硬系统 Emoji。
+- **双色精密 SVG 矢量图标体系（`index.html` / `css/liquid-icons.css` / `assets/pet-voices.html` / `pet-chat.html` / `js/support.js`）**：
+  - 顶栏核心操作、弹窗关闭、布局整理（`#u-layout`）、支持心形（`#u-heart`）、菜单栏 7 枚控制图标及派大星聊天抽屉按钮全面升级为 24×24 双色半透明填充 SVG，消除暗/浅主题下的粗糙线框感与非按钮容器内默认宽高失真。
+- **三处历史 UI 布局与对比度缺陷根治（`css/liquid-icons.css` / `js/render.js` / `index.html`）**：
+  - 修正顶栏左上角品牌图标溢出压字问题，改为 38×38 清晰圆角对齐；
+  - 播客侧边栏 3 项开关告别窄栏纵向挤压，重构为圆角堆叠开关卡片 + 独立倍速行；
+  - 增强浅色 Liquid 模式「珍珠」壁纸词卡玻璃描边与浅色底自动对比度保护，杜绝白底白字。
+- **双模式无损升级与完整新图标体验**：保持 `scripts/native_app.m` 与 `scripts/macos-launcher.sh` 零改动，已装 `v2.7.1–v2.7.10` 用户应用内「一键更新」自动走 Mode A 包外 `payload/` `CDHash` 无损热更新，100% 保留已授权的 macOS TCC「完全磁盘访问权限」；如需同步更新访达/程序坞 `.app` 包图标（`icon.icns`），下载对应 `v2.7.11` DMG 覆盖安装即可。
+
 ## [2.7.10] - 2026-12-10
 
 ### 修复长双语小说页底部译文截断：画布预览与实时动态桌面壁纸双端自适应排版
