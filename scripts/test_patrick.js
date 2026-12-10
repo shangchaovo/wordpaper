@@ -35,7 +35,15 @@ async function waitForServer(base) {
 }
 
 async function json(base, url, options) {
-  const response = await fetch(base + url, options);
+  const opts = options ? { ...options } : {};
+  if (opts.method && opts.method !== 'GET' && opts.method !== 'HEAD') {
+    const h = { ...(opts.headers || {}) };
+    if (!('Origin' in h) && !('origin' in h) && !('X-WordPaper-Local' in h) && !('x-wordpaper-local' in h)) {
+      h['X-WordPaper-Local'] = '1';
+    }
+    opts.headers = h;
+  }
+  const response = await fetch(base + url, opts);
   const data = await response.json().catch(() => ({}));
   return { status: response.status, data };
 }

@@ -245,8 +245,13 @@ childProcess.execFile = function (command, args, ...rest) {
     assert.equal(captures().length, beforeDeniedNavigation);
     passed('workspace menu rejects unauthorized requests and arbitrary destinations');
 
-    const sync = await request('/pet-sync.php', {
+    const staleOriginSync = await request('/pet-sync.php', {
       headers: { Origin: initialOrigin },
+      body: { library: 'custom', customWords: [{ word: 'navigation', meaning: '导航' }], webOrigin: initialOrigin },
+    });
+    assert.equal(staleOriginSync.status, 403, 'unregistered localhost port origin must be rejected');
+    const sync = await request('/pet-sync.php', {
+      headers: { Origin: registeredOrigin },
       body: { library: 'custom', customWords: [{ word: 'navigation', meaning: '导航' }], webOrigin: initialOrigin },
     });
     assert.equal(sync.status, 200);

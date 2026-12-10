@@ -22,6 +22,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const os = require('os');
 const zlib = require('zlib');
+const crypto = require('crypto');
 const wallpaperFiles = require('./lib/wallpaper_files');
 const learningActivity = require('./js/learning-activity');
 const srsPolicy = require('./js/srs-policy');
@@ -698,7 +699,7 @@ function sweepRasterTemps() {
   };
   for (const name of names) {
     const stamped = /^dw_\d+_\d+\.(svg|png)$/.test(name) || /^dw_\d+_\d+\.svg\.png$/.test(name);
-    const ocr = name === 'dw_ocr.png';
+    const ocr = /^dw_ocr(?:-\d+-[a-z0-9-]+)?\.png$/i.test(name);
     const pidMatch = /^dw_(?:patrick|chat|menubar|sentence|pet|status_bubble|patrick_quiz|speak)[_-](\d+)(?:[.-].*)?$/.exec(name);
     const full = path.join(dir, name);
     if (pidMatch) {
@@ -2571,6 +2572,7 @@ function run(argv){
   function postUrl(u, body){
     var req = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString(u));
     req.setHTTPMethod('POST');
+    req.setValueForHTTPHeaderField('1', 'X-WordPaper-Local');
     if (body) {
       req.setHTTPBody($.NSString.stringWithString(body).dataUsingEncoding($.NSUTF8StringEncoding));
       req.setValueForHTTPHeaderField('application/json', 'Content-Type');
@@ -2855,6 +2857,7 @@ function run(argv){
     function expandPost(action){
       var req = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/pet-quiz.php'));
       req.setHTTPMethod('POST');
+      req.setValueForHTTPHeaderField('1', 'X-WordPaper-Local');
       req.setHTTPBody($.NSString.stringWithString(JSON.stringify({ action: action, quizId: lastQuizGeom.id })).dataUsingEncoding($.NSUTF8StringEncoding));
       req.setValueForHTTPHeaderField('application/json', 'Content-Type');
       $.NSURLConnection.sendAsynchronousRequestQueueCompletionHandler(req, $.NSOperationQueue.mainQueue, function(resp, data, err){});
@@ -2862,6 +2865,7 @@ function run(argv){
     function answerPost(idx){
       var req = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/pet-quiz.php'));
       req.setHTTPMethod('POST');
+      req.setValueForHTTPHeaderField('1', 'X-WordPaper-Local');
       req.setHTTPBody($.NSString.stringWithString(JSON.stringify({ action: 'answer', picked: idx, quizId: lastQuizGeom.id })).dataUsingEncoding($.NSUTF8StringEncoding));
       req.setValueForHTTPHeaderField('application/json', 'Content-Type');
       $.NSURLConnection.sendAsynchronousRequestQueueCompletionHandler(req, $.NSOperationQueue.mainQueue, function(resp, data, err){});
@@ -2870,6 +2874,7 @@ function run(argv){
     function skipPost(){
       var req = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/pet-quiz.php'));
       req.setHTTPMethod('POST');
+      req.setValueForHTTPHeaderField('1', 'X-WordPaper-Local');
       req.setHTTPBody($.NSString.stringWithString(JSON.stringify({ action: 'skip', quizId: lastQuizGeom.id })).dataUsingEncoding($.NSUTF8StringEncoding));
       req.setValueForHTTPHeaderField('application/json', 'Content-Type');
       $.NSURLConnection.sendAsynchronousRequestQueueCompletionHandler(req, $.NSOperationQueue.mainQueue, function(resp, data, err){});
@@ -2878,6 +2883,7 @@ function run(argv){
     function sentencePost(){
       var req = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/pet-sentence-window.php?action=open'));
       req.setHTTPMethod('POST');
+      req.setValueForHTTPHeaderField('1', 'X-WordPaper-Local');
       $.NSURLConnection.sendAsynchronousRequestQueueCompletionHandler(req, $.NSOperationQueue.mainQueue, function(resp, data, err){});
     }
     var qgrip = $[QuizName].alloc.initWithFrame($.NSMakeRect(0, 0, cardW, cardH));
@@ -3280,7 +3286,7 @@ function run(argv){
   pauseQuizPoll();
 
   var shortcutApi = (${patrickShortcuts.createShortcuts.toString()})();
-  ${fs.readFileSync(path.join(ROOT, 'lib', 'patrick-keyboard-native.js'), 'utf8')}
+  ${fs.readFileSync(path.join(ROOT, 'lib', 'patrick-keyboard-native.js'), 'utf8').replace("req.setHTTPMethod('POST');", "req.setHTTPMethod('POST'); req.setValueForHTTPHeaderField('1', 'X-WordPaper-Local');")}
 
   // ---- 自适应主循环（动画/交互 50ms，抽查/情绪 150ms，静止空闲/播客静态 500ms，锁屏 750ms）----
   var MAIN_BASE_SEC = 0.50;
@@ -4740,6 +4746,7 @@ function run(argv){
     var tok = renderToken;
     var req = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString(renderUrl + '?w=' + nw + '&h=' + nh));
     req.setHTTPMethod('POST');
+    req.setValueForHTTPHeaderField('1', 'X-WordPaper-Local');
     $.NSURLConnection.sendAsynchronousRequestQueueCompletionHandler(req, $.NSOperationQueue.mainQueue, function(resp, data, err){
       if (tok !== renderToken) return;            // 已有更新请求，丢弃这次
       img = $.NSImage.alloc.initWithContentsOfFile(pngPath);
@@ -6061,6 +6068,7 @@ function run(){
     var urlStr = 'http://127.0.0.1:${port}/' + (dir > 0 ? 'next' : 'prev') + '.php';
     var req = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString(urlStr));
     req.setHTTPMethod('POST');
+    req.setValueForHTTPHeaderField('1', 'X-WordPaper-Local');
     $.NSURLConnection.sendSynchronousRequestReturningResponseError(req, $(), $());
   }
   $.NSEvent.addGlobalMonitorForEventsMatchingMaskHandler($.NSEventMaskKeyDown, function(e){
@@ -6119,15 +6127,47 @@ function startHotkey() {
  * 点击经 127.0.0.1:PORT/menu.php 回到本进程执行;菜单内容 10s 刷新一次 +
  * 每次命令完成后立即刷新。菜单栏脚本随伴侣进程存活,server 死亡时伴侣
  * follow-server 自杀,图标随 App 一同消失(不再有「看不见的僵尸实例」)。 */
-/* 把请求原样转给主服务(同机回环)。仅用于 /api/export/* 这类只读、需登录态的接口。 */
+/* 把只读导出请求转给主服务(同机回环)。严格限定 GET/HEAD + 归一化精确白名单 + Origin 校验与透传。 */
+const EXPORT_PROXY_ALLOWLIST = new Set(['/api/export', '/api/export/progress']);
 function proxyToMainApi(req, res) {
+  if (!['GET', 'HEAD'].includes(req.method)) {
+    res.writeHead(405, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ error: 'Method Not Allowed' }));
+  }
+  const rawUrl = String(req.url || '');
+  const rawPath = rawUrl.split('?')[0];
+  if (/(?:\.\.|%2e|%2f|%5c|\\|\0|[\x00-\x1f])/i.test(rawPath)) {
+    res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ error: 'invalid export path' }));
+  }
+  let parsed;
+  try { parsed = new URL(rawUrl, 'http://127.0.0.1'); }
+  catch {
+    res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ error: 'invalid export path' }));
+  }
+  if (!EXPORT_PROXY_ALLOWLIST.has(parsed.pathname)) {
+    res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ error: 'Not Found' }));
+  }
+  const hasOrigin = Object.prototype.hasOwnProperty.call(req.headers, 'origin');
+  const hasReferer = Object.prototype.hasOwnProperty.call(req.headers, 'referer');
+  if (hasOrigin && !isAllowedOrigin(req.headers.origin)) {
+    res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ error: 'forbidden origin' }));
+  }
+  if (!hasOrigin && hasReferer && !isAllowedOrigin(req.headers.referer)) {
+    res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ error: 'forbidden origin' }));
+  }
   let target;
-  try { target = new URL(serverBase()); } catch { res.writeHead(502); return res.end(JSON.stringify({ error: '主服务地址无效' })); }
+  try { target = new URL(serverBase()); } catch { res.writeHead(502, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: '主服务地址无效' })); }
   const headers = {};
   if (req.headers.cookie) headers.Cookie = req.headers.cookie;
   if (req.headers.accept) headers.Accept = req.headers.accept;
+  if (hasOrigin && req.headers.origin) headers.Origin = req.headers.origin;
   const upstream = http.request({
-    hostname: target.hostname, port: target.port || 80, path: req.url, method: req.method, headers, timeout: 20000,
+    hostname: target.hostname, port: target.port || 80, path: parsed.pathname + parsed.search, method: req.method, headers, timeout: 20000,
   }, resp => {
     const out = {};
     if (resp.headers['content-type']) out['Content-Type'] = resp.headers['content-type'];
@@ -6136,9 +6176,9 @@ function proxyToMainApi(req, res) {
     res.writeHead(resp.statusCode || 502, out);
     resp.pipe(res);
   });
-  upstream.on('error', () => { try { res.writeHead(502, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '主服务未运行' })); } catch {} });
+  upstream.on('error', () => { try { if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: '主服务未运行' })); } } catch {} });
   upstream.on('timeout', () => { upstream.destroy(); });
-  req.pipe(upstream);
+  upstream.end();
 }
 
 function serverBase() {
@@ -8349,24 +8389,120 @@ function sendCompressed(req, res, status, headers, body) {
   res.end(buf);
 }
 
-function readBody(req, cb) {
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_MEDIA_BODY_BYTES = 25 * 1024 * 1024;
+function readBody(req, resOrCb, cbOrMax, maybeMax) {
+  const hasRes = typeof resOrCb !== 'function';
+  const res = hasRes ? resOrCb : null;
+  const cb = hasRes ? cbOrMax : resOrCb;
+  const maxBytes = hasRes ? maybeMax : cbOrMax;
+  const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? maxBytes : MAX_BODY_BYTES;
+  const rejectTooLarge = () => {
+    if (res && !res.headersSent) {
+      res.writeHead(413, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Connection: 'close' });
+      res.end(JSON.stringify({ ok: false, error: '请求体过大' }), () => { try { req.destroy(); } catch {} });
+    } else {
+      try { req.destroy(); } catch {}
+    }
+  };
+  const declared = Number(req.headers['content-length']);
+  if (Number.isFinite(declared) && declared > limit) {
+    req.resume();
+    return rejectTooLarge();
+  }
   const chunks = [];
-  req.on('data', c => chunks.push(c));
-  req.on('end', () => cb(Buffer.concat(chunks)));
+  let total = 0;
+  let done = false;
+  req.on('data', c => {
+    if (done) return;
+    total += c.length;
+    if (total > limit) {
+      done = true;
+      chunks.length = 0;
+      return rejectTooLarge();
+    }
+    chunks.push(c);
+  });
+  req.on('end', () => {
+    if (done) return;
+    done = true;
+    cb(Buffer.concat(chunks));
+  });
+  req.on('error', () => { done = true; chunks.length = 0; });
 }
-function trustedLocalMutation(req) {
-  const source = req.headers.origin || req.headers.referer || '';
-  if (!source) return true; // 原生 JXA 与本机 server.js 代理不带 Origin
-  try { return ['localhost', '127.0.0.1', '::1'].includes(new URL(source).hostname); }
+function companionListenPort() {
+  const addr = typeof server !== 'undefined' && server && typeof server.address === 'function' ? server.address() : null;
+  return String((addr && addr.port) || CFG.port);
+}
+function validCompanionHost(hostHeader) {
+  const raw = String(hostHeader || '').trim().toLowerCase();
+  if (!raw || /[\s/\\@]/.test(raw)) return false;
+  const port = companionListenPort();
+  if (raw === `127.0.0.1:${port}` || raw === `localhost:${port}` || raw === `[::1]:${port}`) return true;
+  if (port === '80' && (raw === '127.0.0.1' || raw === 'localhost' || raw === '[::1]')) return true;
+  return false;
+}
+function allowedLocalOrigins() {
+  const port = companionListenPort();
+  const set = new Set([
+    `http://127.0.0.1:${port}`,
+    `http://localhost:${port}`,
+    `http://[::1]:${port}`,
+  ]);
+  const web = localWebOrigin(CFG.webOrigin);
+  if (web) {
+    set.add(web);
+    try {
+      const u = new URL(web);
+      const p = u.port ? `:${u.port}` : '';
+      set.add(`http://127.0.0.1${p}`);
+      set.add(`http://localhost${p}`);
+      set.add(`http://[::1]${p}`);
+    } catch {}
+  }
+  return set;
+}
+function isAllowedOrigin(source) {
+  try { return allowedLocalOrigins().has(new URL(String(source || '')).origin); }
   catch { return false; }
 }
+function isLoopbackRemote(req) {
+  return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket && req.socket.remoteAddress);
+}
+function hasTrustedLocalHeader(req) {
+  if (req.headers['x-wordpaper-local'] === '1') return true;
+  const uid = String(req.headers['x-wordpaper-user-id'] || '').trim();
+  return /^\d+$/.test(uid);
+}
+function trustedLocalMutation(req) {
+  if (!isLoopbackRemote(req)) return false;
+  const hasOrigin = Object.prototype.hasOwnProperty.call(req.headers, 'origin');
+  const hasReferer = Object.prototype.hasOwnProperty.call(req.headers, 'referer');
+  if (hasOrigin || hasReferer) {
+    if (hasOrigin && !isAllowedOrigin(req.headers.origin)) return false;
+    if (!hasOrigin && hasReferer && !isAllowedOrigin(req.headers.referer)) return false;
+    return true;
+  }
+  return hasTrustedLocalHeader(req);
+}
+function trustedHeadOrigin(req) {
+  const hasOrigin = Object.prototype.hasOwnProperty.call(req.headers, 'origin');
+  const hasReferer = Object.prototype.hasOwnProperty.call(req.headers, 'referer');
+  if (hasOrigin && !isAllowedOrigin(req.headers.origin)) return false;
+  if (!hasOrigin && hasReferer && !isAllowedOrigin(req.headers.referer)) return false;
+  return true;
+}
 function trustedModelRequest(req) {
-  const source = req.headers.origin || req.headers.referer || '';
-  if (!source) return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
-  try {
-    return [localWebOrigin(CFG.webOrigin), `http://localhost:${CFG.port}`, `http://127.0.0.1:${CFG.port}`]
-      .filter(Boolean).includes(new URL(source).origin);
-  } catch { return false; }
+  if (!isLoopbackRemote(req)) return false;
+  const hasOrigin = Object.prototype.hasOwnProperty.call(req.headers, 'origin');
+  const hasReferer = Object.prototype.hasOwnProperty.call(req.headers, 'referer');
+  if (hasOrigin || hasReferer) {
+    if (hasOrigin && !isAllowedOrigin(req.headers.origin)) return false;
+    if (!hasOrigin && hasReferer && !isAllowedOrigin(req.headers.referer)) return false;
+    return true;
+  }
+  if (req.method === 'GET' || req.method === 'HEAD') return true;
+  return hasTrustedLocalHeader(req);
 }
 function localWebOrigin(value) {
   try {
@@ -8444,6 +8580,13 @@ function parseMultipart(buf, boundary) {
 }
 
 const server = http.createServer((req, res) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  if (!validCompanionHost(req.headers.host)) {
+    res.writeHead(421, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: false, error: 'invalid host' }));
+  }
   const url = req.url.split('?')[0];
 
   if (url === '/pet-shortcuts.php') {
@@ -8451,7 +8594,7 @@ const server = http.createServer((req, res) => {
     if (req.method === 'GET') return reply(200, {ok:true, bindings:patrickShortcuts.normalize(CFG.patrickShortcuts)});
     if (req.method !== 'POST') {res.writeHead(405);return res.end();}
     if (!trustedLocalMutation(req)) {res.writeHead(403);return res.end();}
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload;try {payload=JSON.parse(body.toString('utf8'));} catch {return reply(400,{ok:false,error:'快捷键设置格式不正确'});}
       const checked=patrickShortcuts.validate(payload?.bindings);
       if(!checked.ok)return reply(400,checked);
@@ -8483,7 +8626,7 @@ const server = http.createServer((req, res) => {
   if (url === '/desktop/register') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!nativeLocalRequest(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let appPath, webOrigin;
       try {
         if (body.length > 16384) throw new Error('registration-too-large');
@@ -8514,28 +8657,41 @@ const server = http.createServer((req, res) => {
 
   // OCR endpoint (browser posts an image -> Vision -> text)
   if (url === '/ocr.php') {
-    if (req.method === 'HEAD') { res.writeHead(isMac ? 200 : 404); return res.end(); }
+    if (req.method === 'HEAD') {
+      if (!trustedHeadOrigin(req)) { res.writeHead(403); return res.end(); }
+      res.writeHead(isMac ? 200 : 404); return res.end();
+    }
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
-    return readBody(req, body => {
+    if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
+    return readBody(req, res, body => {
       const boundary = (req.headers['content-type'] || '').split('boundary=')[1];
       const img = boundary ? parseMultipart(body, boundary) : body;
-      if (!img) { res.writeHead(400); return res.end(JSON.stringify({ error: 'no image' })); }
-      const tmp = path.join(os.tmpdir(), 'dw_ocr.png');
-      fs.writeFileSync(tmp, img);
+      if (!img || !img.length) { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'no image' })); }
+      const tmp = path.join(os.tmpdir(), `dw_ocr-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.png`);
+      try {
+        fs.writeFileSync(tmp, img, { mode: 0o600, flag: 'wx' });
+      } catch (e) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'ocr-temp-write-failed' }));
+      }
       ocrImage(tmp, (err, text) => {
         try { fs.unlinkSync(tmp); } catch {}
-        if (err) { res.writeHead(500); return res.end(JSON.stringify({ error: err.message })); }
+        if (err) { res.writeHead(500, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: err.message })); }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ text }));
       });
-    });
+    }, MAX_MEDIA_BODY_BYTES);
   }
 
   // set-wallpaper endpoint (browser posts a rendered PNG -> set as desktop)
   if (url === '/set-wallpaper.php') {
-    if (req.method === 'HEAD') { res.writeHead(isMac ? 200 : 404); return res.end(); }
+    if (req.method === 'HEAD') {
+      if (!trustedHeadOrigin(req)) { res.writeHead(403); return res.end(); }
+      res.writeHead(isMac ? 200 : 404); return res.end();
+    }
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
-    return readBody(req, body => {
+    if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
+    return readBody(req, res, body => {
       const boundary = (req.headers['content-type'] || '').split('boundary=')[1];
       const img = boundary ? parseMultipart(body, boundary) : body;
       if (!img) { res.writeHead(400); return res.end(JSON.stringify({ error: 'no image' })); }
@@ -8561,7 +8717,7 @@ const server = http.createServer((req, res) => {
         res.writeHead(err ? 500 : 200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(err ? { error: err.message } : { ok: true }));
       });
-    });
+    }, MAX_MEDIA_BODY_BYTES);
   }
 
   // 网页把当前词库、每组数量和初筛结果同步给伴侣；各词库自己的页历史互不覆盖。
@@ -8569,7 +8725,7 @@ const server = http.createServer((req, res) => {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
     syncQuizUser(req);
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload;
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch { res.writeHead(400); return res.end(JSON.stringify({ ok: false, error: 'invalid json' })); }
       const library = String(payload.library || '');
@@ -8750,7 +8906,7 @@ const server = http.createServer((req, res) => {
       // 提醒变更默认只更新派大星，不重刷静态壁纸（仅当壁纸开启显示提醒时才重渲）。
       if (changedPageKeys) syncWallpaperToPet();
       else if ((changedWallpaperTheme || changedPattern || changedLayout || changedStyle || changedShowReminders || (CFG.showReminders && changedReminders)) && CFG.autoSetWallpaper) enqueueWallpaper();
-    });
+    }, MAX_MEDIA_BODY_BYTES);
   }
 
   // 小词灵点击词卡：登记首轮、立即补入一个新词；分组更新与同步事件一次原子保存。
@@ -8832,7 +8988,7 @@ const server = http.createServer((req, res) => {
     if(req.method!=='POST'){res.writeHead(405);return res.end();}
     if(!trustedLocalMutation(req)){res.writeHead(403);return res.end();}
     const reply=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
-    return readBody(req,body=>{
+    return readBody(req,res,body=>{
       let payload;try{payload=JSON.parse(body.toString());}catch{return reply(400,{ok:false,error:'invalid-request'});}
       if(url==='/pet-voice-preview.php' && payload?.action==='stop') {
         if(payload.id===voicePreviewId){voicePreviewUntil=0;voicePreviewId='';}
@@ -8870,7 +9026,7 @@ const server = http.createServer((req, res) => {
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
     let index = 0;
     try { const q = new URL(req.url, 'http://localhost').searchParams; index = parseInt(q.get('i') || '0', 10) || 0; } catch {}
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload = {};
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
       const result = patrickSpeakWord(index, payload.quizId);
@@ -8881,7 +9037,7 @@ const server = http.createServer((req, res) => {
   if (url === '/pet-key.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload = {};
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
       try { return handlePatrickShortcut(payload, res); }
@@ -8896,7 +9052,7 @@ const server = http.createServer((req, res) => {
   if (url === '/pet-speak-shown.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload = {};
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
       const spoken = startSpeakCardAudio(payload.id, payload.version);
@@ -8907,7 +9063,7 @@ const server = http.createServer((req, res) => {
   if (url === '/pet-speak-finished.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req,body=>{
+    return readBody(req,res,body=>{
       let payload={}; try { payload=JSON.parse(body.toString('utf8') || '{}') || {}; } catch {}
       const accepted=completeSpeakPart(payload.id,payload.part,payload.error===true);
       res.writeHead(200,{'Content-Type':'application/json'}); res.end(JSON.stringify({ok:true,accepted}));
@@ -9014,7 +9170,7 @@ const server = http.createServer((req, res) => {
   if (url === '/pet-sentence-notes.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload = {};
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
       const reply = (obj) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
@@ -9099,7 +9255,7 @@ const server = http.createServer((req, res) => {
   if (url === '/pet-sentence.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedModelRequest(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload = {};
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
       const lq = { ...(state.lastQuiz || {}) };
@@ -9199,7 +9355,7 @@ const server = http.createServer((req, res) => {
   if (url === '/pet-chat.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedModelRequest(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload = {};
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
       if (payload.reset) {
@@ -9243,7 +9399,7 @@ const server = http.createServer((req, res) => {
   if (url === '/pet-chat-session.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload = {};
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
       const action = String(payload.action || '');
@@ -9345,7 +9501,7 @@ const server = http.createServer((req, res) => {
   if (url === '/pet-ask.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedModelRequest(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload = {};
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
       const words = petFirstPassWords();
@@ -9415,7 +9571,7 @@ const server = http.createServer((req, res) => {
   if (url === '/pet-studio-settings.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload = {};
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch { res.writeHead(400); return res.end(JSON.stringify({ ok: false, error: 'invalid json' })); }
       const studio = petStudio.saveStudioState(payload.resetCombos ? Object.assign({}, payload, { actionCombos: petStudio.DEFAULT_ACTION_COMBOS }) : payload);
@@ -9450,7 +9606,7 @@ const server = http.createServer((req, res) => {
       res.writeHead(deleted ? 200 : 400, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: deleted, error: deleted ? undefined : '内置形象无法删除' }));
     }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload = {};
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch { res.writeHead(400); return res.end(JSON.stringify({ ok: false, error: 'invalid json' })); }
       try {
@@ -9462,12 +9618,12 @@ const server = http.createServer((req, res) => {
         res.writeHead(err.status || 400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err.message || '导入桌宠失败' }));
       }
-    });
+    }, MAX_MEDIA_BODY_BYTES);
   }
   if (url === '/pet-studio-test.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload = {};
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
       const studio = petStudio.loadStudioState();
@@ -9569,7 +9725,7 @@ const server = http.createServer((req, res) => {
   if (url === '/desktop-live-canvas.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       if (!body || !body.length) { res.writeHead(400); return res.end(JSON.stringify({ ok: false })); }
       const rawCt = String(req.headers['content-type'] || 'image/png');
       const parsedMeta = parseLiveCanvasThemeHeader(req.headers['x-wordpaper-theme']);
@@ -9607,7 +9763,7 @@ const server = http.createServer((req, res) => {
       });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, canvasVer: liveCanvasFrame.ver }));
-    });
+    }, MAX_MEDIA_BODY_BYTES);
   }
   if (url === '/desktop-live-canvas.png') {
     if (!liveCanvasFrame.buf) { res.writeHead(404); return res.end(); }
@@ -9628,7 +9784,7 @@ const server = http.createServer((req, res) => {
   if (url === '/desktop-live-podcast.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload = {};
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
       const active = payload.active !== undefined ? Boolean(payload.active) : podcastLiveState.active;
@@ -9823,7 +9979,7 @@ const server = http.createServer((req, res) => {
         patrickVisible: Boolean(patrickVisible),
         pendingAction: podcastActionCmd ? { seq: podcastActionSeq, action: podcastActionCmd, playing: podcastLiveState.playing } : null,
       }));
-    });
+    }, MAX_MEDIA_BODY_BYTES);
   }
   if (url === '/desktop-live-podcast.json') {
     const qp = new URL(req.url, 'http://localhost').searchParams;
@@ -9895,7 +10051,7 @@ const server = http.createServer((req, res) => {
   if (url === '/desktop-live-podcast-action.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload = {};
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
       const act = String(payload.action || '').trim();
@@ -9961,7 +10117,7 @@ const server = http.createServer((req, res) => {
   if (url === '/pet-subtitle.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload = {};
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch {}
       const mode = String(payload.mode || 'podcast');
@@ -10017,7 +10173,7 @@ const server = http.createServer((req, res) => {
   if (url === '/pet-quiz.php') {
     if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
     if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
-    return readBody(req, body => {
+    return readBody(req, res, body => {
       let payload;
       try { payload = JSON.parse(body.toString('utf8') || '{}'); } catch { res.writeHead(400); return res.end(JSON.stringify({ ok: false, error: 'invalid json' })); }
       const action = String(payload.action || '');
@@ -10107,7 +10263,12 @@ const server = http.createServer((req, res) => {
   }
   // 快捷键保留为手动换壁纸的独立能力；小词灵界面不再暴露这组重复按钮。
   const handleAdvance = (req, res, dir) => {
-    if (req.method === 'HEAD') { res.writeHead(isMac ? 200 : 404); return res.end(); }
+    if (req.method === 'HEAD') {
+      if (!trustedHeadOrigin(req)) { res.writeHead(403); return res.end(); }
+      res.writeHead(isMac ? 200 : 404); return res.end();
+    }
+    if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+    if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
     const now = Date.now();
     if (now - lastAdvanceAt < 350) {   // 服务端安全阀：防幽灵连发
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -10141,7 +10302,12 @@ const server = http.createServer((req, res) => {
 
   // summon / hide the floating pet (called by the website control panel)
   if (url === '/pet.php') {
-    if (req.method === 'HEAD') { res.writeHead(isMac ? 200 : 404); return res.end(); }
+    if (req.method === 'HEAD') {
+      if (!trustedHeadOrigin(req)) { res.writeHead(403); return res.end(); }
+      res.writeHead(isMac ? 200 : 404); return res.end();
+    }
+    if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+    if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
     let action = 'status';
     try { action = new URL(req.url, 'http://localhost').searchParams.get('action') || 'status'; } catch {}
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -10163,6 +10329,8 @@ const server = http.createServer((req, res) => {
   // ONLY when sips finished, so the pet's synchronous POST + reload gets the new
   // image. No window respawn — stays sharp while dragging.
   if (url === '/pet-render.php') {
+    if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+    if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
     let w = 0, h = 0;
     try {
       const q = new URL(req.url, 'http://localhost').searchParams;
@@ -10180,7 +10348,12 @@ const server = http.createServer((req, res) => {
   // final resize: save the size to state + re-render crisp, respond when done.
   // The pet reloads the new PNG itself (poll timer) — no window restart.
   if (url === '/pet-size.php') {
-    if (req.method === 'HEAD') { res.writeHead(isMac ? 200 : 404); return res.end(); }
+    if (req.method === 'HEAD') {
+      if (!trustedHeadOrigin(req)) { res.writeHead(403); return res.end(); }
+      res.writeHead(isMac ? 200 : 404); return res.end();
+    }
+    if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+    if (!trustedLocalMutation(req)) { res.writeHead(403); return res.end(); }
     if (CFG.petMode !== 'card' || !CFG.petEnabled || fs.existsSync(PET_CLOSED_PATH)) { res.writeHead(409); return res.end(); }
     let w = 0, h = 0;
     try {
@@ -10236,7 +10409,7 @@ const server = http.createServer((req, res) => {
   /* /api/export/* 转发给主服务。
    * 页面既可能由主服务(8770)提供,也可能由伴侣自己(8771)提供;伴侣不实现业务 API,
    * 但用户的会话 cookie 在主服务上 —— 原样透传 Cookie/Content-Disposition 即可。 */
-  if (url.startsWith('/api/export/')) {
+  if (url === '/api/export' || url.startsWith('/api/export/')) {
     return proxyToMainApi(req, res);
   }
   // 菜单栏图标的数据源(JXA 子进程 10s 拉一次;密钥头防其它本机进程干扰显示)

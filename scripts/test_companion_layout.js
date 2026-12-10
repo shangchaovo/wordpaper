@@ -25,7 +25,15 @@ async function waitForServer(base) {
   throw new Error('companion did not start');
 }
 async function json(base, url, options) {
-  const r = await fetch(base + url, options);
+  const opts = options ? { ...options } : {};
+  if (opts.method && opts.method !== 'GET' && opts.method !== 'HEAD') {
+    const h = { ...(opts.headers || {}) };
+    if (!('Origin' in h) && !('origin' in h) && !('X-WordPaper-Local' in h) && !('x-wordpaper-local' in h)) {
+      h['X-WordPaper-Local'] = '1';
+    }
+    opts.headers = h;
+  }
+  const r = await fetch(base + url, opts);
   const data = await r.json().catch(() => ({}));
   return { status: r.status, data };
 }

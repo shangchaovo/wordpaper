@@ -25,7 +25,15 @@ async function waitForServer(base) {
 }
 
 async function json(base, url, options) {
-  const response = await fetch(base + url, options);
+  const opts = options ? { ...options } : {};
+  if (opts.method && opts.method !== 'GET' && opts.method !== 'HEAD') {
+    const h = { ...(opts.headers || {}) };
+    if (!('Origin' in h) && !('origin' in h) && !('X-WordPaper-Local' in h) && !('x-wordpaper-local' in h)) {
+      h['X-WordPaper-Local'] = '1';
+    }
+    opts.headers = h;
+  }
+  const response = await fetch(base + url, opts);
   const data = await response.json().catch(() => ({}));
   return { status: response.status, data };
 }
@@ -127,5 +135,157 @@ async function json(base, url, options) {
   } finally {
     child.kill('SIGTERM');
     fs.rmSync(temp, { recursive: true, force: true });
+  }
+
+  // ---- Wave 1 security hardening regression suite (Host, /api/export proxy, write endpoints, readBody 413, OCR temp, security headers) ----
+  const secTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'wordpaper-companion-sec-'));
+  const mockHits = [];
+  const mockMain = http.createServer((req, res) => {
+    mockHits.push({ method: req.method, url: req.url, cookie: req.headers.cookie || '', origin: req.headers.origin || '' });
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': 'attachment; filename="export.json"' });
+    res.end(JSON.stringify({ ok: true, path: req.url }));
+  });
+  await new Promise(resolve => mockMain.listen(0, '127.0.0.1', resolve));
+  const mainPort = mockMain.address().port;
+  const webOrigin = `http://localhost:${mainPort}`;
+  const secPort = await freePort();
+  const secBase = `http://127.0.0.1:${secPort}`;
+  const secChild = spawn(process.execPath, [path.join(__dirname, '..', 'companion.js')], {
+    cwd: path.join(__dirname, '..'), stdio: 'ignore',
+    env: Object.assign({}, process.env, {
+      WORDPAPER_TEST_MODE: '1', WORDPAPER_PORT: String(secPort),
+      WORDPAPER_WEB_ORIGIN: webOrigin,
+      WORDPAPER_COMPANION_DATA_DIR: secTemp,
+      WORDPAPER_STATE_PATH: path.join(secTemp, 'state.json'),
+      WORDPAPER_CONFIG_PATH: path.join(secTemp, 'config.json'),
+      WORDPAPER_CUSTOM_WORDS_PATH: path.join(secTemp, 'custom-words.json'),
+    }),
+  });
+
+  function rawReq(portNum, { method = 'GET', path: reqPath = '/status.json', headers = {}, body = null, chunked = false }) {
+    return new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: portNum, method, path: reqPath, headers }, res => {
+        const chunks = [];
+        res.on('data', c => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+      });
+      req.on('error', reject);
+      if (chunked && body) {
+        const step = 256 * 1024;
+        for (let off = 0; off < body.length; off += step) {
+          if (req.destroyed) break;
+          req.write(body.subarray(off, off + step));
+        }
+        req.end();
+      } else {
+        if (body) req.write(body);
+        req.end();
+      }
+    });
+  }
+
+  try {
+    await waitForServer(secBase);
+
+    // 1. Security headers + Host allowlist (421)
+    for (const badHost of [`evil.example:${secPort}`, '127.0.0.1:9999', '127.0.0.1', 'localhost']) {
+      const r = await rawReq(secPort, { path: '/status.json', headers: { Host: badHost } });
+      assert.equal(r.status, 421, `bad Host ${badHost} must return 421`);
+      assert.equal(r.headers['x-content-type-options'], 'nosniff');
+      assert.equal(r.headers['x-frame-options'], 'DENY');
+      assert.equal(r.headers['referrer-policy'], 'same-origin');
+    }
+    for (const goodHost of [`127.0.0.1:${secPort}`, `localhost:${secPort}`, `[::1]:${secPort}`]) {
+      const r = await rawReq(secPort, { path: '/status.json', headers: { Host: goodHost } });
+      assert.equal(r.status, 200, `valid Host ${goodHost} must succeed`);
+      assert.equal(r.headers['x-content-type-options'], 'nosniff');
+      assert.equal(r.headers['x-frame-options'], 'DENY');
+      assert.equal(r.headers['referrer-policy'], 'same-origin');
+    }
+
+    // 2. S2 /api/export/* proxy hardening
+    const badExports = [
+      ['GET', '/api/export/../../healthz', {}, 400],
+      ['GET', '/api/export/%2e%2e/%2e%2e/healthz', {}, 400],
+      ['GET', '/api/export/%2E%2E/api/unpair', {}, 400],
+      ['GET', '/api/export/..\\..\\healthz', {}, 400],
+      ['POST', '/api/export/progress', { Origin: secBase }, 405],
+      ['POST', '/api/export/../../api/unpair', {}, 405],
+      ['GET', '/api/export/other', {}, 404],
+      ['GET', '/api/export/progress?format=csv', { Origin: 'https://evil.example' }, 403],
+      ['GET', '/api/export/progress?format=csv', { Origin: 'http://localhost:1' }, 403],
+    ];
+    for (const [method, p, hdrs, expected] of badExports) {
+      const r = await rawReq(secPort, { method, path: p, headers: { Host: `127.0.0.1:${secPort}`, ...hdrs } });
+      assert.equal(r.status, expected, `${method} ${p} must return ${expected}, got ${r.status}`);
+    }
+    assert.equal(mockHits.length, 0, 'blocked export requests must never reach main server');
+
+    const okExport1 = await rawReq(secPort, {
+      method: 'GET', path: '/api/export/progress?format=csv',
+      headers: { Host: `127.0.0.1:${secPort}`, Origin: secBase, Cookie: 'wp_session=abc' },
+    });
+    assert.equal(okExport1.status, 200, 'valid /api/export/progress must proxy');
+    assert.equal(mockHits[0].url, '/api/export/progress?format=csv');
+    assert.equal(mockHits[0].cookie, 'wp_session=abc');
+    assert.equal(mockHits[0].origin, secBase);
+
+    const okExport2 = await rawReq(secPort, {
+      method: 'GET', path: '/api/export',
+      headers: { Host: `127.0.0.1:${secPort}`, Cookie: 'wp_session=abc' },
+    });
+    assert.equal(okExport2.status, 200, 'direct backup link /api/export must proxy');
+    assert.equal(mockHits[1].url, '/api/export');
+
+    // 3. Write endpoint hardening (GET 405, foreign/null/other-port/no-header POST 403, valid callers allowed)
+    const writeEndpoints = ['/set-wallpaper.php', '/ocr.php', '/next.php', '/prev.php', '/pet.php?action=status', '/pet-render.php?w=320&h=360', '/pet-size.php?w=320&h=360'];
+    for (const ep of writeEndpoints) {
+      assert.equal((await fetch(secBase + ep)).status, 405, `GET ${ep} must be 405`);
+      assert.equal((await fetch(secBase + ep, { method: 'POST', headers: { Origin: 'https://evil.example' } })).status, 403, `foreign Origin POST ${ep} must be 403`);
+      assert.equal((await fetch(secBase + ep, { method: 'POST', headers: { Origin: 'http://localhost:1' } })).status, 403, `other-port Origin POST ${ep} must be 403`);
+      assert.equal((await fetch(secBase + ep, { method: 'POST', headers: { Origin: 'null' } })).status, 403, `null Origin POST ${ep} must be 403`);
+      assert.equal((await fetch(secBase + ep, { method: 'POST' })).status, 403, `no-Origin no-local-header POST ${ep} must be 403`);
+    }
+    for (const headEp of ['/ocr.php', '/set-wallpaper.php', '/pet.php', '/pet-size.php', '/next.php', '/prev.php']) {
+      assert.equal((await fetch(secBase + headEp, { method: 'HEAD', headers: { Origin: 'https://evil.example' } })).status, 403, `foreign Origin HEAD ${headEp} must be 403`);
+      const probe = await fetch(secBase + headEp, { method: 'HEAD' });
+      assert.equal(probe.status, process.platform === 'darwin' ? 200 : 404, `proxy HEAD probe ${headEp} must stay working`);
+    }
+    // Legitimate callers: companion Origin, webOrigin, X-WordPaper-Local, X-WordPaper-User-Id (server proxy)
+    assert.equal((await fetch(secBase + '/pet.php?action=status', { method: 'POST', headers: { Origin: secBase } })).status, 200);
+    assert.equal((await fetch(secBase + '/pet.php?action=status', { method: 'POST', headers: { Origin: webOrigin } })).status, 200);
+    assert.equal((await fetch(secBase + '/pet.php?action=status', { method: 'POST', headers: { 'X-WordPaper-Local': '1' } })).status, 200);
+    assert.equal((await fetch(secBase + '/pet.php?action=status', { method: 'POST', headers: { 'X-WordPaper-User-Id': '7' } })).status, 200);
+    assert.equal((await fetch(secBase + '/next.php', { method: 'POST', headers: { 'X-WordPaper-Local': '1' } })).status, 200);
+    assert.equal((await fetch(secBase + '/pet-render.php?w=320&h=360', { method: 'POST', headers: { 'X-WordPaper-Local': '1' } })).status, 200);
+
+    // 4. readBody size limit -> 413 (both Content-Length and chunked)
+    const oversized = Buffer.alloc(2 * 1024 * 1024 + 1024, 0x61);
+    const tooBigDeclared = await rawReq(secPort, {
+      method: 'POST', path: '/pet-shortcuts.php',
+      headers: { Host: `127.0.0.1:${secPort}`, 'X-WordPaper-Local': '1', 'Content-Type': 'application/json', 'Content-Length': String(oversized.length) },
+      body: oversized,
+    });
+    assert.equal(tooBigDeclared.status, 413, 'oversized Content-Length body must return 413');
+    const tooBigChunked = await rawReq(secPort, {
+      method: 'POST', path: '/pet-shortcuts.php',
+      headers: { Host: `127.0.0.1:${secPort}`, 'X-WordPaper-Local': '1', 'Content-Type': 'application/json', 'Transfer-Encoding': 'chunked' },
+      body: oversized, chunked: true,
+    });
+    assert.equal(tooBigChunked.status, 413, 'oversized chunked body must return 413');
+
+    // 5. OCR temp file isolation (no fixed /tmp/dw_ocr.png) + JXA X-WordPaper-Local verification
+    const emptyOcr = await fetch(secBase + '/ocr.php', { method: 'POST', headers: { Origin: secBase }, body: Buffer.alloc(0) });
+    assert.equal(emptyOcr.status, 400);
+    const compSrc = fs.readFileSync(path.join(__dirname, '..', 'companion.js'), 'utf8');
+    assert.ok(!compSrc.includes("path.join(os.tmpdir(), 'dw_ocr.png')"), 'OCR must not use fixed /tmp/dw_ocr.png');
+    assert.ok(compSrc.includes('dw_ocr-${process.pid}-'), 'OCR temp file must include process.pid and random suffix');
+    assert.ok(compSrc.includes("flag: 'wx'"), 'OCR temp file must be created exclusively (wx)');
+
+    console.log('PASS companion Wave 1 security hardening (Host 421, /api/export proxy allowlist, write endpoint POST+Origin/Local, readBody 413, OCR random temp, security headers)');
+  } finally {
+    secChild.kill('SIGTERM');
+    await new Promise(resolve => mockMain.close(resolve));
+    fs.rmSync(secTemp, { recursive: true, force: true });
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
