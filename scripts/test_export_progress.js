@@ -222,7 +222,44 @@ function makeClient(base) {
     const aTotal = (await a.req('/api/export/progress?format=json')).data.total;
     assert.equal(aTotal, 3, 'account A unaffected by B import');
 
-    console.log('PASS progress export+import (auth, CSV BOM+escaping, JSON shape, account isolation, round-trip, merge semantics, backup format)');
+    // -- S4 原型链污染防护 + dryRun 不修改原对象
+    const protoRaw = JSON.stringify({
+      dryRun: true,
+      payload: {
+        __proto__: { words: { 'polluted|x': { word: { word: 'polluted', meaning: 'x' }, stage: 3 } } },
+        constructor: { words: { 'ctor|x': { word: { word: 'ctor', meaning: 'x' }, stage: 3 } } },
+        prototype: { words: { 'proto|x': { word: { word: 'proto', meaning: 'x' }, stage: 3 } } },
+        cet4: {
+          words: {
+            __proto__: { word: { word: 'evil', meaning: 'evil' }, stage: 5 },
+            'amuse|v. 消遣, 娱乐': {
+              word: { word: 'amuse', pos: 'v.', meaning: 'v. 消遣, 娱乐' },
+              stage: 7, learnedCount: 99, reviewCount: 99, successCount: 99, failCount: 0,
+            },
+          },
+        },
+      },
+    });
+    const beforeDryProto = await a.req('/api/state');
+    const stageBefore = beforeDryProto.data.state.review.cet4.words['amuse|v. 消遣, 娱乐'].stage;
+    assert.ok(stageBefore < 7, 'precondition: stageBefore < 7, got ' + stageBefore);
+    const dryProto = await a.req('/api/import/progress', { method: 'POST', body: protoRaw });
+    assert.equal(dryProto.status, 200, JSON.stringify(dryProto.data));
+    assert.equal(dryProto.data.dryRun, true);
+    assert.equal(dryProto.data.upgraded, 1, 'valid word upgrade counted in dryRun');
+    assert.equal(dryProto.data.added, 0, 'polluting __proto__/constructor/prototype keys must be ignored');
+    assert.deepEqual(Object.keys(dryProto.data.libraries), ['cet4'], 'only safe library keys reported');
+    // Verify dryRun did NOT mutate stored state
+    const afterDryProto = await a.req('/api/state');
+    assert.equal(afterDryProto.data.state.review.cet4.words['amuse|v. 消遣, 娱乐'].stage, stageBefore, 'dryRun must not mutate stage');
+    // Also test words-array format with polluting library name
+    const badArray = await a.req('/api/import/progress', {
+      method: 'POST',
+      body: JSON.stringify({ payload: { words: [{ library: '__proto__', word: 'bad', meaning: 'x', stage: 2 }] } }),
+    });
+    assert.equal(badArray.status, 400, 'only-polluting words array must be rejected');
+
+    console.log('PASS progress export+import (auth, CSV BOM+escaping, JSON shape, account isolation, round-trip, merge semantics, backup format, proto-pollution & dryRun immutability)');
   } finally {
     child.kill('SIGKILL');
     fs.rmSync(temp, { recursive: true, force: true });

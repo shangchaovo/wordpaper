@@ -101,13 +101,29 @@ function makeClient(base) {
     assert.ok(names.includes('rootuser') && names.includes('bobuser'), 'user list must include both');
     const bobRow = users.data.users.find(u => u.username === 'bobuser');
 
-    // -- 改密码：新密码可登录，旧密码失效
+    // -- 改密码：新密码可登录，旧密码失效，且同事务吊销该用户现有全部会话
+    const bobBefore = await bob.req('/api/session');
+    assert.equal(bobBefore.status, 200, 'bob session must be valid before password reset');
     const reset = await admin2.req('/api/admin/password', { method: 'POST', body: JSON.stringify({ userId: bobRow.id, password: 'newbobpass99' }) });
     assert.equal(reset.status, 200, JSON.stringify(reset.data));
+    const bobAfter = await bob.req('/api/session');
+    assert.equal(bobAfter.status, 401, 'bob existing session must be revoked after password reset');
     const oldLogin = await makeClient(base).req('/api/auth/login', { method: 'POST', body: JSON.stringify({ username: 'bobuser', password: 'bobpass12345' }) });
     assert.equal(oldLogin.status, 401, 'old password must stop working');
     const newLogin = await makeClient(base).req('/api/auth/login', { method: 'POST', body: JSON.stringify({ username: 'bobuser', password: 'newbobpass99' }) });
     assert.equal(newLogin.status, 200, 'new password must work');
+
+    // -- OAuth-only 账号(无 password_credentials 行)改密码时必须 UPSERT 写入凭据并吊销现有会话
+    const { openStorage } = require('../lib/storage');
+    const oauthStore = openStorage(temp);
+    const fedUser = oauthStore.findOrCreateFederatedUser('google', 'sub-admin-test', { email: 'oauthonly@example.test', emailVerified: true, displayName: 'oauthonly' }).user;
+    assert.equal(oauthStore.accountCredentials(fedUser.id).passwordHash, '', 'federated user starts without password_credentials');
+    oauthStore.close();
+    const resetOauth = await admin2.req('/api/admin/password', { method: 'POST', body: JSON.stringify({ userId: fedUser.id, password: 'oauthResetPw99' }) });
+    assert.equal(resetOauth.status, 200, JSON.stringify(resetOauth.data));
+    const verifyStore = openStorage(temp);
+    assert.match(verifyStore.accountCredentials(fedUser.id).passwordHash, /^scrypt\$/, 'admin password reset must UPSERT password_credentials for OAuth-only user');
+    verifyStore.close();
 
     // -- 短密码拒绝
     const shortPw = await admin2.req('/api/admin/password', { method: 'POST', body: JSON.stringify({ userId: bobRow.id, password: '123' }) });

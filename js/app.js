@@ -3,6 +3,15 @@
 (function () {
   'use strict';
 
+  function companionCsrfHeaders(extra) {
+    const h = Object.assign({}, extra || {});
+    try {
+      const tok = window.Store && window.Store.csrfToken && window.Store.csrfToken();
+      if (tok) h['X-CSRF-Token'] = tok;
+    } catch {}
+    return h;
+  }
+
   const SIZES = {
     'desktop-1920x1080': { w: 1920, h: 1080, label: '电脑 · 1920×1080' },
     'desktop-2560x1440': { w: 2560, h: 1440, label: '电脑 · 2560×1440 (2K)' },
@@ -2076,7 +2085,7 @@
   async function drivePetNextPage() {
     if (!petCurrentSupported) return null;   // 旧伴侣无当前页端点，直接走本地兜底
     try {
-      const r = await fetch('pet-page.php?dir=1&skipWallpaper=1', { method: 'POST' });
+      const r = await fetch('pet-page.php?dir=1&skipWallpaper=1', { method: 'POST', headers: companionCsrfHeaders() });
       if (!r.ok) return null;
       const j = await r.json();
       if (!j || j.ok === false) return null;
@@ -2836,7 +2845,7 @@
   function celebratePlanHit() {
     if (Store.isGuest()) { toast('今日目标达成！'); return; }
     toast('今日目标达成！派大星为你欢呼～');
-    try { fetch('pet-celebrate.php', { method: 'POST' }); } catch (e) {}
+    try { fetch('pet-celebrate.php', { method: 'POST', headers: companionCsrfHeaders() }); } catch (e) {}
   }
 
   /* 导入背单词进度:读文件 → 先 dryRun 看统计,再真正落库。
@@ -3467,7 +3476,7 @@
       // 不依赖 companionUp 缓存:页面刚打开时它还是 false,会让抽查永远不触发。
       // 直接 POST,伴侣不在就静默失败(下一次 tick 再试)。
       const r = await fetch('pet-quiz.php', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: companionCsrfHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           action: 'offer', library: settings.library,
           words: due.slice(0, 8).map(item => Object.assign({}, item.word, { stage: item.stage, due: item.due })),
@@ -3657,7 +3666,7 @@
         };
         if (bgChanged) payload.bgImage = settings.bgImage || '';
         const response = await fetch('pet-sync.php', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          method: 'POST', headers: companionCsrfHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(payload),
         });
         if (response.ok) lastSyncedBgImage = settings.bgImage;
@@ -3688,7 +3697,7 @@
         if (!blob || seq !== canvasPushSeq) return;
         const fd = new FormData();
         fd.append('image', blob, 'wallpaper.png');
-        await fetch('set-wallpaper.php', { method: 'POST', body: fd });
+        await fetch('set-wallpaper.php', { method: 'POST', headers: companionCsrfHeaders(), body: fd });
       } catch {
         releaseCanvasMemory(canvas);
       }
@@ -3748,7 +3757,7 @@
     fd.append('image', blob, 'wallpaper.png');
     let ok = false;
     try {
-      const resp = await fetch('set-wallpaper.php', { method: 'POST', body: fd });
+      const resp = await fetch('set-wallpaper.php', { method: 'POST', headers: companionCsrfHeaders(), body: fd });
       const body = await resp.json();
       ok = resp.ok && body && body.ok === true;
     } catch { ok = false; }
@@ -3836,7 +3845,7 @@
     const dockBtn = $('#btn-pet-dock');
     [btn, topBtn, dockBtn].filter(Boolean).forEach(b => { b.disabled = true; });
     try {
-      const resp = await fetch('companion/start', { method: 'POST' });
+      const resp = await fetch('companion/start', { method: 'POST', headers: companionCsrfHeaders() });
       const j = await resp.json();
       if (!j.ok) { toast('启动失败：' + (j.error || '未知错误')); return; }
       if (j.already) toast('桌面伴侣已在运行 ✓');
@@ -3951,7 +3960,7 @@
     const button = $('#btn-pet-dock');
     if (button) button.disabled = true;
     try {
-      const response = await fetch(path, { method: 'POST' });
+      const response = await fetch(path, { method: 'POST', headers: companionCsrfHeaders() });
       const state = await response.json();
       if (!response.ok || !state.ok) throw new Error(state.error || '桌面伴侣没有响应');
       syncPetControls(state);

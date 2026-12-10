@@ -67,6 +67,34 @@ const updater = require('../lib/updater');
       await assert.rejects(updater.latestRelease(), /尚未|正式发布/);
     }
     console.log('PASS drafts, prereleases, missing/incomplete assets and foreign URLs never announce an update');
+
+    // Missing asset.digest falls back to SHA256SUMS.txt; missing both rejects
+    const noDigestAsset = { ...valid.assets[0] };
+    delete noDigestAsset.digest;
+    release = {
+      ...valid,
+      assets: [
+        noDigestAsset,
+        { name: 'SHA256SUMS.txt', state: 'uploaded', size: 128,
+          browser_download_url: 'https://github.com/shangchaovo/wordpaper/releases/download/companion-v2.6.1/SHA256SUMS.txt' },
+      ],
+    };
+    const fromSums = await updater.latestRelease();
+    assert.equal(fromSums.sha256, valid.assets[0].digest.slice(7));
+    release = { ...valid, assets: [noDigestAsset] };
+    await assert.rejects(updater.latestRelease(), /缺少 SHA-256 校验信息/);
+    checksumMissing = true;
+    release = {
+      ...valid,
+      assets: [
+        noDigestAsset,
+        { name: 'SHA256SUMS.txt', state: 'uploaded', size: 128,
+          browser_download_url: 'https://github.com/shangchaovo/wordpaper/releases/download/companion-v2.6.1/SHA256SUMS.txt' },
+      ],
+    };
+    await assert.rejects(updater.latestRelease(), /缺少 SHA-256 校验信息/);
+    checksumMissing = false;
+    console.log('PASS missing asset.digest falls back to SHA256SUMS.txt and rejects when both are absent');
     release = valid;
     calls.length = 0;
     process.env.HTTPS_PROXY = 'http://127.0.0.1:1300';

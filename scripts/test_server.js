@@ -209,6 +209,13 @@ function rawStatus(port, requestPath) {
     }
     assert.equal(proxyRateStatuses.filter(status => status === 400).length, 30);
     assert.equal(proxyRateStatuses.at(-1), 429, 'spoofed leftmost X-Forwarded-For bypassed rate limiting');
+    const pubSpoofedHost = await new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, method: 'GET', path: '/api/auth/providers', headers: { Host: 'evil.example' } }, res => {
+        res.resume(); res.on('end', () => resolve(res.statusCode));
+      });
+      req.on('error', reject); req.end();
+    });
+    assert.equal(pubSpoofedHost, 421, 'public mode with WORDPAPER_PUBLIC_ORIGIN must reject foreign Host with 421');
 
     await stopServer(running.child);
     running = await startServer(port, dataDir, {
@@ -217,9 +224,22 @@ function rawStatus(port, requestPath) {
     });
     const localOwner = await register(running.base, 'local_companion_owner', 'correct local owner');
     const localOther = await register(running.base, 'local_companion_other', 'correct local other');
-    const ownerSync = await fetch(running.base + '/pet-sync.php', {
+    // Companion write routes and /companion/start must enforce CSRF
+    const missingCsrfSync = await fetch(running.base + '/pet-sync.php', {
       method: 'POST',
       headers: { Cookie: localOwner.cookie, Origin: running.base, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ library: 'gre', knownWords: [] }),
+    });
+    assert.equal(missingCsrfSync.status, 403, 'companion proxy write without CSRF must be 403');
+    const missingCsrfStart = await fetch(running.base + '/companion/start', {
+      method: 'POST',
+      headers: { Cookie: localOwner.cookie, Origin: running.base },
+    });
+    assert.equal(missingCsrfStart.status, 403, '/companion/start without CSRF must be 403');
+
+    const ownerSync = await fetch(running.base + '/pet-sync.php', {
+      method: 'POST',
+      headers: { Cookie: localOwner.cookie, Origin: running.base, 'X-CSRF-Token': localOwner.csrf, 'Content-Type': 'application/json' },
       body: JSON.stringify({ library: 'gre', knownWords: [] }),
     });
     assert.equal(ownerSync.status, 200, 'first account should drive the local companion even while it is stopped');
@@ -230,10 +250,32 @@ function rawStatus(port, requestPath) {
     assert.equal((await otherStatus.json()).available, true, 'same-machine second account shares the device companion');
     const otherSync = await fetch(running.base + '/pet-sync.php', {
       method: 'POST',
-      headers: { Cookie: localOther.cookie, Origin: running.base, 'Content-Type': 'application/json' },
+      headers: { Cookie: localOther.cookie, Origin: running.base, 'X-CSRF-Token': localOther.csrf, 'Content-Type': 'application/json' },
       body: JSON.stringify({ library: 'cet4', knownWords: [] }),
     });
     assert.equal(otherSync.status, 200, 'same-machine second account can sync its own context to the companion');
+
+    // S1 Host validation (anti DNS Rebinding)
+    const rawHostReq = (hostHeader, reqPath, method = 'GET') => new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, method, path: reqPath, headers: { Host: hostHeader } }, res => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(await rawHostReq(`evil.example:${port}`, '/api/auth/providers'), 421, 'foreign Host must be 421');
+    assert.equal(await rawHostReq(`127.0.0.1:${port + 1}`, '/api/auth/providers'), 421, 'wrong port Host must be 421');
+    assert.equal(await rawHostReq(`evil.example:${port}`, '/healthz'), 200, '/healthz stays reachable');
+    for (const okHost of [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`, `100.83.152.67:${port}`, `mininn.ts.net:${port}`, `mbp.local:${port}`]) {
+      assert.equal(await rawHostReq(okHost, '/api/auth/providers'), 200, `allowed local Host ${okHost} must succeed`);
+    }
+    // Local privileged endpoints require loopback Host
+    assert.equal(await rawHostReq(`mininn.ts.net:${port}`, '/api/update/check'), 421, '/api/update/check requires loopback Host');
+    assert.equal(await rawHostReq(`mininn.ts.net:${port}`, '/api/auth/resume', 'POST'), 421, '/api/auth/resume requires loopback Host');
+    assert.equal(await rawHostReq(`mininn.ts.net:${port}`, '/api/pair', 'POST'), 421, '/api/pair requires loopback Host');
+    assert.equal(await rawHostReq(`mininn.ts.net:${port}`, '/api/unpair', 'POST'), 421, '/api/unpair requires loopback Host');
+    assert.equal(await rawHostReq(`127.0.0.1:${port}`, '/api/update/check'), 200, 'loopback /api/update/check succeeds');
 
     console.log('PASS server persistence, A/B state isolation, same-machine companion sharing, conflict/CSRF checks, auth hashing, secure proxy cookie, static containment, and public single-port mode');
   } finally {

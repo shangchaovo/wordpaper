@@ -12,7 +12,9 @@
   function recognize(blob) {
     var fd = new FormData();
     fd.append('image', blob, 'shot.png');
-    return fetch('ocr.php', { method: 'POST', body: fd })
+    const headers = {};
+    try { const tok = window.Store && window.Store.csrfToken && window.Store.csrfToken(); if (tok) headers['X-CSRF-Token'] = tok; } catch {}
+    return fetch('ocr.php', { method: 'POST', headers, body: fd })
       .then(r => {
         if (!r.ok) throw new Error('ocr http ' + r.status);
         return r.json();

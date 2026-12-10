@@ -75,12 +75,27 @@ u.__setExecFile((cmd, args, opts, cb) => {
       realFs.cpSync(path.join(tmp, 'dmgMount', 'WordPaper.app'), path.join(String(mountPoint), 'WordPaper.app'), { recursive: true });
       cb(null, '', '');
     } else cb(null, '', '');
+  } else if (cmd.endsWith('ditto')) {
+    realFs.copyFileSync(args[0], args[1]);
+    cb(null, '', '');
+  } else if (cmd.endsWith('codesign')) {
+    if (args.includes('--sign')) {
+      return cb(new Error('FORBIDDEN ad-hoc resign called!'), '', '');
+    }
+    if (args.includes('--verify') && String(args.at(-1)) === appPath) {
+      return cb(new Error('invalid bundle signature'), '', 'code object is not signed at all');
+    }
+    cb(null, '', '');
   } else cb(new Error('unexpected ' + cmd), '', '');
 });
+const fakeDmgBuf = Buffer.alloc(4096, 0x41);
+const fakeDmgSha = crypto.createHash('sha256').update(fakeDmgBuf).digest('hex');
+let omitDigestAndSums = false;
 u.__setHttpsGet((url, cb) => {
   const data = url.startsWith('https://api.github.com/') ? Buffer.from(JSON.stringify({ tag_name: 'companion-v2.3.0', draft: false, prerelease: false,
     assets: [{ name: u.assetForArch(), state: 'uploaded', size: 4096,
-      browser_download_url: `https://github.com/shangchaovo/wordpaper/releases/download/companion-v2.3.0/${u.assetForArch()}` }] })) : Buffer.alloc(4096, 0x41);
+      ...(omitDigestAndSums ? {} : { digest: 'sha256:' + fakeDmgSha }),
+      browser_download_url: `https://github.com/shangchaovo/wordpaper/releases/download/companion-v2.3.0/${u.assetForArch()}` }] })) : fakeDmgBuf;
   const fakeRes = require('stream').Readable.from([data]);
   fakeRes.statusCode = 200; fakeRes.headers = { 'content-length': String(data.length) };
   process.nextTick(() => cb(fakeRes));
@@ -104,5 +119,26 @@ u.__setHttpsGet((url, cb) => {
     const flagPath = path.join(process.env.WORDPAPER_DATA_DIR, 'update-pending.json');
     check('失败时不写重启旗标', !fs.existsSync(flagPath));
   }
+
+  // Missing both asset.digest and SHA256SUMS.txt must be rejected
+  omitDigestAndSums = true;
+  let noHashErr;
+  try { await u.applyUpdate('2.2.3', '2.3.0', () => {}); } catch (e) { noHashErr = e; }
+  check('缺少 digest 与 SHA256SUMS 时拒绝更新', noHashErr && /缺少 SHA-256/.test(noHashErr.message));
+  omitDigestAndSums = false;
+
+  // Mode B codesign --verify failure must rollback and NEVER ad-hoc resign
+  u.__setFs(realFs);
+  fs.writeFileSync(path.join(mountRes, 'js/app.js'), '// CLEAN');
+  fs.writeFileSync(nativePath, 'native clean'); fs.chmodSync(nativePath, 0o755);
+  fs.writeFileSync(path.join(mountRes, 'desktop-live-wallpaper.html'), 'new');
+  fs.writeFileSync(path.join(resPath, 'desktop-live-wallpaper.html'), 'stale');
+  let csErr;
+  try { await u.applyUpdate('2.2.3', '2.3.0', () => {}); } catch (e) { csErr = e; }
+  if (realFs.existsSync('/usr/bin/codesign')) {
+    check('Mode B 验签失败拒绝自签并回滚', csErr && /签名校验失败/.test(csErr.message) && !/FORBIDDEN/.test(csErr.message));
+    check('Mode B 验签失败回滚恢复旧 VERSION', fs.readFileSync(path.join(resPath, 'VERSION'), 'utf8').trim() === '2.2.3');
+  }
+
   process.exit(failed ? 1 : 0);
 })();
