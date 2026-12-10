@@ -387,13 +387,27 @@ function parseHotkey(spec) {
 }
 
 /* ---------------- word data ---------------- */
-function loadWords(library) {
-  if (library === 'custom') {
-    try { const words = JSON.parse(fs.readFileSync(CUSTOM_WORDS_PATH, 'utf8')); return Array.isArray(words) ? words : []; }
-    catch { return []; }
+const wordsFileCache = new Map();
+function readCachedWordsFile(filePath, mustBeArray) {
+  try {
+    const st = fs.statSync(filePath);
+    const cached = wordsFileCache.get(filePath);
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      return cached.words;
+    }
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const words = mustBeArray ? (Array.isArray(parsed) ? parsed : []) : parsed;
+    wordsFileCache.set(filePath, { mtimeMs: st.mtimeMs, size: st.size, words });
+    return words;
+  } catch {
+    wordsFileCache.delete(filePath);
+    return [];
   }
+}
+function loadWords(library) {
+  if (library === 'custom') return readCachedWordsFile(CUSTOM_WORDS_PATH, true);
   const f = path.join(ROOT, 'data', `words_${library}.json`);
-  try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return []; }
+  return readCachedWordsFile(f, false);
 }
 
 function saveCustomWords(words) {
@@ -1075,6 +1089,21 @@ function exampleForWord(library, word, index = 0, userId = CFG.srsUserId) {
 const PATRICK_POS_PATH = path.join(RUNTIME_ROOT, 'patrick-position.json');
 const patrickIdle = require('./lib/patrick-idle');
 const patrickShortcuts = require('./js/patrick-shortcuts');
+let _patrickShortcutsCache = { ref: null, sig: '', value: null };
+function normalizedPatrickShortcuts() {
+  const raw = CFG.patrickShortcuts;
+  if (_patrickShortcutsCache.value && _patrickShortcutsCache.ref === raw) {
+    const sig = raw ? JSON.stringify(raw) : '';
+    if (sig === _patrickShortcutsCache.sig) return _patrickShortcutsCache.value;
+    const value = patrickShortcuts.normalize(raw);
+    _patrickShortcutsCache = { ref: raw, sig, value };
+    return value;
+  }
+  const sig = raw ? JSON.stringify(raw) : '';
+  const value = patrickShortcuts.normalize(raw);
+  _patrickShortcutsCache = { ref: raw, sig, value };
+  return value;
+}
 const petStudio = require('./lib/pet-studio').createPetStudio(RUNTIME_ROOT, {
   sheet: PATRICK_SHEET,
   sheetFlip: PATRICK_SHEET_FLIP,
@@ -2517,6 +2546,7 @@ function run(argv){
     },
     'mouseDragged:': function(e){
       if (!downState) return;
+      lastActivityAt = Date.now();
       var m = $.NSEvent.mouseLocation;
       var dx = m.x - downState.sx, dy = m.y - downState.sy;
       if (!downState.moved && Math.abs(dx) + Math.abs(dy) > 4) {
@@ -3288,7 +3318,7 @@ function run(argv){
   var shortcutApi = (${patrickShortcuts.createShortcuts.toString()})();
   ${fs.readFileSync(path.join(ROOT, 'lib', 'patrick-keyboard-native.js'), 'utf8').replace("req.setHTTPMethod('POST');", "req.setHTTPMethod('POST'); req.setValueForHTTPHeaderField('1', 'X-WordPaper-Local');")}
 
-  // ---- 自适应主循环（动画/交互 50ms，抽查/情绪 150ms，静止空闲/播客静态 500ms，锁屏 750ms）----
+  // ---- 自适应主循环（动画/交互 50ms，抽查/情绪 150ms，静止空闲/播客静态 500ms，稳态空闲 1000ms，锁屏 750ms）----
   var MAIN_BASE_SEC = 0.50;
   var mainTimer = null;
   var mainLoopInterval = MAIN_BASE_SEC;
@@ -3297,6 +3327,8 @@ function run(argv){
   var lastDrawnSig = '';
   var lastHadDynamicFx = false;
   var lastIdleAnimDrawAt = 0;
+  var lastActivityAt = Date.now();
+  var lastOwnerHeartbeatAt = Date.now();
 
   function requestGripDisplay(force){
     if (force) lastDrawnSig = '';
@@ -3326,8 +3358,9 @@ function run(argv){
     var sig = st.frame + '|' + st.mode + '|' + idlePhase + '|' + (bubble ? 1 : 0) + '|' + (darkSkin ? 1 : 0);
     var needsDraw = Boolean(force) || hasFx || lastHadDynamicFx || sig !== lastDrawnSig;
     if (!needsDraw && hasIdleMoodAnimation()) {
+      var steadyIdle = (now - lastActivityAt) > 20000 && !st.hover && !quizWin && !speakWin && st.mode === 'idle';
       var stompActive = idlePhase === 2 && st.mode === 'idle' && (now % 9000) < 650;
-      var idleStepMs = stompActive ? 50 : 150;
+      var idleStepMs = steadyIdle ? 1000 : (stompActive ? 50 : 150);
       if (now - lastIdleAnimDrawAt >= idleStepMs) {
         needsDraw = true;
         lastIdleAnimDrawAt = now;
@@ -3363,11 +3396,15 @@ function run(argv){
     }
     if (st.mode === 'drag') return 0.15;
     if (hasIdleMoodAnimation()) {
+      var steadyMoodIdle = (now - lastActivityAt) > 20000 && !st.hover && !quizWin && !speakWin && st.mode === 'idle';
+      if (steadyMoodIdle) return 1.0;
       var stompSoon = idleState.phase === 2 && st.mode === 'idle' && ((now % 9000) < 700 || (now % 9000) > 8850);
       return stompSoon ? 0.05 : 0.15;
     }
     if (quizWin) return 0.15;
-    var nextMs = MAIN_BASE_SEC * 1000;
+    var steadyIdle = (now - lastActivityAt) > 20000 && !st.hover && !quizWin && !speakWin && st.mode === 'idle' && !bubble && !answerHideAt && !st.quizResultHideAt;
+    var baseSec = steadyIdle ? 1.0 : MAIN_BASE_SEC;
+    var nextMs = baseSec * 1000;
     if (st.blinkAt && st.blinkAt > now) nextMs = Math.min(nextMs, st.blinkAt - now);
     if (st.idleHoldUntil && st.idleHoldUntil > now) nextMs = Math.min(nextMs, st.idleHoldUntil - now);
     if (st.lookAt && st.lookAt > now) nextMs = Math.min(nextMs, st.lookAt - now);
@@ -3377,7 +3414,7 @@ function run(argv){
     if (typeof keyboardHelpUntil !== 'undefined' && keyboardHelpUntil && keyboardHelpUntil > now) {
       nextMs = Math.min(nextMs, keyboardHelpUntil - now);
     }
-    return Math.max(0.05, Math.min(MAIN_BASE_SEC, nextMs / 1000));
+    return Math.max(0.05, Math.min(baseSec, nextMs / 1000));
   }
 
   function scheduleNextMainTick(now){
@@ -3394,6 +3431,7 @@ function run(argv){
   }
 
   function wakeMainLoop(){
+    lastActivityAt = Date.now();
     if (inMainTick || !mainTimer) return;
     if (mainLoopInterval > 0.06) {
       mainLoopInterval = 0.05;
@@ -3587,10 +3625,11 @@ function run(argv){
   var lastCmdSeq = 0, cmdPolling = false, cmdPollAt = 0, lastQuizGeomSig = '';
   var cmdPollTimer = null, lastCmdTol = -1;
   function computeCmdPollInterval(now){
-    if (idleLocked || idleSleeping) return 2.0;
+    if (idleLocked || idleSleeping) return 3.0;
     if (speakWin || now <= speakPendingUntil) return 0.25;
     if (podMode.active) return podMode.playing ? 0.30 : 0.75;
     if (novelMode.active && novelMode.translating) return 0.35;
+    if (!st.hover && !quizWin && !podMode.active && !novelMode.active && (now - lastActivityAt) > 30000) return 2.5;
     return CMD_BASE_SEC;
   }
   function scheduleNextCmdPoll(now){
@@ -3625,6 +3664,11 @@ function run(argv){
       try {
         var d = JSON.parse($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js);
         if (!d || !d.ok) return;
+        if (d.ownerPid) {
+          if (String(d.ownerPid) !== String(M.ownerPid) || d.petMode === 'card' || d.closed) { petSelfDestruct(); return; }
+          missTicks = 0;
+          lastOwnerHeartbeatAt = Date.now();
+        }
         if (typeof applyPodcastLiveState === 'function') applyPodcastLiveState(d.podcastLive || null);
         if (typeof applyNovelLiveState === 'function') applyNovelLiveState(d.novelLive || null);
         if (d.idle) updateIdleContext(d.idle, Date.now());
@@ -3791,10 +3835,11 @@ function run(argv){
   var ownerReq = $.NSMutableURLRequest.alloc.initWithURL($.NSURL.URLWithString('http://127.0.0.1:' + M.port + '/pet-owner.json'));
   ownerReq.setTimeoutInterval(3);
   function petSelfDestruct(){ saveIdleClock(); idleTimerWin.orderOut($()); idleNudgeWin.orderOut($()); if (bubbleWin) { try { bubbleWin.orderOut($()); } catch {} bubbleWin = null; } hideSpeakCard(); hideQuizCard(); win.orderOut($()); $.exit(0); }
-  var ownerTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(2, true, function(){
-    missTicks++;
+  var ownerTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(8, true, function(){
     if (M.ownerPid && OWNER_PPID !== String(M.ownerPid)) petSelfDestruct();
-    if (missTicks >= 8) petSelfDestruct();
+    if (Date.now() - lastOwnerHeartbeatAt < 7500) { missTicks = 0; return; }
+    missTicks++;
+    if (missTicks >= 4) petSelfDestruct();
     $.NSURLConnection.sendAsynchronousRequestQueueCompletionHandler(ownerReq, $.NSOperationQueue.mainQueue, function(resp, data, err){
       if (data) {
         try {
@@ -3802,12 +3847,13 @@ function run(argv){
           if (o && o.ok && o.ownerPid) {
             if (String(o.ownerPid) !== String(M.ownerPid) || o.petMode === 'card' || o.closed) petSelfDestruct();
             missTicks = 0;
+            lastOwnerHeartbeatAt = Date.now();
           }
         } catch (e2) {}
       }
     });
   });
-  try { ownerTimer.tolerance = 0.5; } catch (e) {}
+  try { ownerTimer.tolerance = 1.5; } catch (e) {}
   var lastSavedIdleSig = '';
   var persistTimer = $.NSTimer.scheduledTimerWithTimeIntervalRepeatsBlock(5, true, function(){
     savePos();
@@ -5568,6 +5614,7 @@ const podcastLiveState = {
   theme: null,
   bgPattern: 'soft',
   bgImage: '',
+  bgVer: 0,
   cuesVer: 0,
   cues: [],
   vocabDict: {},
@@ -6499,6 +6546,7 @@ function stopCompanion() {
   if (autoQuizTimer) { clearInterval(autoQuizTimer); autoQuizTimer = null; }
   stopMenuBar();
   if (hotkeyChild) { try { hotkeyChild.kill(); } catch {} }
+  closeSharedSrsDb();
   process.exit(0);
 }
 
@@ -6927,16 +6975,69 @@ function askMagpie(prompt, cb, options = {}) {
  * 账号:单机单账号模式取「最近活跃」的那个 user(通常是本人)。 */
 const SRS_INTERVALS_MIN = srsPolicy.INTERVALS_MIN;
 
+let _sharedSrsDb = null;
+let _sharedSrsMeta = null;
+let _sharedSrsWrapper = null;
+let _srsIndexCache = null;
+
+function closeSharedSrsDb() {
+  if (_sharedSrsDb) {
+    try { _sharedSrsDb.close(); } catch {}
+  }
+  _sharedSrsDb = null;
+  _sharedSrsMeta = null;
+  _sharedSrsWrapper = null;
+  _srsIndexCache = null;
+}
+
 function openSrsDb() {
   const dbPath = path.join(process.env.WORDPAPER_DATA_DIR || path.join(os.homedir(), '.wordpaper'), 'wordpaper.sqlite');
   if (process.env.WORDPAPER_TEST_MODE === '1' && !process.env.WORDPAPER_DATA_DIR) return null;
-  if (!fs.existsSync(dbPath)) return null;
-  try {
-    const { DatabaseSync } = require('node:sqlite');
-    const db = new DatabaseSync(dbPath);
-    db.exec('PRAGMA busy_timeout=5000');
-    return db;
-  } catch { return null; }
+  let stat;
+  try { stat = fs.statSync(dbPath); } catch { closeSharedSrsDb(); return null; }
+  if (!_sharedSrsDb || !_sharedSrsWrapper || !_sharedSrsMeta
+    || _sharedSrsMeta.dbPath !== dbPath
+    || _sharedSrsMeta.dev !== stat.dev
+    || _sharedSrsMeta.ino !== stat.ino) {
+    closeSharedSrsDb();
+    try {
+      const { DatabaseSync } = require('node:sqlite');
+      const raw = new DatabaseSync(dbPath);
+      raw.exec('PRAGMA busy_timeout=5000');
+      _sharedSrsDb = raw;
+      _sharedSrsMeta = { dbPath, dev: stat.dev, ino: stat.ino };
+      _sharedSrsWrapper = {
+        get isTransaction() { return raw.isTransaction; },
+        prepare(sql) { return raw.prepare(sql); },
+        exec(sql) { return raw.exec(sql); },
+        close() {},
+      };
+    } catch { return null; }
+  }
+  return _sharedSrsWrapper;
+}
+
+function getCachedSrsIndex(db, userId, library) {
+  const reconciled = reviewPolicyStore.reconcile(db, userId);
+  const row = db.prepare("SELECT value_json, revision FROM user_state WHERE user_id=? AND namespace='review'").get(userId);
+  const raw = row ? String(row.value_json || '') : '';
+  const revision = row ? Number(row.revision) || 0 : 0;
+  if (reconciled.changes.length === 0
+    && _srsIndexCache
+    && _srsIndexCache.db === db
+    && _srsIndexCache.userId === userId
+    && _srsIndexCache.library === library
+    && _srsIndexCache.raw === raw
+    && _srsIndexCache.revision === revision) {
+    return _srsIndexCache.index;
+  }
+  const srsIndex = new Map();
+  const libState = reconciled.all[library];
+  Object.values((libState && libState.words) || {}).forEach(item => {
+    if (item && item.word && item.word.word) srsIndex.set(String(item.word.word).toLowerCase(), item);
+  });
+  _srsIndexCache = { db, userId, library, raw, revision, index: srsIndex };
+  return srsIndex;
 }
 /* Use the account last selected through the authenticated local server. */
 function activeUserId(db) {
@@ -7407,17 +7508,13 @@ function renderStatusBubble(statusOverride, onReady) {
     });
   } catch (e) { console.error('[companion] 状态气泡异常:', e.message); }
 }
-function currentWordStatus() {
+function currentWordStatus(opts) {
+  const includeReminders = !opts || opts.includeReminders !== false;
   let srsIndex = new Map();
   try {
     const db = openSrsDb();
     const userId = db && activeUserId(db);
-    if (db && userId) {
-      const libState = readReviewState(db, userId)[CFG.library];
-      Object.values((libState && libState.words) || {}).forEach(item => {
-        if (item && item.word && item.word.word) srsIndex.set(String(item.word.word).toLowerCase(), item);
-      });
-    }
+    if (db && userId) srsIndex = getCachedSrsIndex(db, userId, CFG.library);
     try { if (db) db.close(); } catch {}
   } catch {}
   const now = Date.now();
@@ -7429,6 +7526,7 @@ function currentWordStatus() {
     if (!due || due <= now) return { word: w.word, kind: 'due', stage: Number(rec.stage) || 0 };
     return { word: w.word, kind: 'countdown', stage: Number(rec.stage) || 0, dueInMs: due - now };
   });
+  if (!includeReminders) return wordItems;
   const remSummary = patrickReminders.summarizeReminders(activeReminders(), now);
   const remItems = [
     ...remSummary.due.map(r => ({ kind: 'reminder-due', text: r.text, time: r.time, note: r.note })),
@@ -9844,7 +9942,13 @@ const server = http.createServer((req, res) => {
       if (payload.vocabFilterLabel !== undefined) podcastLiveState.vocabFilterLabel = String(payload.vocabFilterLabel || '').slice(0, 64);
       if (payload.theme && typeof payload.theme === 'object') podcastLiveState.theme = payload.theme;
       if (payload.bgPattern !== undefined) podcastLiveState.bgPattern = String(payload.bgPattern || 'soft');
-      if (payload.bgImage !== undefined) podcastLiveState.bgImage = String(payload.bgImage || '');
+      if (payload.bgImage !== undefined) {
+        const nextBgImage = String(payload.bgImage || '');
+        if (nextBgImage !== podcastLiveState.bgImage) {
+          podcastLiveState.bgImage = nextBgImage;
+          podcastLiveState.bgVer += 1;
+        }
+      }
       if (payload.fontScale !== undefined) podcastLiveState.fontScale = Math.max(0.6, Math.min(2.0, Number(payload.fontScale) || 1));
       if (payload.layoutOffsetX !== undefined) podcastLiveState.layoutOffsetX = Math.max(-40, Math.min(40, Number(payload.layoutOffsetX) || 0));
       if (payload.layoutOffsetY !== undefined) podcastLiveState.layoutOffsetY = Math.max(-35, Math.min(35, Number(payload.layoutOffsetY) || 0));
@@ -9962,6 +10066,7 @@ const server = http.createServer((req, res) => {
         cuesVer: podcastLiveState.cuesVer,
         contentVer: podcastLiveState.contentVer,
         canvasVer: podcastLiveState.canvasVer,
+        bgVer: podcastLiveState.bgVer,
         canvasContentVer: liveCanvasFrame.contentVer || 0,
         translating: Boolean(podcastLiveState.translating),
         translateStatus: String(podcastLiveState.translateStatus || ''),
@@ -9994,6 +10099,8 @@ const server = http.createServer((req, res) => {
     }
     const clientVer = Number(qp.get('ver') || 0);
     const clientCver = Number(qp.get('cver') || 0);
+    const hasBgVer = qp.has('bgver');
+    const clientBgVer = hasBgVer ? Number(qp.get('bgver')) : NaN;
     const out = {
       ok: true,
       ownerPid: String(process.pid),
@@ -10022,7 +10129,7 @@ const server = http.createServer((req, res) => {
       vocabFilterLabel: String(podcastLiveState.vocabFilterLabel || ''),
       theme: podcastLiveState.theme,
       bgPattern: podcastLiveState.bgPattern,
-      bgImage: podcastLiveState.bgImage,
+      bgVer: podcastLiveState.bgVer,
       fontScale: podcastLiveState.fontScale || 1,
       layoutOffsetX: podcastLiveState.layoutOffsetX || 0,
       layoutOffsetY: podcastLiveState.layoutOffsetY || 0,
@@ -10041,6 +10148,9 @@ const server = http.createServer((req, res) => {
       out.cues = podcastLiveState.cues;
       out.vocabDict = podcastLiveState.vocabDict;
       out.vocabOrder = podcastLiveState.vocabOrder;
+    }
+    if (!hasBgVer || clientBgVer !== podcastLiveState.bgVer) {
+      out.bgImage = podcastLiveState.bgImage;
     }
     if (clientCver !== podcastLiveState.contentVer) {
       out.novelData = podcastLiveState.novelData;
@@ -10096,6 +10206,7 @@ const server = http.createServer((req, res) => {
         cuesVer: podcastLiveState.cuesVer,
         contentVer: podcastLiveState.contentVer,
         canvasVer: podcastLiveState.canvasVer,
+        bgVer: podcastLiveState.bgVer,
         canvasContentVer: liveCanvasFrame.contentVer || 0,
         translating: Boolean(podcastLiveState.translating),
         translateStatus: String(podcastLiveState.translateStatus || ''),
@@ -10167,7 +10278,7 @@ const server = http.createServer((req, res) => {
     const commands = patrickCmds.filter(c => c.seq > after);
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     // quizGeom:当前抽查卡的点击命中区(按内容算的),子窗拿它调窗口高 + 做行命中。
-    return res.end(JSON.stringify({ ok: true, seq: patrickCmdSeq, commands, quizGeom: (displayedQuiz && displayedQuiz.geom) || null, idle: patrickIdleContext(), shortcuts: patrickShortcuts.normalize(CFG.patrickShortcuts), podcastLive: podcastSummaryForPatrick(), novelLive: novelSummaryForPatrick() }));
+    return res.end(JSON.stringify({ ok: true, seq: patrickCmdSeq, commands, quizGeom: (displayedQuiz && displayedQuiz.geom) || null, idle: patrickIdleContext(), shortcuts: normalizedPatrickShortcuts(), podcastLive: podcastSummaryForPatrick(), novelLive: novelSummaryForPatrick(), ownerPid: String(process.pid), petMode: CFG.petMode, closed: fs.existsSync(PET_CLOSED_PATH) }));
   }
   // 抽查:网页把到期词推来 → 派大星弹 4 选 1 抽查卡;作答落回 petMemoryEvents。
   if (url === '/pet-quiz.php') {
@@ -10376,27 +10487,7 @@ const server = http.createServer((req, res) => {
   /* 桌面词的复习状态:每个当前页词标注「新词(还没背第一遍)」或
    * 「倒计时中(SRS 已有记录,还差多久到期)」。派大星悬停气泡用。 */
   if (url === '/pet-word-status.json') {
-    let srsIndex = new Map();   // word.word(lower) → {stage, due}
-    try {
-      const db = openSrsDb();
-      const userId = db && activeUserId(db);
-      if (db && userId) {
-        const libState = readReviewState(db, userId)[CFG.library];
-        Object.values((libState && libState.words) || {}).forEach(item => {
-          if (item && item.word && item.word.word) srsIndex.set(String(item.word.word).toLowerCase(), item);
-        });
-      }
-      try { if (db) db.close(); } catch {}
-    } catch {}
-    const now = Date.now();
-    const words = petFirstPassWords().map(w => {
-      const rec = srsIndex.get(String(w.word || '').toLowerCase());
-      if (!rec) return { word: w.word, kind: 'new' };
-      const due = Number(rec.due) || 0;
-      if ((Number(rec.stage) || 0) >= SRS_INTERVALS_MIN.length) return { word: w.word, kind: 'mastered' };
-      if (!due || due <= now) return { word: w.word, kind: 'due', stage: Number(rec.stage) || 0 };
-      return { word: w.word, kind: 'countdown', stage: Number(rec.stage) || 0, dueInMs: due - now };
-    });
+    const words = currentWordStatus({ includeReminders: false });
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ ok: true, words }));
   }

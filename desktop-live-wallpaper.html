@@ -862,6 +862,8 @@
     vocabPanelPosition: 'right',
     vocabFilterLabel: '',
     cuesVer: 0,
+    bgVer: -1,
+    bgImage: '',
     cues: [],
     vocabDict: {},
     vocabOrder: [],
@@ -1791,7 +1793,7 @@
     if (pollBusy) { pollQueued = true; return; }
     pollBusy = true;
     try {
-      const r = await fetch(`/desktop-live-podcast.json?ver=${encodeURIComponent(state.cuesVer || 0)}&cver=${encodeURIComponent(state.contentVer || 0)}`, { cache: 'no-store' });
+      const r = await fetch(`/desktop-live-podcast.json?ver=${encodeURIComponent(state.cuesVer || 0)}&cver=${encodeURIComponent(state.contentVer || 0)}&bgver=${encodeURIComponent(state.bgVer)}`, { cache: 'no-store' });
       if (!r.ok) return;
       const d = await r.json();
       if (!d || !d.ok) return;
@@ -1829,6 +1831,7 @@
           state.canvasContentVer = 0;
           state.contentVer = 0;
           state.remoteContentVer = 0;
+          state.bgVer = -1;
         }
         lastOwnerPid = pidStr;
       }
@@ -1863,8 +1866,12 @@
       document.documentElement.style.setProperty('--pod-ox', `${state.layoutOffsetX}vw`);
       document.documentElement.style.setProperty('--pod-oy', `${state.layoutOffsetY}vh`);
 
+      if (d.bgImage !== undefined) {
+        state.bgImage = String(d.bgImage || '');
+        if (d.bgVer !== undefined) state.bgVer = Number(d.bgVer) || 0;
+      }
       const useCanvas = shouldUseCanvas(state.channel);
-      applyTheme(useCanvas ? (state.canvasTheme || d.theme) : d.theme, d.bgPattern, useCanvas ? '' : d.bgImage);
+      applyTheme(useCanvas ? (state.canvasTheme || d.theme) : d.theme, d.bgPattern, useCanvas ? '' : state.bgImage);
       switchView(state.channel);
       syncTranslatePills();
       syncPodTimer();
@@ -1890,10 +1897,24 @@
     }
   }
 
+  const FALLBACK_POLL_SSE_MS = 60000;
+  const FALLBACK_POLL_OFFLINE_MS = 12000;
+  let fallbackPollTimer = null;
+  let fallbackPollMs = 0;
+  function setFallbackPollInterval(ms) {
+    if (fallbackPollTimer && fallbackPollMs === ms) return;
+    if (fallbackPollTimer) clearInterval(fallbackPollTimer);
+    fallbackPollMs = ms;
+    fallbackPollTimer = setInterval(pollState, ms);
+  }
+
   pollState();
-  // Event-driven SSE (< 2ms wakeup on page turn, drag, theme, or podcast cue!) + quiet 12s fallback -> 0.0% idle CPU
+  setFallbackPollInterval(FALLBACK_POLL_OFFLINE_MS);
+  // Event-driven SSE (< 2ms wakeup on page turn, drag, theme, or podcast cue!) + quiet 60s online / 12s offline fallback
   try {
     const es = new EventSource('/desktop-live-events');
+    es.onopen = () => setFallbackPollInterval(FALLBACK_POLL_SSE_MS);
+    es.onerror = () => setFallbackPollInterval(FALLBACK_POLL_OFFLINE_MS);
     es.addEventListener('live', (ev) => {
       try {
         const d = JSON.parse(ev.data || '{}');
@@ -2000,7 +2021,6 @@
         : setTimeout(() => { novelResizeTimer = 0; fitNovelCard(); }, 16);
     });
   }
-  setInterval(pollState, 12000);
 })();
 </script>
 </body>
