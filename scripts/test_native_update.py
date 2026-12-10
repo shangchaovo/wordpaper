@@ -17,6 +17,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -58,6 +59,18 @@ def wait_for(predicate, timeout=45):
         time.sleep(.1)
     raise AssertionError(f'Timed out waiting for native update: {last_error}')
 
+
+if sys.platform != 'darwin':
+    print('SKIP (requires macOS Aqua GUI session)', flush=True)
+    sys.exit(0)
+if os.environ.get('WORDPAPER_REQUIRE_AQUA') != '1':
+    try:
+        _mgr = subprocess.run(['launchctl', 'managername'], capture_output=True, text=True, timeout=5).stdout.strip()
+    except Exception:
+        _mgr = ''
+    if _mgr != 'Aqua':
+        print(f'SKIP (requires macOS Aqua GUI session; current manager={_mgr or "unknown"})', flush=True)
+        sys.exit(0)
 
 with tempfile.TemporaryDirectory(prefix='wordpaper-native-update-') as directory:
     temp = Path(directory).resolve()
