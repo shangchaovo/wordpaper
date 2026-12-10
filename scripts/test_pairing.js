@@ -193,7 +193,9 @@ async function main() {
     satellite.child.kill('SIGKILL');
     await new Promise(resolve => satellite.child.once('exit', resolve));
     satellite = await startServer(satellitePort, dirSat, 'local');
-    r = await api(satellite.base, { method: 'POST', path: '/api/unpair' });
+    assert.equal((await api(satellite.base, { method: 'POST', path: '/api/unpair' })).status, 401, 'unauthenticated /api/unpair must be 401');
+    assert.equal((await api(satellite.base, { method: 'POST', path: '/api/unpair', cookie: sat.cookie })).status, 403, '/api/unpair without CSRF must be 403');
+    r = await api(satellite.base, { method: 'POST', path: '/api/unpair', cookie: sat.cookie, csrf: sat.csrf });
     assert.equal(r.status, 409);
     r = await api(satellite.base, { path: '/api/state', cookie: sat.cookie });
     assert.equal(r.json.pending, 1);
@@ -244,8 +246,10 @@ async function main() {
     assert.equal(r.json.upstream, 'reauth');
     assert.equal(r.json.state.settings.theme, 'pearl');
 
-    // 断开:影子账号连同本机副本被清除,会话失效
-    r = await api(satellite.base, { method: 'POST', path: '/api/unpair' });
+    // 断开:影子账号连同本机副本被清除,会话失效(必须带登录态与 CSRF)
+    assert.equal((await api(satellite.base, { method: 'POST', path: '/api/unpair' })).status, 401);
+    assert.equal((await api(satellite.base, { method: 'POST', path: '/api/unpair', cookie: sat2.cookie })).status, 403);
+    r = await api(satellite.base, { method: 'POST', path: '/api/unpair', cookie: sat2.cookie, csrf: sat2.csrf });
     assert.equal(r.status, 200);
     r = await api(satellite.base, { path: '/api/session', cookie: sat2.cookie });
     assert.equal(r.status, 401, '断开后旧会话必须失效');

@@ -5,6 +5,14 @@
   'use strict';
 
   const $ = (s, r) => (r || document).querySelector(s);
+  function csrfHeaders(extra) {
+    const h = Object.assign({}, extra || {});
+    try {
+      const tok = window.Store && window.Store.csrfToken && window.Store.csrfToken();
+      if (tok) h['X-CSRF-Token'] = tok;
+    } catch {}
+    return h;
+  }
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 
   let studioData = null;
@@ -111,7 +119,7 @@
         const delBtn = document.createElement('button');
         delBtn.type = 'button'; delBtn.className = 'rem-del'; delBtn.textContent = '×'; delBtn.title = '删除自定义形象';
         delBtn.addEventListener('click', async () => {
-          const r = await fetch(`pet-studio-pack.php?action=delete&id=${encodeURIComponent(pack.id)}`, { method: 'POST' });
+          const r = await fetch(`pet-studio-pack.php?action=delete&id=${encodeURIComponent(pack.id)}`, { method: 'POST', headers: csrfHeaders() });
           const j = await r.json().catch(() => ({}));
           if (!r.ok || !j.ok) return toastFn(j.error || '删除失败');
           await loadStudio();
@@ -177,7 +185,7 @@
         const current = collectSingleCombo(row, combo.label || id);
         await fetch('pet-studio-test.php', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: csrfHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ comboId: id, combo: current }),
         });
         toastFn(`已让桌面宠物试播「${combo.label || id}」`);
@@ -227,7 +235,7 @@
   async function saveStudioPatch(patch) {
     const res = await fetch('pet-studio-settings.php', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: csrfHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(patch),
     });
     const j = await res.json().catch(() => ({}));
@@ -273,7 +281,7 @@
       try {
         const res = await fetch('pet-studio-pack.php', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: csrfHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             name: $('#inp-pet-pack-name')?.value?.trim() || '自定义桌宠',
             cols: Number($('#inp-pet-cols')?.value) || 1,
@@ -305,7 +313,7 @@
         if (parsed.sheetBase64) {
           const res = await fetch('pet-studio-pack.php', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: csrfHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify(parsed),
           });
           const j = await res.json().catch(() => ({}));

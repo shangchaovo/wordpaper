@@ -460,14 +460,19 @@ function redirect(res, location) {
   res.end();
 }
 
+const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+function isSafeObjectKey(key) {
+  return typeof key === 'string' && key.length > 0 && !FORBIDDEN_OBJECT_KEYS.has(key);
+}
+
 function parseCookies(req) {
-  const cookies = {};
+  const cookies = Object.create(null);
   String(req.headers.cookie || '').split(';').forEach(part => {
     const index = part.indexOf('=');
     if (index < 0) return;
     const key = part.slice(0, index).trim();
     const value = part.slice(index + 1).trim();
-    if (key) cookies[key] = value;
+    if (isSafeObjectKey(key)) cookies[key] = value;
   });
   return cookies;
 }
@@ -539,11 +544,114 @@ function appendSetCookies(res, cookies) {
   res.setHeader('Set-Cookie', values.concat(cookies));
 }
 
+function parseHostHeader(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /[\s/@\\?#]/.test(trimmed)) return null;
+  let bare, hostname, portStr;
+  if (trimmed.startsWith('[')) {
+    const m = /^\[([0-9a-fA-F:]+)\](?::(\d+))?$/.exec(trimmed);
+    if (!m || !net.isIPv6(m[1])) return null;
+    bare = m[1].toLowerCase();
+    hostname = `[${bare}]`;
+    portStr = m[2] || '';
+  } else {
+    const m = /^([a-zA-Z0-9.-]+)(?::(\d+))?$/.exec(trimmed);
+    if (!m) return null;
+    bare = m[1].toLowerCase();
+    if (!bare || bare.startsWith('.') || bare.endsWith('.') || bare.startsWith('-') || bare.endsWith('-') || bare.includes('..')) return null;
+    hostname = bare;
+    portStr = m[2] || '';
+  }
+  let port = null;
+  if (portStr) {
+    if (!/^[1-9]\d{0,4}$/.test(portStr)) return null;
+    port = Number(portStr);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  }
+  return { raw: port != null ? `${hostname}:${port}` : hostname, hostname, bare, port };
+}
+
+function requestLocalPort(req) {
+  return Number(req.socket && req.socket.localPort) || PORT;
+}
+
+function effectiveHostPort(parsed, req) {
+  return parsed.port != null ? parsed.port : (isSecureRequest(req) ? 443 : 80);
+}
+
+function isAllowedLocalHostname(bare) {
+  if (isLoopbackHost(bare)) return true;
+  if (net.isIP(bare) !== 0) return true;
+  if (bare.endsWith('.ts.net') && bare.length > '.ts.net'.length) return true;
+  if (bare.endsWith('.local') && bare.length > '.local'.length) return true;
+  return false;
+}
+
+function isConfiguredPublicHost(req, parsed) {
+  if (!parsed) return false;
+  if (PUBLIC_ORIGINS) {
+    // The TLS terminator must preserve Host. Forwarded-Host cannot select a site.
+    return Boolean(isSecureRequest(req) && PUBLIC_ORIGINS.has(parsed.raw));
+  }
+  if (!PUBLIC_ORIGIN) return false;
+  const pub = URL.parse(PUBLIC_ORIGIN);
+  if (!pub) return false;
+  const pubHost = pub.host.toLowerCase();
+  const pubPort = Number(pub.port || (pub.protocol === 'https:' ? 443 : 80));
+  if (parsed.raw === pubHost || (parsed.hostname === pub.hostname.toLowerCase() && effectiveHostPort(parsed, req) === pubPort)) {
+    return true;
+  }
+  if (TRUST_PROXY) {
+    const fwd = parseHostHeader(lastForwardedValue(req, 'x-forwarded-host'));
+    if (fwd && (fwd.raw === pubHost || (fwd.hostname === pub.hostname.toLowerCase() && effectiveHostPort(fwd, req) === pubPort))
+        && (isLoopbackHost(parsed.bare) || net.isIP(parsed.bare) !== 0)
+        && effectiveHostPort(parsed, req) === requestLocalPort(req)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isAllowedHost(req) {
+  const parsed = parseHostHeader(req.headers.host);
+  if (!parsed) return false;
+  if (MODE === 'public') {
+    if (PUBLIC_ORIGINS || PUBLIC_ORIGIN) return isConfiguredPublicHost(req, parsed);
+    return effectiveHostPort(parsed, req) === requestLocalPort(req)
+      && (isLoopbackHost(parsed.bare) || net.isIP(parsed.bare) !== 0);
+  }
+  if (PUBLIC_ORIGIN && isConfiguredPublicHost(req, parsed)) return true;
+  return effectiveHostPort(parsed, req) === requestLocalPort(req) && isAllowedLocalHostname(parsed.bare);
+}
+
+function isLoopbackHostHeader(req) {
+  const parsed = parseHostHeader(req.headers.host);
+  return Boolean(parsed && isLoopbackHost(parsed.bare) && effectiveHostPort(parsed, req) === requestLocalPort(req));
+}
+
+function requireLoopbackHost(req, res) {
+  if (isLoopbackHostHeader(req)) return true;
+  json(res, 421, { error: '该接口仅允许本机回环主机访问' });
+  return false;
+}
+
 function requestOrigin(req) {
+  if (!isAllowedHost(req)) return '';
   const protocol = isSecureRequest(req) ? 'https' : 'http';
-  const forwardedHost = lastForwardedValue(req, 'x-forwarded-host');
-  const host = forwardedHost || req.headers.host;
-  return host ? `${protocol}://${host}` : '';
+  const rawFwd = lastForwardedValue(req, 'x-forwarded-host');
+  if (rawFwd) {
+    const fwd = parseHostHeader(rawFwd);
+    if (!fwd) return '';
+    const fwdAllowed = MODE === 'public'
+      ? (PUBLIC_ORIGINS || PUBLIC_ORIGIN
+          ? isConfiguredPublicHost(req, fwd)
+          : effectiveHostPort(fwd, req) === requestLocalPort(req) && (isLoopbackHost(fwd.bare) || net.isIP(fwd.bare) !== 0))
+      : effectiveHostPort(fwd, req) === requestLocalPort(req) && isAllowedLocalHostname(fwd.bare);
+    return fwdAllowed ? `${protocol}://${fwd.raw}` : '';
+  }
+  const parsed = parseHostHeader(req.headers.host);
+  return parsed ? `${protocol}://${parsed.raw}` : '';
 }
 
 function additionalPublicOrigins() {
@@ -562,10 +670,13 @@ function additionalPublicOrigins() {
 }
 
 function expectedOrigin(req) {
-  if (!PUBLIC_ORIGINS) return PUBLIC_ORIGIN || requestOrigin(req);
-  // The TLS terminator must preserve Host. Forwarded-Host cannot select a site.
-  if (!isSecureRequest(req)) return '';
-  return PUBLIC_ORIGINS.get(String(req.headers.host || '').toLowerCase()) || '';
+  if (PUBLIC_ORIGINS) {
+    // The TLS terminator must preserve Host. Forwarded-Host cannot select a site.
+    if (!isSecureRequest(req)) return '';
+    return PUBLIC_ORIGINS.get(String(req.headers.host || '').trim().toLowerCase()) || '';
+  }
+  if (PUBLIC_ORIGIN) return isAllowedHost(req) ? PUBLIC_ORIGIN : '';
+  return requestOrigin(req);
 }
 
 function localGoogleOrigin(req) {
@@ -1515,6 +1626,7 @@ async function handleAuth(req, res, parsed) {
   if (pathname === '/api/pair' && req.method === 'POST') {
     if (desktopCloud) { json(res, 404, { error: '请在这台 Mac 的登录页选择云账号登录。' }); return true; }
     if (MODE !== 'local' || !isLoopbackRequest(req)) { json(res, 404, { error: '只有本机部署可以连接主账号' }); return true; }
+    if (!requireLoopbackHost(req, res)) return true;
     if (!requireOrigin(req, res)) return true;
     if (!authRateAllowed(req)) { json(res, 429, { error: '操作过于频繁，请稍后再试' }); return true; }
     // 已配对时重复调用视为「重新验证/换绑」:复用影子账号,刷新上游会话。
@@ -1532,7 +1644,10 @@ async function handleAuth(req, res, parsed) {
   if (pathname === '/api/unpair' && req.method === 'POST') {
     if (desktopCloud?.legacyConnection()) { json(res, 409, { error: '请在登录页确认是否断开旧连接。' }); return true; }
     if (MODE !== 'local' || !isLoopbackRequest(req)) { json(res, 404, { error: '只有本机部署可以断开主账号' }); return true; }
-    if (!requireOrigin(req, res)) return true;
+    if (!requireLoopbackHost(req, res)) return true;
+    const session = requireSession(req, res);
+    if (!session) return true;
+    if (!requireCsrf(req, res, session)) return true;
     if (!authRateAllowed(req)) { json(res, 429, { error: '操作过于频繁，请稍后再试' }); return true; }
     upstream.unpair();   // 删除本机影子账号(含会话),当前页面随即回到登录页
     res.setHeader('Set-Cookie', clearSessionCookies());
@@ -1542,6 +1657,7 @@ async function handleAuth(req, res, parsed) {
 
   if (pathname === '/api/auth/resume' && req.method === 'POST') {
     if (MODE !== 'local' || !isLoopbackRequest(req)) { json(res, 404, { error: 'Not Found' }); return true; }
+    if (!requireLoopbackHost(req, res)) return true;
     if (!requireOrigin(req, res)) return true;
     if (!authRateAllowed(req)) { json(res, 429, { error: '操作过于频繁，请稍后再试' }); return true; }
     const user = upstream.resumeUser();
@@ -1647,10 +1763,6 @@ async function handle(req, res) {
   const parsed = new URL(req.url, 'http://wordpaper.invalid');
   const pathname = parsed.pathname;
 
-  if (pathname.startsWith('/api/mini/') || pathname === '/api/account/mini' || pathname.startsWith('/api/account/mini/')) {
-    return handleMini(req, res, parsed);
-  }
-
   if (pathname === '/healthz' && req.method === 'GET') {
     let database = {};
     if (databaseUrl) {
@@ -1661,9 +1773,13 @@ async function handle(req, res) {
     return;
   }
 
-  if (PUBLIC_ORIGINS && !expectedOrigin(req)) {
-    json(res, 421, { error: '未配置的公开请求入口' });
+  if (!isAllowedHost(req)) {
+    json(res, 421, { error: PUBLIC_ORIGINS ? '未配置的公开请求入口' : '不允许的请求主机头' });
     return;
+  }
+
+  if (pathname.startsWith('/api/mini/') || pathname === '/api/account/mini' || pathname.startsWith('/api/account/mini/')) {
+    return handleMini(req, res, parsed);
   }
 
   // The guest document is a public shell. It never resolves or issues a session.
@@ -1679,6 +1795,7 @@ async function handle(req, res) {
   // ── 应用内自更新(独立版专属):检查 + 安装。棘轮与权限校验都在 POST /apply
   //    里重做一遍,GET /check 只读无副作用。 ──────────────────────────────
   if (pathname === '/api/update/check' && req.method === 'GET') {
+    if (MODE === 'local' && !requireLoopbackHost(req, res)) return;
     // ?refresh=1: 请求方明确要新探测(点击「重新检查」/菜单栏更新时)。限速 30s 防滥用。
     if (parsed.searchParams.get('refresh') === '1' && BUNDLED_VERSION && MODE === 'local') {
       const now = Date.now();
@@ -1722,6 +1839,7 @@ async function handle(req, res) {
   const session = requestSession(req);
 
   if (pathname === '/api/update/apply' && req.method === 'POST') {
+    if (MODE === 'local' && !requireLoopbackHost(req, res)) return;
     if (!session) { json(res, 401, { error: '请先登录' }); return; }
     if (!requireCsrf(req, res, session)) return;
     if (MODE !== 'local' || !isLoopbackRequest(req) || !BUNDLED_VERSION) {
@@ -1740,12 +1858,14 @@ async function handle(req, res) {
   }
 
   if (pathname === '/api/update/status' && req.method === 'GET') {
+    if (MODE === 'local' && !requireLoopbackHost(req, res)) return;
     if (!session) { json(res, 401, { error: '请先登录' }); return; }
     json(res, 200, updateStatus());
     return;
   }
 
   if (pathname === '/api/update/status-local' && req.method === 'GET') {
+    if (!requireLoopbackHost(req, res)) return;
     if (!isLoopbackRequest(req) || req.headers['x-wordpaper-local'] !== '1') { json(res, 403, { error: '仅限本机菜单栏调用' }); return; }
     if (MODE !== 'local') { json(res, 404, { error: 'Not Found' }); return; }
     json(res, 200, updateStatus());
@@ -1758,6 +1878,7 @@ async function handle(req, res) {
    * 闸门(与伴侣 mutation 端点同一信任级别)。菜单栏先经 /api/update/check
    * 拿到 latest 才会触发这里。 */
   if (pathname === '/api/update/apply-local' && req.method === 'POST') {
+    if (!requireLoopbackHost(req, res)) return;
     if (!isLoopbackRequest(req) || req.headers['x-wordpaper-local'] !== '1') { json(res, 403, { error: '仅限本机菜单栏调用' }); return; }
     if (MODE !== 'local' || !BUNDLED_VERSION) { json(res, 404, { error: '只有本机安装的 WordPaper.app 支持内置更新' }); return; }
     if (updateApplying) { json(res, 429, { error: '更新正在进行中,请勿重复点击' }); return; }
@@ -1775,6 +1896,7 @@ async function handle(req, res) {
    *    伴侣经 follow-server 探测到死亡后跟随退出,launcher 的 wait 返回,
    *    服务链整体干净收场。闸门同上。 ─────────────────────────────── */
   if (pathname === '/api/quit' && req.method === 'POST') {
+    if (!requireLoopbackHost(req, res)) return;
     if (!isLoopbackRequest(req) || req.headers['x-wordpaper-local'] !== '1') { json(res, 403, { error: '仅限本机菜单栏调用' }); return; }
     if (MODE !== 'local') { json(res, 404, { error: '公网部署不响应退出命令' }); return; }
     json(res, 200, { ok: true });
@@ -1971,29 +2093,46 @@ async function handle(req, res) {
  *   - 备份 JSON:{ format:'wordpaper-backup', state:{ review:{ libId:{words} } } }
  *   - 裸 review 对象:{ libId:{ words:{...} } }
  * 识别不出来返回 null。 */
+function sanitizeImportedLibs(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const libs = Object.create(null);
+  let found = false;
+  for (const libId of Object.keys(obj)) {
+    if (!isSafeObjectKey(libId) || libId.length > 64) continue;
+    const src = obj[libId];
+    if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
+    if (!src.words || typeof src.words !== 'object' || Array.isArray(src.words)) continue;
+    const words = Object.create(null);
+    for (const key of Object.keys(src.words)) {
+      if (!isSafeObjectKey(key)) continue;
+      words[key] = src.words[key];
+    }
+    libs[libId] = { words };
+    found = true;
+  }
+  return found ? { libs } : null;
+}
+
 function normalizeImportedReview(payload) {
   if (!payload || typeof payload !== 'object') return null;
-  const looksLikeReview = obj => {
-    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
-    const keys = Object.keys(obj);
-    if (!keys.length) return false;
-    // 至少一个词库带着 words 对象才算
-    return keys.some(k => obj[k] && typeof obj[k] === 'object' && obj[k].words && typeof obj[k].words === 'object');
-  };
   // 1) 完整备份
-  if (payload.state && typeof payload.state === 'object' && looksLikeReview(payload.state.review)) {
-    return { libs: payload.state.review };
+  if (payload.state && typeof payload.state === 'object') {
+    const fromState = sanitizeImportedLibs(payload.state.review);
+    if (fromState) return fromState;
   }
   // 2) progress JSON 的 raw
-  if (looksLikeReview(payload.raw)) return { libs: payload.raw };
+  const fromRaw = sanitizeImportedLibs(payload.raw);
+  if (fromRaw) return fromRaw;
   // 3) progress JSON 只有 words 数组 → 按 library 字段重新分组
   if (Array.isArray(payload.words) && payload.words.length) {
-    const libs = {};
+    const libs = Object.create(null);
     payload.words.forEach(w => {
       if (!w || !w.word) return;
       const libId = String(w.library || 'custom');
-      if (!libs[libId]) libs[libId] = { cursor: 0, groups: {}, words: {} };
-      const key = w.word + '|' + (w.meaning || '');
+      if (!isSafeObjectKey(libId) || libId.length > 64) return;
+      const key = String(w.word) + '|' + String(w.meaning || '');
+      if (!isSafeObjectKey(key)) return;
+      if (!libs[libId]) libs[libId] = { cursor: 0, groups: Object.create(null), words: Object.create(null) };
       libs[libId].words[key] = {
         word: { word: w.word, phonetic: w.phonetic || '', pos: w.pos || '', meaning: w.meaning || '' },
         learnedAt: w.learnedAt ? Date.parse(w.learnedAt) || Date.now() : Date.now(),
@@ -2010,8 +2149,7 @@ function normalizeImportedReview(payload) {
     return Object.keys(libs).length ? { libs } : null;
   }
   // 4) 裸 review 对象
-  if (looksLikeReview(payload)) return { libs: payload };
-  return null;
+  return sanitizeImportedLibs(payload);
 }
 
   /* 导入背单词情况(与 /api/export/progress 配套,形成闭环)。
@@ -2023,7 +2161,7 @@ function normalizeImportedReview(payload) {
    *   - 同一个词(词+释义):保留 stage 更高的那条(学得更久的赢);
    *   - due 取更早的那个(更该复习);
    *   - 计数与事件合并累加;词条本身以导入的为准补齐缺失字段。
-   * dryRun=1 时只回统计不落库,便于用户先看会导入多少。 */
+   * dryRun=1 时只回统计不落库且绝不修改原对象,便于用户先看会导入多少。 */
   if (pathname === '/api/import/progress' && req.method === 'POST') {
     if (!session) { json(res, 401, { error: '请先登录' }); return; }
     if (!requireOrigin(req, res)) return;
@@ -2036,19 +2174,42 @@ function normalizeImportedReview(payload) {
     if (!incoming || !incoming.libs) { json(res, 400, { error: '无法识别这份文件：既不是 WordPaper 进度导出，也不是备份 JSON' }); return; }
     const INTERVALS = [20, 60, 540, 1440, 2880, 4320, 8640, 17280];
     const current = mirroring() ? await upstream.mirroredState() : storage.getState(session.user.id);
-    const review = (current.state && current.state.review && typeof current.state.review === 'object') ? current.state.review : {};
-    const summary = { added: 0, upgraded: 0, merged: 0, skipped: 0, libraries: {} };
+    const rawReview = (current.state && current.state.review && typeof current.state.review === 'object' && !Array.isArray(current.state.review))
+      ? current.state.review : {};
+    const review = Object.create(null);
+    for (const k of Object.keys(rawReview)) {
+      if (!isSafeObjectKey(k)) continue;
+      const lib = rawReview[k];
+      if (!lib || typeof lib !== 'object' || Array.isArray(lib)) continue;
+      const clonedWords = Object.create(null);
+      if (lib.words && typeof lib.words === 'object' && !Array.isArray(lib.words)) {
+        for (const wk of Object.keys(lib.words)) {
+          if (!isSafeObjectKey(wk)) continue;
+          const entry = lib.words[wk];
+          clonedWords[wk] = entry && typeof entry === 'object' ? structuredClone(entry) : entry;
+        }
+      }
+      const clonedGroups = Object.create(null);
+      if (lib.groups && typeof lib.groups === 'object' && !Array.isArray(lib.groups)) {
+        for (const gk of Object.keys(lib.groups)) {
+          if (!isSafeObjectKey(gk)) continue;
+          clonedGroups[gk] = structuredClone(lib.groups[gk]);
+        }
+      }
+      review[k] = { cursor: typeof lib.cursor === 'number' ? lib.cursor : 0, groups: clonedGroups, words: clonedWords };
+    }
+    const summary = { added: 0, upgraded: 0, merged: 0, skipped: 0, libraries: Object.create(null) };
     Object.keys(incoming.libs).forEach(libId => {
-      if (!libId || libId.length > 64) return;
+      if (!isSafeObjectKey(libId) || libId.length > 64) return;
       const src = incoming.libs[libId];
       if (!src || typeof src !== 'object' || !src.words || typeof src.words !== 'object') return;
-      if (!review[libId] || typeof review[libId] !== 'object') review[libId] = { cursor: 0, groups: {}, words: {} };
+      if (!Object.hasOwn(review, libId) || !review[libId] || typeof review[libId] !== 'object') {
+        review[libId] = { cursor: 0, groups: Object.create(null), words: Object.create(null) };
+      }
       const dstLib = review[libId];
-      if (!dstLib.words || typeof dstLib.words !== 'object') dstLib.words = {};
-      if (!dstLib.groups || typeof dstLib.groups !== 'object') dstLib.groups = {};
-      if (typeof dstLib.cursor !== 'number') dstLib.cursor = 0;
       summary.libraries[libId] = 0;
       Object.keys(src.words).forEach(key => {
+        if (!isSafeObjectKey(key)) return;
         const item = src.words[key];
         if (!item || typeof item !== 'object') return;
         const word = item.word || {};
@@ -2074,9 +2235,8 @@ function normalizeImportedReview(payload) {
         if (Number(item.scheduledIntervalMs) > 0) clean.scheduledIntervalMs = Number(item.scheduledIntervalMs);
         if (Number(item.scheduledAt) > 0) clean.scheduledAt = Number(item.scheduledAt);
         if (srsPolicy.status(item)?.handled && item.overdue.toStage === clean.stage) clean.overdue = item.overdue;
-        const existing = dstLib.words[key];
+        const existing = Object.hasOwn(dstLib.words, key) ? dstLib.words[key] : null;
         if (!existing) {
-          // dryRun 也要照常统计(只是最后不落库),否则预览永远显示 0
           if (!dryRun) dstLib.words[key] = clean;
           summary.added++;
           summary.libraries[libId]++;
@@ -2085,14 +2245,17 @@ function normalizeImportedReview(payload) {
         // 合并:stage 高者胜;due 取更早;计数累加上限;事件去重合并
         const curStage = Math.max(0, Math.min(INTERVALS.length, Number(existing.stage) || 0));
         if (stage > curStage) {
-          existing.word = clean.word;
-          existing.stage = stage;
-          existing.learnedAt = Math.min(Number(existing.learnedAt) || clean.learnedAt, clean.learnedAt);
           summary.upgraded++;
           summary.libraries[libId]++;
         } else {
           summary.merged++;
           summary.libraries[libId]++;      // 合并也是「会处理的词」,预览要算进去
+        }
+        if (dryRun) return;
+        if (stage > curStage) {
+          existing.word = clean.word;
+          existing.stage = stage;
+          existing.learnedAt = Math.min(Number(existing.learnedAt) || clean.learnedAt, clean.learnedAt);
         }
         const a = existing.due ? Number(existing.due) : Infinity;
         const b = clean.due ? Number(clean.due) : Infinity;
@@ -2229,8 +2392,8 @@ function normalizeImportedReview(payload) {
   if (pathname === '/companion/start') {
     if (req.method !== 'POST') { text(res, 405, 'Method Not Allowed'); return; }
     if (!session) { json(res, 401, { error: '请先登录' }); return; }
-    if (!requireOrigin(req, res)) return;
     if (!companionAllowed(req, session, true)) { json(res, 404, { ok: false, error: '公网模式不启动服务器上的桌面伴侣' }); return; }
+    if (!requireCsrf(req, res, session)) return;
     await startCompanion(req, res);
     return;
   }
@@ -2244,8 +2407,8 @@ function normalizeImportedReview(payload) {
   if (COMPANION_METHODS.has(pathname)) {
     if (!session) { json(res, 401, { error: '请先登录' }); return; }
     if (!COMPANION_METHODS.get(pathname).has(req.method)) { text(res, 405, 'Method Not Allowed'); return; }
-    if (!['GET', 'HEAD'].includes(req.method) && !requireOrigin(req, res)) return;
     if (!companionAllowed(req, session, true)) { json(res, 404, { ok: false, companion: false }); return; }
+    if (!['GET', 'HEAD'].includes(req.method) && !requireCsrf(req, res, session)) return;
     await proxyToCompanion(req, res, session);
     return;
   }
