@@ -3,6 +3,22 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.12] - 2026-12-10
+
+### 第 1 波安全加固：本机回环信任边界、媒体鉴权/SSRF 防护、原型链防护与 `apple-now` 防放大
+
+- **本机服务与伴侣 `Host` 校验防 DNS Rebinding（`server.js` / `companion.js`）**：
+  - `server.js`（local/public）与 `companion.js`（`:8771`）入口强制校验 `Host` 白名单（不匹配返回 `421`），`expectedOrigin` 不再回显未校验的请求 `Host`；`/api/auth/resume`、`/api/update/*`、`/api/pair`、`/api/unpair`、`/api/quit` 额外强制回环 `Host`。
+- **`:8771` 导出代理与写端点全面收口（`companion.js`）**：
+  - `/api/export/*` 代理仅放行 `GET`/`HEAD`、拦截 `..`/`%2e`/反斜杠路径穿越并按归一化精确白名单转发 `/api/export/progress`；
+  - `/ocr.php`、`/set-wallpaper.php`、`/next.php`、`/prev.php`、`/pet.php`、`/pet-render.php`、`/pet-size.php` 统一强制 `POST` + 精确 `Origin` 或回环进程头校验；`readBody` 增加 `2 MB`/`25 MB` 字节上限（`413`）；OCR 临时文件改用 `pid` + 随机独立路径（`0600`）用后即删；全响应补齐 `nosniff` / `DENY` / `same-origin` 安全头。
+- **`/api/media/*` 认证/CSRF、SSRF 与本地路径白名单 + `apple-now` 降耗（`lib/media/*` / `js/media-channels.js`）**：
+  - 全量强制登录会话（`401`）、写操作强制 `requireCsrf`（`403`）与 `Content-Type`（`415`）；远端抓取与 `shazam-aligner` 统一接入 DNS pinning 私网/元数据 IP 拦截（逐跳重定向复检 + 体积上限）；本地路径 `realpathSync` 锁死在 Apple Books / Apple Podcasts / 媒体受管目录（`public` 模式禁用全部本地路径含 `ttmlPath`）。
+  - 服务端 `apple-now` 增加 3s TTL 缓存与并发合并、`podcasts.list()` 增加 `mtimeMs+size` 摘要缓存；前端修复 `pollAppleNow()` 仅在播客频道且页面可见时轮询，消除单词/小说频道后台空转。
+- **原型链污染、会话吊销与自更新强制验签（`server.js` / `lib/storage.js` / `lib/updater.js` / `js/{app,ocr,pet-studio}.js`）**：
+  - `/api/import/progress` 全链路过滤 `__proto__`/`constructor`/`prototype` 并确保 `dryRun` 绝不修改存量对象；`/api/unpair`、`COMPANION_METHODS` 与 `/companion/start` 补齐 `requireCsrf`；`/api/admin/password` 改 `UPSERT` 并同事务吊销该用户全部现有会话；`lib/updater.js` 在 `asset.digest` 缺失时强制回退 `SHA256SUMS.txt`（均缺则拒绝），并移除 Mode B 验签失败后的自签 ad-hoc 回退。
+- **100% Mode A 无损热更新**：`scripts/native_app.m`、`scripts/macos-launcher.sh`、`scripts/*.swift` 零改动，已装 `v2.7.1–v2.7.11` 用户应用内「一键更新」自动走包外 `payload/` 热更并冻结 `CDHash` 与完全磁盘访问权限。
+
 ## [2.7.11] - 2026-12-10
 
 ### Apple Liquid Glass 全量图标体系升级、全应用零 Emoji 化与多处 UI 排版/对比度修疵

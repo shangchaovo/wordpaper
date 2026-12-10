@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-**WordPaper**（原「每日壁纸」，当前版本 **`v2.7.11`**）是一款面向电脑桌面的多用户学习壁纸与桌宠伴侣系统：集「单词 / 小说 / 播客」三频道学习、艾宾浩斯 SRS 记忆复习、macOS 实时动态桌面壁纸、派大星桌面小词灵、原生 Magpie / OpenAI 兼容 AI 模型接入以及多设备时间轴云同步于一体。
+**WordPaper**（原「每日壁纸」，当前版本 **`v2.7.12`**）是一款面向电脑桌面的多用户学习壁纸与桌宠伴侣系统：集「单词 / 小说 / 播客」三频道学习、艾宾浩斯 SRS 记忆复习、macOS 实时动态桌面壁纸、派大星桌面小词灵、原生 Magpie / OpenAI 兼容 AI 模型接入以及多设备时间轴云同步于一体。
 
 - **前端零构建**：纯经典浏览器脚本（IIFE 全局对象，无打包器、无 ESM）+ Canvas 渲染 + 2 套官方主题（`Liquid` 浅色 / `暗夜` 墨璃）。
 - **后端与存储**：Node.js `>=22.23.2 <23 || >=24 <25`（内置 `node:sqlite`）；唯一第三方 npm 运行依赖为 `pg`（供云端 PostgreSQL 部署模式使用）；服务端数据库为权威真源，`localStorage` 仅作按用户分区的缓存。
@@ -94,8 +94,8 @@ python3 scripts/build_patrick_sheet.py  # 重切 assets/patrick/ 6×4 精灵表�
 - **主题丝滑切换与实时壁纸原子同步（`v2.7.3–v2.7.4`）**：
   - 仅保留 `Liquid`（浅色）与 `暗夜`（墨璃）两套主题；`css/motion.css` 通过 `html.theme-snapshot` 屏蔽整棵 DOM 树及伪元素过渡（仅豁免 `#ui-theme-picker` 胶囊），消除截帧滞后与跳色。
   - `switchUITheme` 在 `transition.ready` 瞬间立即推送实时桌面壁纸（携带 `X-WordPaper-Theme` 帧级主题头，经 `server.js` 双向透传），`desktop-live-wallpaper.html` 双缓冲 `#canvas-frame-a/#canvas-frame-b` 将 100vw×100vh 外圈渐变与 16:9 画布合入同一 GPU 合成层交叉淡入，消除 16:10 屏幕外圈滞后；写盘 `saveSettings()` 与 4K `pet-sync.php` 延后至 `transition.finished` 后执行；派大星通过 `cmd: 'skin'` 原地热切换皮肤不杀进程。
-  - **浅色珍珠对比度保护（`v2.7.11`）**：`render.js` 内 `ink()/subInk()` 自动拦截浅色非照片底下的过亮 `inkOverride`，珍珠主题液态词卡带柔和深蓝灰描边防白底白字。
-- **Apple Liquid Glass 图标体系与零 Emoji 纪律（`v2.7.11`）**：
+  - **浅色珍珠对比度保护（`v2.7.12`）**：`render.js` 内 `ink()/subInk()` 自动拦截浅色非照片底下的过亮 `inkOverride`，珍珠主题液态词卡带柔和深蓝灰描边防白底白字。
+- **Apple Liquid Glass 图标体系与零 Emoji 纪律（`v2.7.12`）**：
   - 主品牌图标（`assets/icon.icns` / `icon-1024.png` / `favicon-*.png`）与 35 枚 3D 液态玻璃功能/词书徽章（`assets/icons/book-*.png`、`feat-*.png`）由 `css/liquid-icons.css` 统一规范尺寸与投影；顶部品牌 `.logo.brand-art` 固定 `38×38px` 零遮挡。
   - 工具栏、弹窗关闭、布局整理（`#u-layout`）、支持心形（`#u-heart`）、菜单栏 7 项（`assets/pet-voices.html`）与聊天抽屉（`pet-chat.html`）均使用 `24×24` 双色半透明填充 SVG（`#u-*` 与兼容别名 `#i-*`）；**`.ic.duotone` 必须保留默认 `width: 15px; height: 15px`**，防止非按钮容器回退成 `300×150px`。
   - **零系统 Emoji 纪律**：新增按钮、标签、弹窗标题、壁纸文字与 JS 动态状态提示严禁使用系统 Emoji；修改按钮状态时（如 `js/support.js`、`js/media-channels.js`、`js/app.js`）必须用 `innerHTML` 保留 `<svg class="ic duotone">` 或 `<img class="wp-ic">`，切忌用 `textContent` 覆盖掉图标。
@@ -169,7 +169,7 @@ python3 scripts/build_patrick_sheet.py  # 重切 assets/patrick/ 6×4 精灵表�
 
 ## 9. 版本、Bundle 代码签名、双模式更新与 CI/CD 契约
 
-- **版本与标签契约**：仓库根 `VERSION` 为唯一构建版本源，必须与 `package.json` / `package-lock.json` 严格一致；正式 Release 标签严格匹配 `/^companion-v(\d+\.\d+\.\d+)$/`（如 `companion-v2.7.11`），且 `draft: false, prerelease: false`。
+- **版本与标签契约**：仓库根 `VERSION` 为唯一构建版本源，必须与 `package.json` / `package-lock.json` 严格一致；正式 Release 标签严格匹配 `/^companion-v(\d+\.\d+\.\d+)$/`（如 `companion-v2.7.12`），且 `draft: false, prerelease: false`。
 - **Bundle 级代码签名（`scripts/package_app.py`）**：全部 `Resources/`（含官方 SHA-256 校验的 `bin/node-*`）就位后，先单独签名 `MacOS/launcher.sh` 与 Universal `Resources/bin/{shazam-align,media-pause}`（Swift 辅助编译缓存键基于源码 SHA-256），记录 `nativePreSignSha256` 至 `RELEASE_SHA256.json`，再对 `WordPaper.app` 执行**非 `--deep`** 的 Bundle 级签名（`--sign - --identifier cc.cd.wordpaper.companion` 或 `WORDPAPER_CODESIGN_IDENTITY`，**严禁 `--deep`** 以免破坏 Node 官方签名与 V8 JIT 权限），并生成包外 `.wordpaper-bundle-sha256.json`。
 - **双模式应用内自更新（`lib/updater.js`）**：
   - **Mode A（包外 `payload/` 无损热更）**：当前 `.app` 签名合法且 `nativePreSignSha256` / `launcher.sh` / `Info.plist`（除版本号外）未变时自动触发，100% 冻结 `.app` `CDHash` 与 macOS TCC「完全磁盘访问权限」。
