@@ -12,7 +12,9 @@
 (function (global) {
   'use strict';
 
-  var FONT_STACKS = {
+  var _sharedPresets = (global && global.SharedPresets)
+    || (typeof require === 'function' ? (function () { try { return require('./shared-presets.js'); } catch (_) { return null; } })() : null);
+  var FONT_STACKS = (_sharedPresets && _sharedPresets.FONT_STACKS) || {
     hei:    '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",-apple-system,Segoe UI,Arial,sans-serif',
     song:   '"Songti SC","STSong","SimSun","Noto Serif CJK SC","Source Han Serif SC",serif',
     kai:    '"Kaiti SC","STKaiti","KaiTi","楷体",cursive',
