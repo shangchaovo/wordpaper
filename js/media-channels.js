@@ -6,6 +6,19 @@
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 
+  function getButtonLabel(btn) {
+    if (!btn) return '';
+    const span = btn.querySelector(':scope > span');
+    return span ? span.textContent : btn.textContent;
+  }
+
+  function setButtonLabel(btn, text) {
+    if (!btn) return;
+    const span = btn.querySelector(':scope > span');
+    if (span) span.textContent = text;
+    else btn.textContent = text;
+  }
+
   let appBridge = null;
   let activeChannel = 'words'; // 'words' | 'novel' | 'podcast'
 
@@ -250,7 +263,7 @@
           progEl.textContent = '';
           const span = document.createElement('span');
           span.className = 'media-progress-msg';
-          span.textContent = msg.startsWith('⚠') ? msg : `⚠ ${msg}`;
+          span.textContent = msg;
           progEl.appendChild(span);
           if (typeof onRetry === 'function') {
             const retryBtn = document.createElement('button');
@@ -716,8 +729,9 @@
   }
 
   /* Render interactive clickable text with target vocabulary and page notes highlighted. */
-  function renderInteractiveParagraph(text, hitSet, contextText, noteMap) {
+  function renderInteractiveParagraph(text, hitSet, contextText, noteMap, opts) {
     const wrap = document.createElement('div');
+    const delegated = Boolean(opts && opts.delegated);
     const tokens = String(text || '').match(/[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'-]*|[^A-Za-zÀ-ÿ]+/g) || [String(text || '')];
     for (const tok of tokens) {
       if (/^[A-Za-zÀ-ÿ]/.test(tok)) {
@@ -735,10 +749,14 @@
         else if (noted) tipParts.push('已标注');
         if (hit && hit.meaning) tipParts.push(`${hit.word} ${hit.phonetic || ''} · ${hit.meaning}`);
         if (tipParts.length) span.title = tipParts.join(' ｜ ');
-        span.addEventListener('click', (e) => {
-          e.stopPropagation();
-          lookupWord(hit ? hit.word : tok, contextText || text);
-        });
+        if (delegated) {
+          span.dataset.lookupWord = hit ? hit.word : tok;
+        } else {
+          span.addEventListener('click', (e) => {
+            e.stopPropagation();
+            lookupWord(hit ? hit.word : tok, contextText || text);
+          });
+        }
         wrap.appendChild(span);
       } else {
         wrap.appendChild(document.createTextNode(tok));
@@ -961,7 +979,7 @@
       const nextPinned = normalizeWordList([w].concat(prefs.pinnedVocabWords));
       const nextIgnored = prefs.ignoredVocabWords.filter(x => x !== w);
       savePodcastPrefs({ pinnedVocabWords: nextPinned, ignoredVocabWords: nextIgnored });
-      toast(`已置顶「${word}」，将优先显示在实时捕捉中 ⭐`);
+      toast(`已置顶「${word}」，将优先显示在实时捕捉中`);
     }
     applyPodcastVocabPrefsChange({ refreshModal: true });
   }
@@ -1030,7 +1048,7 @@
       const pinBtn = document.createElement('button');
       pinBtn.type = 'button';
       pinBtn.className = 'btn small ' + (item.isPinned ? 'soft' : 'ghost');
-      pinBtn.textContent = item.isPinned ? '取消置顶' : '⭐ 优先显示';
+      pinBtn.textContent = item.isPinned ? '取消置顶' : '优先显示';
       pinBtn.title = item.isPinned ? '取消优先显示' : '置顶此词并强制显示在实时捕捉中';
       pinBtn.addEventListener('click', () => toggleVocabWordPin(item.word));
 
@@ -1923,7 +1941,7 @@
     const prog = $('#novel-translate-progress');
     if (novelPretranslateRunning) {
       novelPretranslateStop = true;
-      if (btn) btn.textContent = '正在暂停…';
+      setButtonLabel(btn, '正在暂停…');
       return;
     }
     novelPretranslateRunning = true;
@@ -1933,7 +1951,7 @@
     const total = Math.max(1, activeNovel.totalPages || 1);
     const startFrom = activeNovel.pageIndex || 0;
     const maxPagesToPre = Math.min(total - startFrom, 30);
-    if (btn) btn.textContent = '⏸ 暂停预翻译';
+    setButtonLabel(btn, '暂停预翻译');
     let modelLabel = aiModelCache.label || 'AI 模型';
     let done = 0;
     let curBatchLabel = `第 ${startFrom + 1}–${Math.min(startFrom + 3, startFrom + maxPagesToPre)} 页`;
@@ -1995,7 +2013,7 @@
     } finally {
       novelPretranslateRunning = false;
       novelPretranslateStop = false;
-      if (btn) btn.innerHTML = '<img class="wp-ic" src="assets/icons/feat-ai-batch.png" alt="" aria-hidden="true"><span>一键 AI 预翻译</span>';
+      setButtonLabel(btn, '一键 AI 预翻译');
     }
   }
 
@@ -2040,8 +2058,8 @@
     const pageNum = pageIdx + 1;
     const targetLang = $('#sel-novel-lang')?.value || activeNovel.targetLang || 'en';
     const btn = count > 1 ? $('#btn-novel-translate-batch') : $('#btn-novel-translate');
-    const oldTxt = btn ? btn.textContent : '';
-    if (btn) { btn.disabled = true; btn.textContent = '翻译中…'; }
+    const oldTxt = getButtonLabel(btn);
+    if (btn) { btn.disabled = true; setButtonLabel(btn, '翻译中…'); }
     let modelLabel = aiModelCache.label || 'AI 模型';
     const tracker = createTranslateTracker($('#novel-translate-progress'), {
       kind: 'novel',
@@ -2090,7 +2108,7 @@
       tracker.fail(`第 ${pageNum} 页翻译失败：${msg}`);
       toast(msg);
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = oldTxt; }
+      if (btn) { btn.disabled = false; setButtonLabel(btn, oldTxt); }
     }
   }
 
@@ -2430,9 +2448,12 @@
     $('#sel-podcast-lang').value = activePodcast.targetLang || 'zh';
 
     const list = $('#podcast-cue-list');
+    bindPodcastCueListDelegation(list);
     const prevPodId = list.dataset.renderedPodId || '';
     const prevScrollTop = prevPodId === activePodcast.id ? list.scrollTop : 0;
     list.dataset.renderedPodId = activePodcast.id;
+    activeCueEl = null;
+    podcastCueEls = [];
     list.innerHTML = '';
     if (!activePodcastCues.length) {
       const meta = (lastPodcastSyncMeta && lastPodcastSyncMeta.id === activePodcast.id) ? lastPodcastSyncMeta : null;
@@ -2479,10 +2500,14 @@
       return;
     }
     const hitSet = buildHitSet(filteredVocab);
+    const frag = document.createDocumentFragment();
+    const delegatedOpts = { delegated: true };
     activePodcastCues.forEach((cue, idx) => {
       const el = document.createElement('div');
       el.className = 'podcast-cue' + (idx === activeCueIndex ? ' active' : '');
       el.dataset.cueIndex = String(idx);
+      el.style.contentVisibility = 'auto';
+      el.style.containIntrinsicSize = '0 56px';
       const ts = document.createElement('div');
       ts.className = 'podcast-cue-ts';
       ts.textContent = fmtTime(cue.startSec);
@@ -2490,7 +2515,7 @@
       const hasKara = Boolean(cue.words && cue.words.length);
       const main = (lines.origSlot === 'primary' && hasKara)
         ? renderKaraokeParagraph(cue.words, hitSet, cue.text)
-        : renderInteractiveParagraph(lines.primary, hitSet, lines.origSlot === 'primary' ? cue.text : lines.primary);
+        : renderInteractiveParagraph(lines.primary, hitSet, lines.origSlot === 'primary' ? cue.text : lines.primary, null, delegatedOpts);
       el.append(ts, main);
       if (lines.secondary) {
         let sub;
@@ -2498,23 +2523,16 @@
           sub = renderKaraokeParagraph(cue.words, hitSet, cue.text);
           sub.classList.add('podcast-cue-sub');
         } else {
-          sub = renderInteractiveParagraph(lines.secondary, hitSet, lines.origSlot === 'secondary' ? cue.text : lines.secondary);
+          sub = renderInteractiveParagraph(lines.secondary, hitSet, lines.origSlot === 'secondary' ? cue.text : lines.secondary, null, delegatedOpts);
           sub.className = 'podcast-cue-sub';
         }
         el.appendChild(sub);
       }
-      el.addEventListener('click', () => {
-        activeCueIndex = idx;
-        highlightActiveCue(true);
-        const audio = $('#podcast-audio');
-        if (audio && activePodcast.hasAudio) {
-          audio.currentTime = Math.max(0, cue.startSec - podcastSyncOffset);
-          audio.play().catch(() => {});
-        }
-        syncCurrentCueToPatrick(true);
-      });
-      list.appendChild(el);
+      if (idx === activeCueIndex) activeCueEl = el;
+      podcastCueEls.push(el);
+      frag.appendChild(el);
     });
+    list.appendChild(frag);
     if (prevScrollTop > 0) list.scrollTop = prevScrollTop;
     karaLastKey = '';
     applyKaraoke();
@@ -2523,8 +2541,41 @@
   /* ---------- Karaoke: highlight the word being spoken, using Apple's per-word timings ---------- */
   let karaTimer = null;
   let karaLastKey = '';
+  let activeCueEl = null;
+  let podcastCueEls = [];
 
-  function renderKaraokeParagraph(words, hitSet, contextText) {
+  function bindPodcastCueListDelegation(list) {
+    if (!list || list.dataset.delegatedBound === '1') return;
+    list.dataset.delegatedBound = '1';
+    list.addEventListener('click', (e) => {
+      const target = e.target;
+      const wordEl = target && target.closest ? target.closest('.media-word[data-lookup-word]') : null;
+      if (wordEl && list.contains(wordEl)) {
+        e.stopPropagation();
+        const cueEl = wordEl.closest('.podcast-cue[data-cue-index]');
+        const cueIdx = cueEl ? Number(cueEl.dataset.cueIndex) : -1;
+        const cue = cueIdx >= 0 ? activePodcastCues[cueIdx] : null;
+        const ctx = (wordEl.parentElement && wordEl.parentElement.textContent) || (cue && cue.text) || '';
+        lookupWord(wordEl.dataset.lookupWord, ctx);
+        return;
+      }
+      const cueEl = target && target.closest ? target.closest('.podcast-cue[data-cue-index]') : null;
+      if (!cueEl || !list.contains(cueEl)) return;
+      const idx = Number(cueEl.dataset.cueIndex);
+      const cue = activePodcastCues[idx];
+      if (!cue) return;
+      activeCueIndex = idx;
+      highlightActiveCue(true);
+      const audio = $('#podcast-audio');
+      if (audio && activePodcast && activePodcast.hasAudio) {
+        audio.currentTime = Math.max(0, cue.startSec - podcastSyncOffset);
+        audio.play().catch(() => {});
+      }
+      syncCurrentCueToPatrick(true);
+    });
+  }
+
+  function renderKaraokeParagraph(words, hitSet) {
     const wrap = document.createElement('div');
     wrap.className = 'kara-line';
     words.forEach((w, i) => {
@@ -2536,12 +2587,7 @@
       span.dataset.wi = String(i);
       span.textContent = tok;
       if (hit && hit.meaning) span.title = `${hit.word} ${hit.phonetic || ''} · ${hit.meaning}`;
-      if (clean) {
-        span.addEventListener('click', (e) => {
-          e.stopPropagation();
-          lookupWord(hit ? hit.word : clean, contextText);
-        });
-      }
+      if (clean) span.dataset.lookupWord = hit ? hit.word : clean;
       if (i) wrap.appendChild(document.createTextNode(' '));
       wrap.appendChild(span);
     });
@@ -2566,7 +2612,10 @@
     const list = $('#podcast-cue-list');
     if (!audio || !activePodcast || !list) return;
     const cue = activePodcastCues[activeCueIndex];
-    const line = list.querySelector(`.podcast-cue[data-cue-index="${activeCueIndex}"] .kara-line`);
+    const cueEl = (podcastCueEls[activeCueIndex] && podcastCueEls[activeCueIndex].isConnected)
+      ? podcastCueEls[activeCueIndex]
+      : list.querySelector(`.podcast-cue[data-cue-index="${activeCueIndex}"]`);
+    const line = cueEl ? cueEl.querySelector('.kara-line') : null;
     if (!cue || !cue.words || !line) return;
     const t = (Number(audio.currentTime) || 0) + (Number(podcastSyncOffset) || 0);
     const wi = podcastAdBreak ? -1 : findWordIndex(cue.words, t);
@@ -2589,8 +2638,16 @@
   function highlightActiveCue(scrollIntoView) {
     const list = $('#podcast-cue-list');
     if (!list) return;
-    $$('.podcast-cue.active', list).forEach(el => el.classList.remove('active'));
-    const cur = list.querySelector(`.podcast-cue[data-cue-index="${activeCueIndex}"]`);
+    if (activeCueEl && activeCueEl.isConnected) {
+      activeCueEl.classList.remove('active');
+    } else {
+      const prev = list.querySelector('.podcast-cue.active');
+      if (prev) prev.classList.remove('active');
+    }
+    const cur = (podcastCueEls[activeCueIndex] && podcastCueEls[activeCueIndex].isConnected)
+      ? podcastCueEls[activeCueIndex]
+      : list.querySelector(`.podcast-cue[data-cue-index="${activeCueIndex}"]`);
+    activeCueEl = cur || null;
     if (cur) {
       cur.classList.add('active');
       if (scrollIntoView) cur.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -2621,11 +2678,11 @@
     const btn = $('#btn-podcast-wallpaper');
     if (!btn) return;
     if (podcastLiveActive) {
-      btn.textContent = '⏹ 退出实时桌面态';
+      setButtonLabel(btn, '退出实时桌面态');
       btn.classList.remove('primary');
       btn.classList.add('soft');
     } else {
-      btn.innerHTML = '<img class="wp-ic" src="assets/icons/feat-live-wallpaper.png" alt="" aria-hidden="true"><span>开启实时桌面壁纸</span>';
+      setButtonLabel(btn, '开启实时桌面壁纸');
       btn.classList.remove('soft');
       btn.classList.add('primary');
     }
@@ -3101,7 +3158,7 @@
     if (podcastAdSkipping) {
       bar.hidden = false;
       if (lbl) lbl.innerHTML = '<img class="wp-ic" src="assets/icons/feat-ad-skip.png" alt="" aria-hidden="true"><span>正在精准定位广告终点并无缝衔接…</span>';
-      if (btn) { btn.hidden = false; btn.disabled = true; btn.textContent = '跳过中…'; }
+      if (btn) { btn.hidden = false; btn.disabled = true; setButtonLabel(btn, '跳过中…'); }
       return;
     }
     if (podcastAdBreak) {
@@ -3110,10 +3167,10 @@
       bar.hidden = false;
       if (lbl) {
         lbl.textContent = suppressed
-          ? '📢 动态插播广告中 · 已暂停本段自动跳过，可手动跳回正片'
-          : '📢 动态插播广告中 · 可一键跳回正片';
+          ? '动态插播广告中 · 已暂停本段自动跳过，可手动跳回正片'
+          : '动态插播广告中 · 可一键跳回正片';
       }
-      if (btn) { btn.hidden = false; btn.disabled = false; btn.textContent = '⏭ 跳过广告'; }
+      if (btn) { btn.hidden = false; btn.disabled = false; setButtonLabel(btn, '跳过广告'); }
       return;
     }
     if (podcastAdSkipNotice) {
@@ -3131,9 +3188,9 @@
       if (labelOverride) {
         el.textContent = labelOverride;
       } else if (podcastAdSkipping) {
-        el.textContent = '⚡ 跳过广告中…';
+        el.textContent = '跳过广告中…';
       } else if (podcastAdBreak) {
-        el.textContent = '📢 动态广告中';
+        el.textContent = '动态广告中';
       } else {
         const off = Number(podcastSyncOffset) || 0;
         el.textContent = (off >= 0 ? '+' : '') + off.toFixed(1) + 's';
@@ -3236,8 +3293,8 @@
 
       const durLabel = fmtTime(Math.max(1, Math.round(actualSkipped)));
       const notice = preRoll
-        ? `⚡ 已无缝跳过 ${durLabel} 片头广告`
-        : `⚡ 已无缝跳过 ${durLabel} 动态广告`;
+        ? `已无缝跳过 ${durLabel} 片头广告`
+        : `已无缝跳过 ${durLabel} 动态广告`;
       showAdSkipNotice(notice);
       toast(notice);
       return true;
@@ -3677,7 +3734,7 @@
       const cachedCount = episodes.filter(e => e.hasTranscript).length;
       toolbar.innerHTML = `<span>已发现 ${cachedCount} 集现成 Apple 官方字幕（共 ${episodes.length} 集）</span>`;
       const refreshBtn = document.createElement('button');
-      refreshBtn.type = 'button'; refreshBtn.className = 'btn small soft'; refreshBtn.textContent = '🔄 刷新扫描';
+      refreshBtn.type = 'button'; refreshBtn.className = 'btn small soft'; refreshBtn.textContent = '刷新扫描';
       refreshBtn.addEventListener('click', () => openApplePodcastsPicker());
       toolbar.appendChild(refreshBtn);
       list.appendChild(toolbar);
@@ -3686,8 +3743,8 @@
         const row = document.createElement('div');
         row.className = 'media-picker-row';
         const subBadge = ep.hasTranscript
-          ? ' · ✨ 已缓存 Apple 官方字幕'
-          : (ep.hasAppleTranscript ? ' · 📝 Apple 官方有字幕（点开字幕即自动同步）' : ' · 无官方字幕（可配 RSS/字幕文件）');
+          ? ' · 已缓存 Apple 官方字幕'
+          : (ep.hasAppleTranscript ? ' · Apple 官方有字幕（点开字幕即自动同步）' : ' · 无官方字幕（可配 RSS/字幕文件）');
         const sizePart = ep.sizeMB ? ` · ${ep.sizeMB} MB` : '';
         row.innerHTML = `
           <div class="media-picker-info">
@@ -3719,7 +3776,7 @@
                     clearInterval(pickerTtmlWatchTimer); pickerTtmlWatchTimer = null;
                     if (!pendingHandoff) {
                       openApplePodcastsPicker();
-                      toast(`✨ 已检测到《${ep.title}》的 Apple 官方字幕，可直接带字幕导入 ✓`);
+                      toast(`已检测到《${ep.title}》的 Apple 官方字幕，可直接带字幕导入 ✓`);
                     }
                   }
                 } catch {}

@@ -2964,6 +2964,102 @@ async function testMediaSecurityAndCacheRegressions() {
   }
 }
 
+
+async function testWave2MediaPerfAndEmojiRegressions() {
+  const shazamAligner = require('../lib/media/shazam-aligner');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-w2-media-perf-'));
+  try {
+    // 1. NovelStore: LRU cap <= 3 + lightweight .progress.json sidecar + cross-instance sync + cleanup
+    const storeA = novelStoreMod.createNovelStore(tmpDir);
+    const storeB = novelStoreMod.createNovelStore(tmpDir);
+    const created = [];
+    for (let i = 0; i < 5; i++) {
+      const longText = Array.from({ length: 12 }, (_, p) => `Chapter ${p + 1}\nBook ${i + 1} paragraph ${p + 1} with abundant vocabulary and substantial literary text for pagination testing.`).join('\n\n');
+      const doc = storeA.importNovel({ title: `Book ${i + 1}`, author: 'Tester', format: 'txt', content: longText });
+      created.push(doc);
+    }
+    created.forEach(d => storeA.get(d.id));
+    assert.ok(storeA.cacheSize() <= 3, `novel docCache must be bounded <= 3, got ${storeA.cacheSize()}`);
+
+    const first = created[0];
+    const mainPath = path.join(tmpDir, 'media', 'novels', `${first.id}.json`);
+    const sidecarPath = path.join(tmpDir, 'media', 'novels', `${first.id}.progress.json`);
+    const statBefore = fs.statSync(mainPath);
+
+    // Ensure measurable clock gap before turnPage
+    await new Promise(r => setTimeout(r, 20));
+    const turned1 = storeA.turnPage(first.id, 1);
+    assert.strictEqual(turned1.doc.pageIndex, 1);
+    assert.ok(fs.existsSync(sidecarPath), 'turnPage must write lightweight .progress.json sidecar');
+    assert.ok(fs.statSync(sidecarPath).size < 512, 'sidecar progress file must be tiny');
+    const statAfterTurn = fs.statSync(mainPath);
+    assert.strictEqual(statAfterTurn.mtimeMs, statBefore.mtimeMs, 'turnPage must NOT rewrite full main novel JSON');
+    assert.strictEqual(statAfterTurn.ino, statBefore.ino, 'turnPage must NOT replace main novel JSON inode');
+
+    // Cross-process / second store instance picks up sidecar progress
+    assert.strictEqual(storeB.get(first.id).pageIndex, 1, 'storeB.get must merge sidecar progress');
+    await new Promise(r => setTimeout(r, 20));
+    storeB.turnPage(first.id, 1);
+    assert.strictEqual(storeA.get(first.id).pageIndex, 2, 'storeA.get must detect external sidecar progress update');
+    const listed = storeA.list();
+    assert.strictEqual(listed.length, 5, 'list() must ignore .progress.json sidecar files');
+    assert.strictEqual(listed.find(x => x.id === first.id).pageIndex, 2, 'list() must reflect sidecar pageIndex');
+
+    // Full save() consolidates progress into main JSON and cleans up sidecar
+    const fullDoc = storeA.get(first.id);
+    fullDoc.title = 'Book 1 Consolidated';
+    storeA.save(fullDoc);
+    assert.strictEqual(fs.existsSync(sidecarPath), false, 'full save() must remove stale .progress.json sidecar');
+    assert.strictEqual(storeB.get(first.id).pageIndex, 2);
+
+    // remove() cleans up both main JSON and sidecar
+    storeA.turnPage(first.id, -1);
+    assert.strictEqual(fs.existsSync(sidecarPath), true);
+    assert.strictEqual(storeA.remove(first.id), true);
+    assert.strictEqual(fs.existsSync(mainPath), false);
+    assert.strictEqual(fs.existsSync(sidecarPath), false, 'remove() must also delete .progress.json sidecar');
+
+    // 2. VocabMatcher: cached library Map index reused in O(1)
+    const idx1 = vocabMatcher.getLibraryIndex('ielts');
+    const idx2 = vocabMatcher.getLibraryIndex('ielts');
+    assert.strictEqual(idx1, idx2, 'getLibraryIndex must return cached Map instance');
+    assert.ok(idx1 instanceof Map && idx1.size > 100, 'getLibraryIndex must return populated Map');
+    const ieltsWords = vocabMatcher.loadLibraryWords('ielts');
+    const sampleEntry = ieltsWords.find(w => w && w.word && /^[a-z]{7,}$/i.test(w.word));
+    const matched = vocabMatcher.matchVocabulary(`We studied ${sampleEntry.word} thoroughly today.`, ieltsWords);
+    assert.ok(matched.matches.some(m => String(m.word).toLowerCase() === sampleEntry.word.toLowerCase()), 'matchVocabulary must match via cached index');
+    const hit = vocabMatcher.lookupWordInLibraries(sampleEntry.word, 'ielts');
+    assert.ok(hit && hit.word, 'lookupWordInLibraries must still resolve built-in words');
+
+    // 3. ShazamAligner: pinnedAudioMap & adIntervalCache bounded to <= 32
+    for (let i = 0; i < 45; i++) {
+      shazamAligner.rememberPinnedUrl(`https://example.com/feed-${i}.mp3`, `https://cdn.example.com/pin-${i}.mp3`);
+      shazamAligner._recordAdIntervalForTest(`pod-${i}`, { adStart: 10 + i, adEnd: 35 + i, offsetAfter: 0 });
+    }
+    const stats = shazamAligner._cacheStatsForTest();
+    assert.ok(stats.pinned <= 32, `pinnedAudioMap must be capped <= 32, got ${stats.pinned}`);
+    assert.ok(stats.adIntervals <= 32, `adIntervalCache must be capped <= 32, got ${stats.adIntervals}`);
+
+    // 4. Frontend js/media-channels.js: zero Emojis, icon preservation, delegated podcast cues
+    const mcSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'media-channels.js'), 'utf8');
+    const emojiRe = /[\u{1F300}-\u{1FAFF}\u2600-\u2712\u2714-\u27BF\u23E9-\u23FA\u2B50\u2B55\u231A-\u231B\uFE0F]/u;
+    assert.strictEqual(emojiRe.test(mcSrc), false, 'js/media-channels.js must contain zero runtime Emojis');
+    assert.ok(mcSrc.includes('function setButtonLabel('), 'setButtonLabel helper must exist to preserve icon buttons');
+    assert.ok(mcSrc.includes("setButtonLabel(btn, '暂停预翻译')"), 'pretranslate pause must preserve icon via setButtonLabel');
+    assert.ok(mcSrc.includes("setButtonLabel(btn, '退出实时桌面态')"), 'live desktop toggle must preserve icon via setButtonLabel');
+    assert.ok(mcSrc.includes("setButtonLabel(btn, '跳过广告')"), 'skip-ad button must preserve icon via setButtonLabel');
+    assert.ok(mcSrc.includes('function bindPodcastCueListDelegation('), 'podcast cue list must use container event delegation');
+    assert.ok(mcSrc.includes('document.createDocumentFragment()'), 'renderPodcastDeck must batch append via DocumentFragment');
+    assert.ok(mcSrc.includes("el.style.contentVisibility = 'auto'"), 'podcast cues must enable content-visibility: auto');
+    const karaFn = mcSrc.slice(mcSrc.indexOf('function renderKaraokeParagraph('), mcSrc.indexOf('function findWordIndex('));
+    assert.strictEqual(karaFn.includes('addEventListener'), false, 'renderKaraokeParagraph must not bind per-word listeners');
+    const hiFn = mcSrc.slice(mcSrc.indexOf('function highlightActiveCue('), mcSrc.indexOf('function buildLiveVocabPayload('));
+    assert.strictEqual(hiFn.includes("$$('.podcast-cue.active'"), false, 'highlightActiveCue must reuse cached activeCueEl');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 (async () => {
   testVocabMatcher();
   testBasicWordFilterAndVocabMatcher();
@@ -2982,6 +3078,7 @@ async function testMediaSecurityAndCacheRegressions() {
   await testV279NovelVocabCaptureAndWordNotes();
   testV2710NovelDenseBilingualAutoFit();
   await testMediaSecurityAndCacheRegressions();
+  await testWave2MediaPerfAndEmojiRegressions();
   console.log('✓ test_media_channels passed');
 })().catch((err) => {
   console.error(err);
