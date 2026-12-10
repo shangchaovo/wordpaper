@@ -1,0 +1,260 @@
+/* =========================================================================
+ * WordPaper · Apple Liquid Glass Icon System & UI Polish (Nano Banana 3)
+ * ========================================================================= */
+
+/* 1. Fix top-left Brand Logo overlap with "WordPaper" title (was 60px spilling out of 48px box) */
+:root .app .topbar .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+:root .app .logo.brand-art {
+  width: 38px !important;
+  height: 38px !important;
+  flex: 0 0 38px !important;
+  overflow: hidden !important;
+  border-radius: 10px !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+:root .app .logo.brand-art img {
+  display: block;
+  width: 38px !important;
+  height: 38px !important;
+  max-width: 100% !important;
+  object-fit: contain;
+  filter: drop-shadow(0 3px 8px rgba(10, 22, 48, 0.28));
+}
+:root[data-ui-theme="liquid"] .app .logo.brand-art img {
+  filter: drop-shadow(0 2px 6px rgba(20, 40, 80, 0.16));
+}
+
+/* 2. Precision Dual-Tone SVG Icons (preserve subtle glass fill-opacity=0.14..0.22) */
+.ic.duotone {
+  fill: none;
+  stroke: none;
+  flex: 0 0 auto;
+  display: inline-block;
+  vertical-align: middle;
+}
+.topbar .ic.duotone,
+.btn .ic.duotone {
+  width: 15px;
+  height: 15px;
+}
+.modal-close .ic.duotone {
+  width: 15px;
+  height: 15px;
+}
+#btn-open-support .ic.duotone,
+#btn-layout-edit .ic.duotone {
+  width: 16px;
+  height: 16px;
+}
+
+/* 3. Inline Nano Banana 3 Liquid Glass PNG Icons (.wp-ic) */
+.wp-ic {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  flex: 0 0 auto;
+  vertical-align: -3px;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2.5px rgba(8, 16, 36, 0.24));
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1), filter 0.16s ease;
+}
+.btn:hover .wp-ic,
+.chip:hover .wp-ic,
+.novel-notes-tab:hover .wp-ic {
+  transform: scale(1.07);
+}
+.btn.small .wp-ic {
+  width: 16px;
+  height: 16px;
+  vertical-align: -3px;
+}
+.btn,
+.chip,
+.novel-notes-tab,
+.media-file-btn,
+.podcast-ad-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.h-emoji .wp-ic {
+  width: 22px;
+  height: 22px;
+  vertical-align: middle;
+}
+.card h2 .h-emoji,
+.module-head .h-emoji {
+  background: transparent !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  width: 24px;
+  height: 24px;
+}
+.modal-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.modal-head h2 .wp-ic {
+  width: 24px;
+  height: 24px;
+}
+.support-icon {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+}
+.support-icon .wp-ic {
+  width: 30px;
+  height: 30px;
+}
+:root .app .pet-dock .pet-dock-face {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+:root .app .pet-dock .pet-dock-face .wp-ic {
+  width: 28px;
+  height: 28px;
+}
+
+/* 4. Left Sidebar Vocabulary Book Liquid Glass Badges */
+#module-library .lib-cover,
+.lib-cover {
+  width: 38px !important;
+  height: 44px !important;
+  padding: 4px 2px 3px !important;
+  border-radius: 10px !important;
+  gap: 2px !important;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.13), rgba(120, 165, 255, 0.06)) !important;
+  border: 1px solid rgba(160, 195, 255, 0.22) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 3px 10px rgba(4, 10, 24, 0.22) !important;
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+:root[data-ui-theme="liquid"] #module-library .lib-cover,
+:root[data-ui-theme="liquid"] .lib-cover {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.92), rgba(228, 238, 252, 0.72)) !important;
+  border: 1px solid rgba(30, 58, 110, 0.12) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 2px 8px rgba(24, 42, 78, 0.08) !important;
+}
+#module-library .lib-cover[data-cover="jade"] {
+  background: linear-gradient(155deg, rgba(52, 211, 153, 0.14), rgba(16, 185, 129, 0.05)) !important;
+  border-color: rgba(110, 231, 183, 0.24) !important;
+}
+#module-library .lib-cover[data-cover="ochre"] {
+  background: linear-gradient(155deg, rgba(251, 191, 36, 0.14), rgba(217, 119, 6, 0.05)) !important;
+  border-color: rgba(252, 211, 77, 0.24) !important;
+}
+#module-library .lib-cover[data-cover="plum"] {
+  background: linear-gradient(155deg, rgba(192, 132, 252, 0.14), rgba(147, 51, 234, 0.05)) !important;
+  border-color: rgba(216, 180, 254, 0.24) !important;
+}
+:root[data-ui-theme="liquid"] #module-library .lib-cover[data-cover="jade"] {
+  background: linear-gradient(155deg, rgba(236, 253, 245, 0.94), rgba(209, 250, 229, 0.65)) !important;
+  border-color: rgba(16, 185, 129, 0.22) !important;
+}
+:root[data-ui-theme="liquid"] #module-library .lib-cover[data-cover="ochre"] {
+  background: linear-gradient(155deg, rgba(255, 251, 235, 0.95), rgba(254, 243, 199, 0.68)) !important;
+  border-color: rgba(217, 119, 6, 0.22) !important;
+}
+:root[data-ui-theme="liquid"] #module-library .lib-cover[data-cover="plum"] {
+  background: linear-gradient(155deg, rgba(250, 245, 255, 0.95), rgba(243, 232, 255, 0.68)) !important;
+  border-color: rgba(147, 51, 234, 0.2) !important;
+}
+.lib-cover .wp-book-ic {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 2px 4px rgba(8, 16, 36, 0.24));
+  transition: transform 0.18s ease;
+}
+#module-library .lib-card:hover .lib-cover .wp-book-ic {
+  transform: translateY(-1px) scale(1.06);
+}
+#module-library .lib-cover .lib-edition,
+.lib-cover .lib-edition {
+  color: rgba(226, 236, 255, 0.78) !important;
+  font: 600 7px/1.1 var(--font-mono, ui-monospace, monospace) !important;
+  letter-spacing: 0.04em;
+}
+:root[data-ui-theme="liquid"] #module-library .lib-cover .lib-edition,
+:root[data-ui-theme="liquid"] .lib-cover .lib-edition {
+  color: rgba(30, 44, 72, 0.74) !important;
+}
+#module-library .lib-card {
+  grid-template-columns: 38px minmax(0, 1fr) !important;
+  gap: 8px 10px !important;
+}
+.library-identity .lib-cover {
+  width: 48px !important;
+  height: 54px !important;
+}
+.library-identity .lib-cover .wp-book-ic {
+  width: 32px;
+  height: 32px;
+}
+
+/* 5. Fix Podcast Sidebar Checkboxes Vertical Text Squish (was flex:1 squeezing 3 labels + rate on 1 narrow row) */
+#channel-podcast-panel .podcast-toggles-row {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 7px !important;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--lg-recess, rgba(148, 184, 255, 0.04));
+}
+#channel-podcast-panel .podcast-toggles-row .media-inline-check {
+  flex: 0 0 auto !important;
+  width: 100%;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1.4;
+}
+#channel-podcast-panel .podcast-rate-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 5px;
+  margin-top: 2px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--sub);
+}
+/* Also ensure general .media-inline-check never crushes Chinese labels into 1-char vertical columns */
+.media-inline-check {
+  flex: 0 1 auto !important;
+  white-space: nowrap;
+}
+
+/* 6. Light ("Liquid") Mode Preview Stage Crisp Contrast Frame */
+:root[data-ui-theme="liquid"] .preview-stage canvas,
+:root[data-ui-theme="liquid"] #canvas {
+  box-shadow: 0 12px 34px rgba(15, 23, 42, 0.09), 0 0 0 1px rgba(15, 23, 42, 0.08) !important;
+}
+
+/* 7. Clean memory section heading alignment */
+.memory-sec-h {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.memory-sec-h .wp-ic {
+  width: 16px;
+  height: 16px;
+}

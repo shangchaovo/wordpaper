@@ -54,10 +54,28 @@
 
   /* ---------- colors ---------- */
   // Resolve the main text ink. settings.inkOverride wins over theme.ink.
-  function ink(theme, settings) { return (settings && settings.inkOverride) || theme.ink; }
+  function isVeryLightHex(c) {
+    if (!c || typeof c !== 'string') return false;
+    var m = c.trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (!m) return false;
+    var h = m[1].length === 3 ? m[1].split('').map(function(x){return x+x;}).join('') : m[1];
+    var r = parseInt(h.slice(0,2),16), g = parseInt(h.slice(2,4),16), b = parseInt(h.slice(4,6),16);
+    return (0.299*r + 0.587*g + 0.114*b) > 224;
+  }
+  function ink(theme, settings) {
+    var ov = settings && settings.inkOverride;
+    if (ov) {
+      if (!theme.dark && !(settings && settings.bgImage) && isVeryLightHex(ov)) return theme.ink;
+      return ov;
+    }
+    return theme.ink;
+  }
   function subInk(theme, settings) {
     // secondary text stays a softened version of the ink
-    if (settings && settings.inkOverride) return settings.inkOverride;
+    if (settings && settings.inkOverride) {
+      if (!theme.dark && !(settings && settings.bgImage) && isVeryLightHex(settings.inkOverride)) return theme.sub;
+      return settings.inkOverride;
+    }
     return theme.sub;
   }
 
@@ -541,10 +559,11 @@
         ctx.lineWidth = Math.max(1.5, W * .0012);
         ctx.shadowColor = 'rgba(0,0,0,.46)';
       } else if (liquidCards) {
-        ctx.fillStyle = 'rgba(255,255,255,.24)';
-        ctx.strokeStyle = 'rgba(255,255,255,.64)';
+        var isPearl = theme.name === '珍珠' || theme.bg === '#ffffff';
+        ctx.fillStyle = isPearl ? 'rgba(246,249,255,.76)' : 'rgba(255,255,255,.32)';
+        ctx.strokeStyle = isPearl ? 'rgba(24,40,72,.13)' : 'rgba(42,74,112,.18)';
         ctx.lineWidth = Math.max(1.5, W * .0012);
-        ctx.shadowColor = theme.name === '珍珠' ? 'rgba(60,60,70,.13)' : 'rgba(54,83,105,.14)';
+        ctx.shadowColor = isPearl ? 'rgba(20,35,68,.09)' : 'rgba(54,83,105,.14)';
       } else {
         ctx.fillStyle = theme.accentSoft || theme.accent || '#ffd9b8';
         ctx.globalAlpha = single ? 0.16 : 0.30;
@@ -1133,7 +1152,7 @@
     var rw = ctx.measureText(headerRight).width;
     var headerLeftMaxW = Math.max(60, innerW - rw - Math.round(metaFs * 1.1));
     ctx.fillStyle = accent;
-    var headerLeft = truncateText(ctx, '📖 ' + title + (chapter ? ' · ' + chapter : ''), headerLeftMaxW);
+    var headerLeft = truncateText(ctx, title + (chapter ? ' · ' + chapter : ''), headerLeftMaxW);
     ctx.fillText(headerLeft, innerX, y);
 
     ctx.fillStyle = secondaryInk;
@@ -1266,7 +1285,7 @@
       var firstSnippet = firstWord && firstBody
         ? (firstWord + '：' + firstBody)
         : (firstWord || firstBody);
-      var noteSummary = '📝 本页标注 ' + pageNotes.length + ' 条' + (firstSnippet ? ' · ' + firstSnippet : '');
+      var noteSummary = '本页标注 ' + pageNotes.length + ' 条' + (firstSnippet ? ' · ' + firstSnippet : '');
       var dotR = Math.max(3, Math.round(footFs * 0.24));
       ctx.save();
       ctx.fillStyle = firstCol.color;
@@ -1922,7 +1941,7 @@
     // Header left: showTitle · title
     ctx.font = '600 ' + metaFs + 'px ' + F;
     ctx.fillStyle = accent;
-    var headerTitle = '🎙️ ' + (p.showTitle || '播客') + (p.title ? ' · ' + p.title : '');
+    var headerTitle = (p.showTitle || '播客') + (p.title ? ' · ' + p.title : '');
     var maxHeaderLeftW = Math.max(40, innerW - headerRightUsed);
     ctx.fillText(truncateText(ctx, headerTitle, maxHeaderLeftW), innerX, y);
     y += Math.round(metaFs * 2.05);
@@ -1935,13 +1954,13 @@
 
     if (isAdSkipping || isAdBreak) {
       var noticePillFs = Math.max(13, Math.round(U * 0.0112));
-      var pillLabel = isAdSkipping ? '⚡ 自动跳过动态广告' : '📢 动态插播广告';
+      var pillLabel = isAdSkipping ? '自动跳过动态广告' : '动态插播广告';
       var pillRes = drawPill(ctx, pillLabel, innerX, y, noticePillFs, 700, F, adAmberSoft, adAmber, dark ? 'rgba(245,158,11,0.34)' : 'rgba(245,158,11,0.28)', innerW);
       y += pillRes.h + Math.round(metaFs * 0.85);
 
       var adHeadFs = Math.max(18, Math.round(U * (isSideLayout ? 0.023 : 0.026)));
       var adSubFs = Math.max(14, Math.round(U * (isSideLayout ? 0.0155 : 0.0175)));
-      var adHeadline = isAdSkipping ? '⚡ 正在无缝跳过动态广告…' : '📢 动态插播广告中';
+      var adHeadline = isAdSkipping ? '正在无缝跳过动态广告…' : '动态插播广告中';
       var adSub = isAdSkipping
         ? '正在精准定位广告终点并无缝衔接下一句官方字幕'
         : '检测到动态广告片段，广告结束后将自动精准同步官方字幕';

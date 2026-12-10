@@ -801,7 +801,7 @@
     document.body.classList.toggle('layout-editing', moduleEditing);
     if (moduleEditing) $$('.topbar-popover[open]').forEach(d => { d.open = false; });
     const edit = $('#btn-layout-edit'), reset = $('#btn-layout-reset');
-    if (edit) edit.textContent = moduleEditing ? '✓' : '↕';
+    if (edit) edit.innerHTML = moduleEditing ? '<svg class="ic duotone" aria-hidden="true"><use href="#u-check"/></svg>' : '<svg class="ic duotone" aria-hidden="true"><use href="#u-layout"/></svg>';
     if (reset) reset.hidden = !moduleEditing;
     if (!moduleEditing) saveModuleLayout();
     refreshModuleTray();
@@ -1062,7 +1062,7 @@
   // The same cover identifies a book in the catalog, selection and word browser.
   function libraryCoverHTML(lib) {
     return `<span class="lib-cover" data-cover="${lib.cover}" aria-hidden="true">
-      <svg class="ic"><use href="#i-${lib.icon}"/></svg><span class="lib-edition">${lib.edition}</span>
+      <img class="wp-book-ic" src="assets/icons/book-${lib.icon}.png" alt="" loading="lazy"><span class="lib-edition">${lib.edition}</span>
       <span class="lib-check"><svg class="ic"><use href="#i-check"/></svg></span>
     </span>`;
   }
@@ -2834,8 +2834,8 @@
 
   /* 达标庆祝:派大星开心跳 + 撒花特效 + 音效(经伴侣)。 */
   function celebratePlanHit() {
-    if (Store.isGuest()) { toast('🎉 今日目标达成！'); return; }
-    toast('🎉 今日目标达成！派大星为你欢呼～');
+    if (Store.isGuest()) { toast('今日目标达成！'); return; }
+    toast('今日目标达成！派大星为你欢呼～');
     try { fetch('pet-celebrate.php', { method: 'POST' }); } catch (e) {}
   }
 
@@ -2935,7 +2935,7 @@
   function buildNotebookCard(item, masteredFlag, now) {
     const ROUNDS = window.Review.INTERVALS_MIN.length;
     /* 卡片来源标注:🐾=派大星考过(patrickQuiz 事件 / markPetQuiz);🆕=新词(还没作答过)。 */
-    const petTag = item.petQuiz && item.petQuiz.count ? '<span class="memory-tag pet">🐾 派大星考过' + (item.petQuiz.count > 1 ? '×' + item.petQuiz.count : '') + '</span>' : '';
+    const petTag = item.petQuiz && item.petQuiz.count ? '<span class="memory-tag pet">派大星考过' + (item.petQuiz.count > 1 ? '×' + item.petQuiz.count : '') + '</span>' : '';
     const newTag = !item.manualMastered && (Number(item.reviewCount) || 0) === 0 ? '<span class="memory-tag new">🆕 新词</span>' : '';
 
     const dueNow = !!(item.due && item.due <= now);
@@ -3243,8 +3243,8 @@
         totalCards++;
       }
     };
-    pushSection('📌 还在记', '到点的排在最前面，答「背过了」进入下一轮；跑满 8 轮就毕业', sortedActive, false, '没有还在记的词 —— 全都记住了 🎉');
-    pushSection('✅ 已经记住', '跑满全部 8 轮复习，以后不用再管', sortedMastered, true, '还没有已经记住的词 —— 跑满 8 轮复习的词会自动进到这里。');
+    pushSection('还在记', '到点的排在最前面，答「背过了」进入下一轮；跑满 8 轮就毕业', sortedActive, false, '没有还在记的词 —— 全都记住了');
+    pushSection('已经记住', '跑满全部 8 轮复习，以后不用再管', sortedMastered, true, '还没有已经记住的词 —— 跑满 8 轮复习的词会自动进到这里。');
 
     if (notebookState.observer) {
       notebookState.observer.disconnect();

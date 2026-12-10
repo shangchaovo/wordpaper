@@ -731,7 +731,7 @@
         </div>
       </div>
       <div class="status-right">
-        <span id="pod-translate-pill" class="translate-live-pill" hidden>✨ AI 正在翻译中…</span>
+        <span id="pod-translate-pill" class="translate-live-pill" hidden>AI 正在翻译中…</span>
         <span id="pod-state-tag" class="state-tag">LIVE</span>
         <span id="pod-timecode">00:00 / 00:00</span>
       </div>
@@ -778,7 +778,7 @@
         </div>
       </div>
       <div class="status-right">
-        <span id="nov-translate-pill" class="translate-live-pill" hidden>✨ AI 正在翻译中…</span>
+        <span id="nov-translate-pill" class="translate-live-pill" hidden>AI 正在翻译中…</span>
         <span class="state-tag">小说双语壁纸</span>
         <span id="nov-page-meta">第 1 / 1 页</span>
       </div>
@@ -1068,7 +1068,7 @@
 
   function syncTranslatePills() {
     const active = Boolean(state.translating);
-    const text = String(state.translateStatus || '').trim() || '✨ AI 正在翻译中…';
+    const text = String(state.translateStatus || '').trim() || 'AI 正在翻译中…';
     ['#nov-translate-pill', '#pod-translate-pill'].forEach((sel) => {
       const el = $(sel);
       if (!el) return;
@@ -1337,8 +1337,8 @@
     $('#pod-show-name').textContent = state.showTitle || 'WordPaper · 实时播客壁纸';
     $('#pod-ep-title').textContent = state.title || '等待播客播放…';
     $('#pod-state-tag').textContent = state.adSkipping
-      ? '⚡ 正在跳过广告'
-      : (state.adBreak ? '📢 动态广告中' : (state.playing ? 'LIVE · 实时同步' : '已暂停'));
+      ? '正在跳过广告'
+      : (state.adBreak ? '动态广告中' : (state.playing ? 'LIVE · 实时同步' : '已暂停'));
     const noticeEl = $('#pod-ad-notice');
     if (noticeEl) {
       const noticeText = String(state.adSkipNotice || '').trim();
@@ -1380,7 +1380,7 @@
         const secondaryEl = $('#active-secondary');
         primaryEl.classList.remove('kara');
         secondaryEl.classList.remove('kara');
-        primaryEl.textContent = state.adSkipping ? '⚡ 正在定位广告终点并无缝跳过…' : '📢 动态插播广告中';
+        primaryEl.textContent = state.adSkipping ? '正在定位广告终点并无缝跳过…' : '动态插播广告中';
         secondaryEl.textContent = state.adSkipping
           ? 'Apple ShazamKit 正在精准定位广告终点并自动衔接正文官方字幕'
           : 'Apple ShazamKit 检测到动态广告片段，广告结束后自动精准同步下一句官方字幕';
@@ -1612,7 +1612,7 @@
     const novelRenderKey = `${state.contentVer}|${order}|${showVocab ? 1 : 0}|${pos}|${filterLabel}|${libLabel}|${fontScaleKey}|${pageNotes.length}|${notesSig}`;
     if (lastNovelVer === novelRenderKey) return;
     lastNovelVer = novelRenderKey;
-    $('#nov-book-title').textContent = `📖 ${n.title || '小说阅读'}`;
+    $('#nov-book-title').textContent = `${n.title || '小说阅读'}`;
     $('#nov-chapter').textContent = n.chapterTitle || '';
     const pageNum = (Number(n.pageIndex) || 0) + 1;
     const total = Math.max(1, Number(n.totalPages) || 1);

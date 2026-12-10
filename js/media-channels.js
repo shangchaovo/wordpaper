@@ -178,13 +178,13 @@
     }).then(r => r.text()).catch(() => {});
   }
 
-  function createTranslateTracker(progEl, { kind = '', initialText = '✨ 正在调用 AI 翻译…', onRetry = null } = {}) {
+  function createTranslateTracker(progEl, { kind = '', initialText = '正在调用 AI 翻译…', onRetry = null } = {}) {
     if (progEl) {
       const prev = progressTrackers.get(progEl);
       if (prev && prev.dispose) prev.dispose();
     }
     const startedAt = Date.now();
-    let currentText = String(initialText || '✨ 正在调用 AI 翻译…');
+    let currentText = String(initialText || '正在调用 AI 翻译…');
     let settled = false;
     let tickTimer = null;
     let hideTimer = null;
@@ -729,8 +729,8 @@
           span.dataset.noteColor = noted.color || 'amber';
         }
         const tipParts = [];
-        if (noted && noted.note) tipParts.push(`📝 ${noted.note}`);
-        else if (noted) tipParts.push('📝 已标注');
+        if (noted && noted.note) tipParts.push(`${noted.note}`);
+        else if (noted) tipParts.push('已标注');
         if (hit && hit.meaning) tipParts.push(`${hit.word} ${hit.phonetic || ''} · ${hit.meaning}`);
         if (tipParts.length) span.title = tipParts.join(' ｜ ');
         span.addEventListener('click', (e) => {
@@ -822,7 +822,7 @@
       renderNovelDeck();
       notifyWallpaperUpdate(false, true);
       pushNovelToPatrick(false);
-      toast(`📖 已跳到第 ${targetIdx + 1} / ${total} 页`);
+      toast(`已跳到第 ${targetIdx + 1} / ${total} 页`);
     } catch (err) {
       if (reqToken === novelPageReqSeq) novelPendingTargetIdx = null;
       toast((err && err.message) || '跳转页码失败，请重试');
@@ -892,7 +892,7 @@
           title: activePodcast.title,
           timeLabel: cue ? fmtTime(cue.startSec) : '',
           primary: lines.primary || activePodcast.title,
-          secondary: lines.secondary || (activePodcastCues.length ? '' : '点击左侧「✨ 抓 Apple 字幕」或「导入字幕」开启同步字幕'),
+          secondary: lines.secondary || (activePodcastCues.length ? '' : '点击左侧「抓 Apple 字幕」或「导入字幕」开启同步字幕'),
           bilingualOrder: prefs.bilingualOrder,
           currentText: cue ? (cue.text || '') : '',
           nearbyTexts,
@@ -1057,7 +1057,7 @@
         const locateBtn = document.createElement('button');
         locateBtn.type = 'button';
         locateBtn.className = 'btn small ghost';
-        locateBtn.textContent = '📍 查页/笔记';
+        locateBtn.innerHTML = '<img class="wp-ic" src="assets/icons/feat-locate-page.png" alt="" aria-hidden="true"><span>查页/笔记</span>';
         locateBtn.title = '在全书中查找此词出现页面并标注笔记';
         locateBtn.addEventListener('click', () => {
           const vm = $('#media-vocab-modal');
@@ -1121,7 +1121,7 @@
       // Also surface lookup in Patrick bubble quietly!
       pushPatrickSubtitle({
         mode: 'novel',
-        header: '🔍 派大星查词',
+        header: '派大星查词',
         primary: `${entry.word || word} ${entry.phonetic || ''}`.trim(),
         secondary: (entry.pos ? entry.pos + ' ' : '') + (entry.meaning || ''),
         ms: 8000,
@@ -1293,7 +1293,7 @@
     const notesBtn = $('#btn-novel-notes');
     const totalCount = activeNovelNotes.length || (activeNovel && Number(activeNovel.notesCount)) || 0;
     if (notesBtn) {
-      notesBtn.textContent = `📝 查词笔记 ${totalCount}`;
+      notesBtn.innerHTML = `<img class="wp-ic" src="assets/icons/feat-notes.png" alt="" aria-hidden="true"><span>查词笔记 ${totalCount}</span>`;
       notesBtn.title = `按词查找全书页码，或管理 ${totalCount} 条阅读标注（快捷键 N）`;
     }
     if (!strip) return;
@@ -1306,7 +1306,7 @@
     strip.innerHTML = '';
     const head = document.createElement('div');
     head.className = 'npn-head';
-    head.innerHTML = `<span>📝 本页标注（${activeNovelPageNotes.length}）</span>`;
+    head.innerHTML = `<span class="memory-sec-h"><img class="wp-ic" src="assets/icons/feat-notes.png" alt="" aria-hidden="true">本页标注（${activeNovelPageNotes.length}）</span>`;
     const addMore = document.createElement('button');
     addMore.type = 'button';
     addMore.className = 'npn-mini-btn';
@@ -1657,7 +1657,7 @@
         + (m.chapterTitle ? `<span>${escapeHtml(m.chapterTitle)}</span>` : '')
         + (m.source === 'translation' ? '<span class="nmc-badge">译文</span>' : '')
         + `<span>${Number(m.occurrencesOnPage) || 1} 处</span>`
-        + (noteCnt > 0 ? `<span class="nmc-badge">📝 ${noteCnt} 条标注</span>` : '');
+        + (noteCnt > 0 ? `<span class="nmc-badge"><img class="wp-ic" src="assets/icons/feat-notes.png" alt="" aria-hidden="true">${noteCnt} 条标注</span>` : '');
 
       const acts = document.createElement('div');
       acts.className = 'nmc-actions';
@@ -1672,7 +1672,7 @@
       const noteBtn = document.createElement('button');
       noteBtn.type = 'button';
       noteBtn.className = 'btn small soft';
-      noteBtn.textContent = '✏️ 标注笔记';
+      noteBtn.innerHTML = '<img class="wp-ic" src="assets/icons/feat-notes.png" alt="" aria-hidden="true"><span>标注笔记</span>';
       noteBtn.addEventListener('click', () => {
         openNoteComposer({
           pageIndex: Number(m.pageIndex),
@@ -1937,13 +1937,13 @@
     let curBatchLabel = `第 ${startFrom + 1}–${Math.min(startFrom + 3, startFrom + maxPagesToPre)} 页`;
     const tracker = createTranslateTracker(prog, {
       kind: 'novel-batch',
-      initialText: `✨ 正在调用 AI（${modelLabel}）预翻译 ${curBatchLabel}（0/${maxPagesToPre}）…`,
+      initialText: `正在调用 AI（${modelLabel}）预翻译 ${curBatchLabel}（0/${maxPagesToPre}）…`,
       onRetry: () => runOneClickNovelPretranslate(),
     });
     getActiveAiModelLabel().then((lbl) => {
       if (lbl && lbl !== modelLabel) {
         modelLabel = lbl;
-        tracker.update(`✨ 正在调用 AI（${modelLabel}）预翻译 ${curBatchLabel}（${done}/${maxPagesToPre}）…`, { syncDesktop: true });
+        tracker.update(`正在调用 AI（${modelLabel}）预翻译 ${curBatchLabel}（${done}/${maxPagesToPre}）…`, { syncDesktop: true });
       }
     });
 
@@ -1954,7 +1954,7 @@
         const batchStart = startFrom + offset + 1;
         const batchEnd = batchStart + batch - 1;
         curBatchLabel = batch > 1 ? `第 ${batchStart}–${batchEnd} 页` : `第 ${batchStart} 页`;
-        tracker.update(`✨ 正在调用 AI（${modelLabel}）预翻译 ${curBatchLabel}（${done}/${maxPagesToPre}）…`, { syncDesktop: true });
+        tracker.update(`正在调用 AI（${modelLabel}）预翻译 ${curBatchLabel}（${done}/${maxPagesToPre}）…`, { syncDesktop: true });
         const data = await apiJson(`/api/media/novels/${encodeURIComponent(novelId)}/translate`, {
           method: 'POST',
           body: { targetLang, pageIndex: startFrom + offset, count: batch },
@@ -1976,7 +1976,7 @@
           activeNovel = patched.novel;
           activeNovelPage = patched.page;
         }
-        tracker.update(`✨ AI（${modelLabel}）预翻译进度：${done}/${maxPagesToPre} 页（已缓存）…`);
+        tracker.update(`AI（${modelLabel}）预翻译进度：${done}/${maxPagesToPre} 页（已缓存）…`);
         renderNovelShelf();
         renderNovelDeck();
         if (offset === 0) notifyWallpaperUpdate(true, true);
@@ -1993,7 +1993,7 @@
     } finally {
       novelPretranslateRunning = false;
       novelPretranslateStop = false;
-      if (btn) btn.textContent = '🚀 一键 AI 预翻译';
+      if (btn) btn.innerHTML = '<img class="wp-ic" src="assets/icons/feat-ai-batch.png" alt="" aria-hidden="true"><span>一键 AI 预翻译</span>';
     }
   }
 
@@ -2022,7 +2022,7 @@
     }
     pushPatrickSubtitle({
       mode: 'novel',
-      header: `📖 ${activeNovel.title} · P.${(activeNovel.pageIndex || 0) + 1}`,
+      header: `${activeNovel.title} · P.${(activeNovel.pageIndex || 0) + 1}`,
       primary,
       secondary,
       highlights: hits,
@@ -2043,13 +2043,13 @@
     let modelLabel = aiModelCache.label || 'AI 模型';
     const tracker = createTranslateTracker($('#novel-translate-progress'), {
       kind: 'novel',
-      initialText: `✨ 正在调用 AI（${modelLabel}）翻译第 ${pageNum} 页…`,
+      initialText: `正在调用 AI（${modelLabel}）翻译第 ${pageNum} 页…`,
       onRetry: () => translateNovelPages(count),
     });
     getActiveAiModelLabel().then((lbl) => {
       if (lbl && lbl !== modelLabel) {
         modelLabel = lbl;
-        tracker.update(`✨ 正在调用 AI（${modelLabel}）翻译第 ${pageNum} 页…`, { syncDesktop: true });
+        tracker.update(`正在调用 AI（${modelLabel}）翻译第 ${pageNum} 页…`, { syncDesktop: true });
       }
     });
     try {
@@ -2094,7 +2094,7 @@
 
   function renderPermissionGuide(kind, listEl, modalEl, forceShowAnim = false) {
     const isBooks = kind === 'books';
-    const localBtnLabel = isBooks ? '📄 拖入或选择 TXT / EPUB' : '🎵 拖入或选择本地音频 / 字幕';
+    const localBtnLabel = isBooks ? '拖入或选择 TXT / EPUB' : '拖入或选择本地音频 / 字幕';
     const appIconSrc = 'assets/favicon-128.png?v=20261022';
     const animKey = 'wp_perm_anim_seen_v1';
     let showAnim = Boolean(forceShowAnim);
@@ -2164,10 +2164,10 @@
           ${showAnim ? '' : `<button id="btn-perm-show-demo" type="button" style="border:none;background:none;color:var(--accent);font-size:12px;cursor:pointer;margin-left:6px;text-decoration:underline">查看授权图解</button>`}
         </div>
         <div class="perm-actions">
-          <button id="btn-open-mac-privacy" class="btn primary perm-cta" type="button">⚙️ 打开「完全磁盘访问权限」与访达 →</button>
+          <button id="btn-open-mac-privacy" class="btn primary perm-cta" type="button">打开「完全磁盘访问权限」与访达 →</button>
           <div class="perm-sub-actions">
             <button id="btn-perm-rescan" class="btn small soft" type="button">↻ 重新扫描</button>
-            ${isBooks ? '' : `<button id="btn-open-podcast-cache" class="btn small ghost" type="button">📂 打开播客缓存目录</button>`}
+            ${isBooks ? '' : `<button id="btn-open-podcast-cache" class="btn small ghost" type="button">打开播客缓存目录</button>`}
             <button id="btn-perm-local" class="btn small ghost" type="button">${localBtnLabel}</button>
           </div>
         </div>
@@ -2194,7 +2194,7 @@
           await selectPodcast(res.podcast.id);
           if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) openVocabModal(res.podcast.title, res.vocabMatch);
           else if (res.transcriptFetched) toast(`已抓取《${res.podcast.title}》与 ${res.cues.length} 句官方字幕 ✓`);
-          else toast(`已导入《${res.podcast.title}》，点「✨ 抓 Apple 字幕」即可同步官方字幕`);
+          else toast(`已导入《${res.podcast.title}》，点「抓 Apple 字幕」即可同步官方字幕`);
         } catch (err) {
           toast(err.message || '抓取失败');
         } finally {
@@ -2224,7 +2224,7 @@
           toast('已打开「完全磁盘访问权限」：若有旧 WordPaper 请先点 − 移除再点 + 重新添加');
         } catch (err) {
           toast(err.message || '打开系统设置失败');
-          openBtn.textContent = '⚙️ 打开「完全磁盘访问权限」与访达 →';
+          openBtn.textContent = '打开「完全磁盘访问权限」与访达 →';
         } finally {
           setTimeout(() => { openBtn.disabled = false; }, 1200);
         }
@@ -2440,7 +2440,7 @@
       // One short line + at most one button. Fetching and syncing happen automatically.
       const msg = permReq
         ? '需要「完全磁盘访问权限」才能读取 Apple 播客字幕。'
-        : (appleUrl ? '在 Apple 播客里打开这一集，字幕会自动同步过来。' : '这一集没有官方字幕，可以用「📎 导入字幕」添加。');
+        : (appleUrl ? '在 Apple 播客里打开这一集，字幕会自动同步过来。' : '这一集没有官方字幕，可以用「导入字幕」添加。');
       const permTipHtml = permReq
         ? '<span style="font-size:12px;line-height:1.55;opacity:0.88">若系统设置中开关已打开仍提示无权限，请将 WordPaper 开关关闭后重新打开一次，再按 ⌘Q 重启 WordPaper。</span>'
         : '';
@@ -2623,7 +2623,7 @@
       btn.classList.remove('primary');
       btn.classList.add('soft');
     } else {
-      btn.textContent = '🖥️ 开启实时桌面壁纸';
+      btn.innerHTML = '<img class="wp-ic" src="assets/icons/feat-live-wallpaper.png" alt="" aria-hidden="true"><span>开启实时桌面壁纸</span>';
       btn.classList.remove('soft');
       btn.classList.add('primary');
     }
@@ -2829,7 +2829,7 @@
     const tracker = (!podcastPretranslateRunning)
       ? createTranslateTracker(prog, {
           kind: 'podcast',
-          initialText: `✨ 正在调用 AI（${modelLabel}）翻译第 ${firstMissing + 1} 句附近字幕…`,
+          initialText: `正在调用 AI（${modelLabel}）翻译第 ${firstMissing + 1} 句附近字幕…`,
           onRetry: () => {
             podcastAutoTransBackoffUntil = 0;
             ensureUpcomingPodcastTranslations({ forceRetry: true });
@@ -2840,7 +2840,7 @@
       getActiveAiModelLabel().then((lbl) => {
         if (lbl && lbl !== modelLabel) {
           modelLabel = lbl;
-          tracker.update(`✨ 正在调用 AI（${modelLabel}）翻译第 ${firstMissing + 1} 句附近字幕…`, { syncDesktop: true });
+          tracker.update(`正在调用 AI（${modelLabel}）翻译第 ${firstMissing + 1} 句附近字幕…`, { syncDesktop: true });
         }
       });
     }
@@ -2939,7 +2939,7 @@
         ensureUpcomingPodcastTranslations();
         maybeAutoPretranslate();
         const srcLabel = res.source === 'rss-transcript' ? 'RSS 官方字幕' : 'Apple 播客官方字幕';
-        toast(`✨ 已抓到 ${srcLabel}（${res.cues.length} 句）并开始自动对齐与翻译 ✓`);
+        toast(`已抓到 ${srcLabel}（${res.cues.length} 句）并开始自动对齐与翻译 ✓`);
         return true;
       }
       lastPodcastSyncMeta = {
@@ -2958,7 +2958,7 @@
       if (!silent) toast(err.message || '同步官方字幕失败');
       return false;
     } finally {
-      if (!silent && btn) { btn.disabled = false; btn.textContent = oldTxt || '✨ 抓 Apple 字幕'; }
+      if (!silent && btn) { btn.disabled = false; btn.textContent = oldTxt || '抓 Apple 字幕'; }
     }
   }
 
@@ -3098,7 +3098,7 @@
     }
     if (podcastAdSkipping) {
       bar.hidden = false;
-      if (lbl) lbl.textContent = '⚡ 正在精准定位广告终点并无缝衔接…';
+      if (lbl) lbl.innerHTML = '<img class="wp-ic" src="assets/icons/feat-ad-skip.png" alt="" aria-hidden="true"><span>正在精准定位广告终点并无缝衔接…</span>';
       if (btn) { btn.hidden = false; btn.disabled = true; btn.textContent = '跳过中…'; }
       return;
     }
@@ -3662,7 +3662,7 @@
           await selectPodcast(res.podcast.id);
           if (res.vocabMatch && res.vocabMatch.uniqueCount > 0) openVocabModal(res.podcast.title, res.vocabMatch);
           else if (res.transcriptFetched) toast(`已抓取《${res.podcast.title}》与 ${res.cues.length} 句官方字幕 ✓`);
-          else toast(`已导入《${res.podcast.title}》，点「✨ 抓 Apple 字幕」即可同步官方字幕`);
+          else toast(`已导入《${res.podcast.title}》，点「抓 Apple 字幕」即可同步官方字幕`);
         } catch (err) {
           toast(err.message || '抓取失败');
         } finally {
@@ -3756,7 +3756,7 @@
             } else if (res.cues && res.cues.length) {
               toast(`已自动抓取《${res.podcast.title}》的 ${res.cues.length} 句官方字幕 ✓`);
             } else {
-              toast(`已导入《${res.podcast.title}》，点「✨ 抓 Apple 字幕」或去播客点一下字幕即可同步`);
+              toast(`已导入《${res.podcast.title}》，点「抓 Apple 字幕」或去播客点一下字幕即可同步`);
             }
           } catch (err) {
             toast(err.message || '导入播客失败');
@@ -3820,7 +3820,7 @@
       if (!currentLookupEntry) return;
       pushPatrickSubtitle({
         mode: 'novel',
-        header: '🔊 派大星查词',
+        header: '派大星查词',
         primary: currentLookupEntry.word,
         secondary: currentLookupEntry.meaning || '',
         speak: true,
@@ -4136,7 +4136,7 @@
         }
       }
       updatePodcastAdBar();
-      toast(on ? '已开启自动跳过动态广告 ⚡' : '已关闭自动跳过动态广告（遇广告仍可手动跳过）');
+      toast(on ? '已开启自动跳过动态广告' : '已关闭自动跳过动态广告（遇广告仍可手动跳过）');
     });
     $('#btn-podcast-skip-ad')?.addEventListener('click', () => {
       skipCurrentAdBreak({ auto: false });
@@ -4289,7 +4289,7 @@
     } else if (res.cues && res.cues.length) {
       toast(`已自动抓取《${res.podcast.title}》的 ${res.cues.length} 句官方字幕 ✓`);
     } else {
-      toast(`已导入《${res.podcast.title}》，点「✨ 抓 Apple 字幕」或拖入 .ttml/.srt 字幕即可开始双语学习`);
+      toast(`已导入《${res.podcast.title}》，点「抓 Apple 字幕」或拖入 .ttml/.srt 字幕即可开始双语学习`);
     }
   }
 
@@ -4403,13 +4403,13 @@
       let doneCues = 0;
       const tracker = createTranslateTracker(prog, {
         kind: 'podcast-batch',
-        initialText: `✨ 正在调用 AI（${modelLabel}）后台翻译整集（0 / ${totalCues} 句）…`,
+        initialText: `正在调用 AI（${modelLabel}）后台翻译整集（0 / ${totalCues} 句）…`,
         onRetry: () => runPodcastPretranslate(),
       });
       getActiveAiModelLabel().then((lbl) => {
         if (lbl && lbl !== modelLabel) {
           modelLabel = lbl;
-          tracker.update(`✨ 正在调用 AI（${modelLabel}）后台翻译整集（${doneCues} / ${totalCues} 句）…`, { syncDesktop: true });
+          tracker.update(`正在调用 AI（${modelLabel}）后台翻译整集（${doneCues} / ${totalCues} 句）…`, { syncDesktop: true });
         }
       });
       let cursor = 0;
@@ -4438,7 +4438,7 @@
           activePodcastCues = res.cues || [];
           activePodcastVocab = res.vocabMatch;
           doneCues = totalCues - (Number(res.remaining) || 0);
-          tracker.update(`✨ 正在调用 AI（${modelLabel}）后台翻译整集（${doneCues} / ${totalCues} 句）…`);
+          tracker.update(`正在调用 AI（${modelLabel}）后台翻译整集（${doneCues} / ${totalCues} 句）…`);
           refresh(false);
         }
       };
@@ -4544,7 +4544,7 @@
       try { await apiJson('/api/media/activate-app', { method: 'POST', body: {} }); } catch {}
       if (activeChannel !== 'podcast') setChannel('podcast');
       const ok = await takeOverFromApple({ trackId: targetId, auto: true });
-      if (ok) toast('✨ 已自动同步官方字幕、关闭原 Apple 播客并无缝接管续播 ✓');
+      if (ok) toast('已自动同步官方字幕、关闭原 Apple 播客并无缝接管续播 ✓');
     } catch {
       // ignore transient poll failure
     } finally {
@@ -4619,7 +4619,7 @@
     try { await apiJson('/api/media/activate-app', { method: 'POST', body: {} }); } catch {}
     const ok = await takeOverFromApple({ trackId: ep.trackId, auto: true });
     if (ok) {
-      toast(`✨ 已自动接管《${ep.title || 'Apple 播客'}》并关闭原播客 ✓`);
+      toast(`已自动接管《${ep.title || 'Apple 播客'}》并关闭原播客 ✓`);
     }
   }
 
