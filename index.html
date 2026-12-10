@@ -391,7 +391,7 @@ if (window.GuestWorkspace?.selected()) {
       </div>
       <button id="btn-open-support" class="btn support-nav" type="button" title="支持与反馈" aria-label="支持与反馈"><svg class="ic duotone" aria-hidden="true"><use href="#u-heart"/></svg></button>
       <button id="btn-update-badge" class="btn soft small update-badge" type="button" hidden title="发现新版本,点击前往一键更新">● 新版本</button>
-      <button id="btn-layout-edit" class="btn soft small" type="button" title="整理两侧核心模块" aria-label="整理模块">↕</button>
+      <button id="btn-layout-edit" class="btn soft small" type="button" title="整理两侧核心模块" aria-label="整理模块"><svg class="ic duotone" aria-hidden="true"><use href="#u-layout"/></svg></button>
       <button id="btn-layout-reset" class="btn ghost small" type="button" hidden title="恢复默认布局与全部模块">重置</button>
       <div class="account-tools" aria-label="账号与同步状态">
         <span id="sync-status" class="sync-status" data-state="saving" role="status">正在读取…</span>
@@ -751,16 +751,7 @@ if (window.GuestWorkspace?.selected()) {
         </section>
       </div>
       <section id="pet-dock" data-account-only class="pet-dock" data-state="checking" aria-label="桌面小词灵">
-        <span class="pet-dock-face" aria-hidden="true">
-          <svg viewBox="0 0 48 48" fill="none" focusable="false">
-            <circle class="pet-orbit" cx="24" cy="24" r="18" stroke="currentColor" stroke-width=".8" stroke-dasharray="74 39" transform="rotate(-55 24 24)"/>
-            <g class="pet-pages" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M24 17c-3-2.5-7-3.1-11-2v16c4-1.1 8-.5 11 2.1 3-2.6 7-3.2 11-2.1V15c-4-1.1-8-.5-11 2Z" fill="currentColor" fill-opacity=".06"/>
-              <path d="M24 17v16M17 20.5l3 1M17 25l3 1M28 21.5l3-1M28 26l3-1"/>
-            </g>
-            <circle class="pet-orbit-point" cx="37" cy="11.5" r="2" fill="currentColor"/>
-          </svg>
-        </span>
+        <span class="pet-dock-face" aria-hidden="true"><img class="wp-ic" src="assets/icons/book-open.png" alt="" aria-hidden="true"></span>
         <div class="pet-dock-copy"><b>桌面小词灵</b><span id="pet-dock-status" aria-live="polite">正在检查这台 Mac 上的小词灵…</span></div>
         <div class="pet-dock-options">
           <label class="pet-dock-fx" title="词卡=经典学习卡;派大星=在桌面自由散步、悬停打招呼、点击朗读">

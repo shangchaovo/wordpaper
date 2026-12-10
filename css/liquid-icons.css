@@ -37,11 +37,22 @@
 
 /* 2. Precision Dual-Tone SVG Icons (preserve subtle glass fill-opacity=0.14..0.22) */
 .ic.duotone {
+  width: 15px;
+  height: 15px;
   fill: none;
   stroke: none;
   flex: 0 0 auto;
   display: inline-block;
   vertical-align: middle;
+}
+.support-kicker {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+}
+.support-kicker .ic.duotone {
+  width: 13px;
+  height: 13px;
 }
 .topbar .ic.duotone,
 .btn .ic.duotone {

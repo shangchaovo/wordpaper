@@ -21,7 +21,7 @@
     support.hidden = !visible;
     open.classList.toggle('on', visible);
     open.setAttribute('aria-pressed', visible ? 'true' : 'false');
-    open.textContent = visible ? '♡ 正在支持与反馈' : '♡ 支持与反馈';
+    open.innerHTML = visible ? '<svg class="ic duotone" aria-hidden="true"><use href="#u-heart"/></svg><span>正在支持与反馈</span>' : '<svg class="ic duotone" aria-hidden="true"><use href="#u-heart"/></svg>';
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 

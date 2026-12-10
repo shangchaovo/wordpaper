@@ -1414,7 +1414,7 @@ async function testCompanionAndLiveWallpaperIntegration() {
   mockStatePayload = Object.assign({}, mockStatePayload, { adBreak: true, adSkipping: true, adSkipNotice: '' });
   await sandbox.__testPoll();
   assert.ok(els.get('active-primary').textContent.includes('正在定位广告终点并无缝跳过'));
-  assert.strictEqual(els.get('pod-state-tag').textContent, '⚡ 正在跳过广告');
+  assert.strictEqual(els.get('pod-state-tag').textContent, '正在跳过广告');
 
   mockStatePayload = Object.assign({}, mockStatePayload, { adBreak: false, adSkipping: false, adSkipNotice: '⚡ 已无缝跳过 01:00 动态广告' });
   await sandbox.__testPoll();
