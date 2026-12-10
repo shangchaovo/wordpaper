@@ -430,7 +430,8 @@ def main():
             check("启动器可执行(+x)", (launcher.external_attr >> 16) & 0o111 != 0)
 
             # one-click enable endpoint: POST /companion/start (dry mode for tests)
-            dryr = context.request.post(base + "/companion/start?dry=1", headers={"Origin": base})
+            csrf_token = context.request.get(base + "/api/session").json().get("csrfToken", "")
+            dryr = context.request.post(base + "/companion/start?dry=1", headers={"Origin": base, "X-CSRF-Token": csrf_token})
             dryj = dryr.json()
             check("一键启用端点(dry)", dryj.get("ok") is True and dryj.get("dry") is True)
             check("一键启用非POST返回405", context.request.get(base + "/companion/start").status == 405)

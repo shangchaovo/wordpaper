@@ -410,7 +410,7 @@ with tempfile.TemporaryDirectory(prefix='wordpaper-motion-test-') as temp:
                             frames_jpeg[tkey] = base64.b64decode(b64_jpg)
 
                         def post_companion(path_url, data_bytes, content_type, extra_headers=None):
-                            hdrs = {'Content-Type': content_type, **(extra_headers or {})}
+                            hdrs = {'Content-Type': content_type, 'X-WordPaper-Local': '1', **(extra_headers or {})}
                             req = urllib.request.Request(cbase + path_url, data=data_bytes, headers=hdrs, method='POST')
                             with urllib.request.urlopen(req, timeout=3) as resp:
                                 return resp.read()
