@@ -81,5 +81,34 @@ try {
   assert.equal(activity.wordsForDay(log, activity.dayKey(now))[0].nextDue, ev.nextDue);
   assert.equal(activity.wordsForDay(canceled, activity.dayKey(now)).length, 0);
   assert.equal(activity.wordsForDay(activity.merge(log, canceled), activity.dayKey(now)).length, 0);
-  console.log('PASS overdue policy: model thresholds, all stages, exact boundary, warning, floor/mastered, legacy one-step migration, rescheduling/undo, no false practice, account/restart/revision/queue and word log');
+  // Wave 2: reconcile() must not open a BEGIN IMMEDIATE write transaction when no demotion is due.
+  {
+    const spyRaw = new DatabaseSync(path.join(dir, 'wordpaper.sqlite'));
+    try {
+      let beginImmediateCount = 0;
+      const spyDb = {
+        get isTransaction() { return spyRaw.isTransaction; },
+        prepare(sql) { return spyRaw.prepare(sql); },
+        exec(sql) {
+          if (/BEGIN\s+IMMEDIATE/i.test(String(sql))) beginImmediateCount++;
+          return spyRaw.exec(sql);
+        },
+      };
+      const futureItem = record(2, now + 60 * 60000);
+      const futureDeadline = policy.status(futureItem).deadline;
+      spyRaw.prepare("INSERT OR REPLACE INTO user_state(user_id,namespace,value_json,revision,updated_at) VALUES(?,?,?,?,?)")
+        .run(b.id, 'review', JSON.stringify({ ielts: { words: { [key]: futureItem } } }), 1, now);
+      const r1 = reconcile(spyDb, b.id, now);
+      assert.equal(r1.changes.length, 0);
+      assert.equal(beginImmediateCount, 0, 'first no-op reconcile must stay read-only (no BEGIN IMMEDIATE)');
+      const r2 = reconcile(spyDb, b.id, now + 10000);
+      assert.equal(r2.changes.length, 0);
+      assert.equal(beginImmediateCount, 0, 'cached no-op reconcile must skip BEGIN IMMEDIATE');
+      const r3 = reconcile(spyDb, b.id, futureDeadline);
+      assert.equal(r3.changes.length, 1, 'reconcile must demote immediately once deadline is reached');
+      assert.equal(beginImmediateCount, 1, 'write transaction opens exactly once when demotion occurs');
+      assert.equal(r3.all.ielts.words[key].stage, 1);
+    } finally { spyRaw.close(); }
+  }
+  console.log('PASS overdue policy: model thresholds, all stages, exact boundary, warning, floor/mastered, legacy one-step migration, rescheduling/undo, no false practice, account/restart/revision/queue, word log, and read-only reconcile fast-path');
 } finally { storage?.close(); fs.rmSync(dir, { recursive: true, force: true }); }

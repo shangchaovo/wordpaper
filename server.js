@@ -1297,20 +1297,20 @@ function serveStatic(req, res, pathname) {
     if (statError || !stat.isFile()) { text(res, 404, 'Not Found'); return; }
     const extension = path.extname(filePath).toLowerCase();
     const isDocument = extension === '.html';
-    const isDataJson = extension === '.json' && filePath.startsWith(DATA_STATIC_ROOT);
     const contentType = MIME_TYPES[extension] || 'application/octet-stream';
     const compressible = isCompressibleContentType(contentType);
-    // 文档与 js/css 都每次重验证(no-cache):源文件带 ?v= 版本号,改动即换 URL,无需
-    // 长缓存;no-cache 保证浏览器总能拿到最新,避免“改了不生效、要手动强刷”的困扰。
+    // 文档与 js/css 都每次重验证(no-cache):配合全量弱 ETag 走 304 协商缓存，
+    // 改动即换 ETag 与 ?v= 版本号，既避免重传又保证浏览器总能拿到最新。
     const cacheControl = (isDocument || extension === '.js' || extension === '.css') ? 'no-cache' : 'public, max-age=3600';
-    const etag = isDataJson ? `W/"${stat.size.toString(16)}-${stat.mtimeNs.toString(16)}"` : '';
+    const etag = `W/"${stat.size.toString(16)}-${stat.mtimeNs.toString(16)}"`;
 
-    if (etag && etagMatches(req.headers['if-none-match'], etag)) {
-      res.writeHead(304, {
+    if (etagMatches(req.headers['if-none-match'], etag)) {
+      const notModHeaders = {
         'Cache-Control': cacheControl,
         ETag: etag,
-        Vary: 'Accept-Encoding',
-      });
+      };
+      if (compressible) notModHeaders.Vary = 'Accept-Encoding';
+      res.writeHead(304, notModHeaders);
       res.end();
       return;
     }

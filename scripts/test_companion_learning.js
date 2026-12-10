@@ -283,6 +283,63 @@ async function json(base, url, options) {
     assert.ok(compSrc.includes("flag: 'wx'"), 'OCR temp file must be created exclusively (wx)');
 
     console.log('PASS companion Wave 1 security hardening (Host 421, /api/export proxy allowlist, write endpoint POST+Origin/Local, readBody 413, OCR random temp, security headers)');
+
+    // Wave 2 performance regressions:
+    // 1. /pet-patrick.json returns merged owner heartbeat fields + normalized shortcuts
+    const patRes = await fetch(secBase + '/pet-patrick.json?after=0');
+    assert.equal(patRes.status, 200);
+    const patJson = await patRes.json();
+    assert.equal(patJson.ok, true);
+    assert.ok(patJson.ownerPid && /^\d+$/.test(String(patJson.ownerPid)), '/pet-patrick.json must include numeric ownerPid');
+    assert.equal(typeof patJson.petMode, 'string', '/pet-patrick.json must include petMode');
+    assert.equal(typeof patJson.closed, 'boolean', '/pet-patrick.json must include closed boolean');
+    assert.ok(patJson.shortcuts && typeof patJson.shortcuts === 'object', '/pet-patrick.json must include shortcuts');
+
+    // 2. /pet-word-status.json reuses currentWordStatus and returns word status array
+    const wsRes = await fetch(secBase + '/pet-word-status.json');
+    assert.equal(wsRes.status, 200);
+    const wsJson = await wsRes.json();
+    assert.equal(wsJson.ok, true);
+    assert.ok(Array.isArray(wsJson.words) && wsJson.words.length > 0, '/pet-word-status.json must return non-empty words array');
+
+    // 3. /desktop-live-podcast.json conditional bgImage via bgVer / ?bgver=
+    const bgA = 'data:image/png;base64,AAAA';
+    const bgB = 'data:image/png;base64,BBBB';
+    const postBg = async (bgImage) => fetch(secBase + '/desktop-live-podcast.php', {
+      method: 'POST',
+      headers: { Origin: secBase, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active: true, channel: 'podcast', bgImage }),
+    });
+    assert.equal((await postBg(bgA)).status, 200);
+    const fullNoParam = await (await fetch(secBase + '/desktop-live-podcast.json')).json();
+    assert.equal(fullNoParam.bgVer, 1, 'first bgImage change must bump bgVer to 1');
+    assert.equal(fullNoParam.bgImage, bgA, 'omitting bgver must return bgImage for backward compatibility');
+    const missParam = await (await fetch(secBase + '/desktop-live-podcast.json?bgver=0')).json();
+    assert.equal(missParam.bgVer, 1);
+    assert.equal(missParam.bgImage, bgA, 'stale bgver must return bgImage');
+    const hitParam = await (await fetch(secBase + '/desktop-live-podcast.json?bgver=1')).json();
+    assert.equal(hitParam.bgVer, 1);
+    assert.equal(hitParam.bgImage, undefined, 'matching bgver must omit bgImage');
+    // Posting the same bgImage must not bump bgVer
+    assert.equal((await postBg(bgA)).status, 200);
+    const sameBg = await (await fetch(secBase + '/desktop-live-podcast.json?bgver=1')).json();
+    assert.equal(sameBg.bgVer, 1, 'identical bgImage must not bump bgVer');
+    assert.equal(sameBg.bgImage, undefined);
+    // Posting a new bgImage bumps bgVer and old client gets the update
+    assert.equal((await postBg(bgB)).status, 200);
+    const updatedBg = await (await fetch(secBase + '/desktop-live-podcast.json?bgver=1')).json();
+    assert.equal(updatedBg.bgVer, 2, 'changed bgImage must bump bgVer to 2');
+    assert.equal(updatedBg.bgImage, bgB, 'stale bgver=1 must receive updated bgImage');
+
+    // 4. Static invariants for Wave 2 caches & wallpaper SSE fallback polling
+    assert.ok(compSrc.includes('wordsFileCache'), 'companion.js must cache loaded word files');
+    assert.ok(compSrc.includes('_sharedSrsDb'), 'companion.js must reuse shared SRS SQLite connection');
+    assert.ok(compSrc.includes('getCachedSrsIndex'), 'companion.js must cache SRS index');
+    const liveHtml = fs.readFileSync(path.join(__dirname, '..', 'desktop-live-wallpaper.html'), 'utf8');
+    assert.ok(liveHtml.includes('bgver='), 'desktop-live-wallpaper.html must pass bgver param');
+    assert.ok(liveHtml.includes('60000') && liveHtml.includes('12000'), 'desktop-live-wallpaper.html must adapt fallback poll interval for SSE');
+
+    console.log('PASS companion Wave 2 performance (merged heartbeat, word-status dedup, bgVer delta transfer, caches)');
   } finally {
     secChild.kill('SIGTERM');
     await new Promise(resolve => mockMain.close(resolve));

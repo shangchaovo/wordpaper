@@ -180,6 +180,16 @@ try {
   });
   const native=run('buildPatrickJXA({W:190,H:206,words:[],keys:[],frameNames:PATRICK_FRAME,dark:true})');
   new vm.Script(native);
+  test('keyboard help reuses singleton ObjC class and JXA embeds Wave 2 idle throttling',()=>{
+    const kbSrc=fs.readFileSync(path.join(root,'lib','patrick-keyboard-native.js'),'utf8');
+    assert.ok(kbSrc.includes("makeIdleWindow('DWPatrickKeysView'"),'keyboard help must pre-register singleton DWPatrickKeysView');
+    assert.equal((kbSrc.match(/makeIdleWindow\(/g)||[]).length,1,'keyboard help must call makeIdleWindow only once at top level');
+    assert.ok(!kbSrc.includes("'DWPatrickKeys' + Date.now()"),'keyboard help must not register dynamic ObjC classes per call');
+    assert.ok(native.includes('DWPatrickKeysView'),'generated JXA includes DWPatrickKeysView');
+    assert.ok(native.includes('idlePosCache'),'generated JXA includes idlePosCache');
+    assert.ok(native.includes('lastOwnerHeartbeatAt'),'generated JXA includes merged owner heartbeat');
+    assert.ok(native.includes('steadyIdle'),'generated JXA includes steady-state idle throttling');
+  });
   if(process.argv[2]==='--fixtures') {
     const out=path.resolve(process.argv[3]);fs.mkdirSync(out,{recursive:true});
     fs.writeFileSync(path.join(out,'patrick.jxa.js'),native);
