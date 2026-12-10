@@ -518,6 +518,41 @@ def main():
             page.wait_for_selector("#preview-canvas")
             page.wait_for_timeout(300)
             check("暗夜主题刷新后保持", page.eval_on_selector("html", "e=>e.dataset.uiTheme") == "darkliquid")
+            # Wave-2 UX regressions: dark .dl-opt contrast, Escape closes overlays, 1280x800 topbar alignment
+            page.evaluate("() => { document.getElementById('dl-modal').hidden = false; }")
+            page.wait_for_timeout(120)
+            check("暗夜下载伴侣卡片具备深色高对比度", page.evaluate(r"""() => {
+              const parseRgb = str => (str.match(/\d+/g) || []).slice(0, 3).map(Number);
+              const opt = document.querySelector('#dl-modal .dl-opt');
+              const title = opt && opt.querySelector('b');
+              if (!opt || !title) return false;
+              const bg = parseRgb(getComputedStyle(opt).backgroundColor);
+              const fg = parseRgb(getComputedStyle(title).color);
+              return bg.every(v => v < 90) && fg.every(v => v > 190);
+            }"""))
+            page.keyboard.press("Escape")
+            check("Escape 可关闭下载伴侣弹窗", page.locator("#dl-modal").evaluate("""el => new Promise(res => {
+              const t0 = performance.now();
+              (function poll(){ if (el.hidden) return res(true); if (performance.now()-t0>800) return res(false); requestAnimationFrame(poll); })();
+            })"""))
+            for mid in ("#media-picker-modal", "#media-vocab-modal", "#pet-studio-modal"):
+                page.evaluate(f"() => {{ document.querySelector('{mid}').hidden = false; }}")
+                page.wait_for_timeout(80)
+                page.keyboard.press("Escape")
+                check(f"Escape 可关闭 {mid}", page.locator(mid).evaluate("""el => new Promise(res => {
+                  const t0 = performance.now();
+                  (function poll(){ if (el.hidden) return res(true); if (performance.now()-t0>800) return res(false); requestAnimationFrame(poll); })();
+                })"""))
+            page.set_viewport_size({"width": 1280, "height": 800})
+            page.wait_for_timeout(200)
+            check("1280×800 顶栏设置按钮靠右且第二行工具文字可见", page.evaluate("""() => {
+              const pref = document.querySelector('.topbar .workspace-preferences')?.getBoundingClientRect();
+              const hiddenPop = Array.from(document.querySelectorAll('.topbar-pop-text')).filter(e => getComputedStyle(e).display === 'none').length;
+              return !!(pref && pref.width < 200 && pref.right > 1220 && hiddenPop === 0);
+            }"""))
+            page.set_viewport_size({"width": 1440, "height": 900})
+            page.wait_for_timeout(150)
+
             switch_ui_theme("liquid")
             page.wait_for_timeout(300)
 

@@ -116,6 +116,20 @@ def main():
                                       all(count <= 1 for count in counts.values()),
                                       [event for event in animations if counts[event["word"]] > 1][:4])
 
+                                if theme == "darkliquid":
+                                    check(label + " 暗夜搜索框与模糊按钮对比度正常", page.evaluate(r"""() => {
+                                      const parseRgb = str => (str.match(/\d+/g) || []).slice(0, 3).map(Number);
+                                      const ms = document.querySelector('.memory-search');
+                                      const inp = document.querySelector('.memory-search input');
+                                      const fuzzy = document.querySelector('.memory-answer.fuzzy');
+                                      if (!ms || !inp || !fuzzy) return false;
+                                      const msBg = parseRgb(getComputedStyle(ms).backgroundColor);
+                                      const inpFg = parseRgb(getComputedStyle(inp).color);
+                                      const fzBg = parseRgb(getComputedStyle(fuzzy).backgroundColor);
+                                      const fzFg = parseRgb(getComputedStyle(fuzzy).color);
+                                      return msBg.every(v => v < 70) && inpFg.every(v => v > 190)
+                                        && fzBg.every(v => v < 120) && fzFg[0] > 180;
+                                    }"""))
                                 close = page.locator("#btn-close-memory")
                                 check(label + " 关闭按钮完整可见且可点击", close.evaluate("""element => {
                                   const r = element.getBoundingClientRect();

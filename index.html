@@ -25,13 +25,13 @@ if (window.GuestWorkspace?.selected()) {
   } catch (_) {}
 }
 </script>
-<link rel="stylesheet" href="css/styles.css?v=20261209d">
-<link rel="stylesheet" href="css/ui-themes.css?v=20261209d">
+<link rel="stylesheet" href="css/styles.css?v=20261210d">
+<link rel="stylesheet" href="css/ui-themes.css?v=20261210d">
 <link rel="stylesheet" href="css/motion.css?v=20261209a">
-<link rel="stylesheet" href="css/liquid-glass.css?v=20261206b">
+<link rel="stylesheet" href="css/liquid-glass.css?v=20261210d">
 <link rel="stylesheet" href="css/library.css?v=20261206b">
-<link rel="stylesheet" href="css/workspace.css?v=20261209g">
-<link rel="stylesheet" href="css/account-glass.css?v=20261206b">
+<link rel="stylesheet" href="css/workspace.css?v=20261210d">
+<link rel="stylesheet" href="css/account-glass.css?v=20261210d">
 <link rel="stylesheet" href="css/liquid-icons.css?v=20261210b">
 </head>
 <body>
@@ -291,8 +291,8 @@ if (window.GuestWorkspace?.selected()) {
           <div class="row" id="custom-size-row" hidden>
             <span>宽 × 高</span>
             <div class="inline">
-              <input id="inp-cw" type="number" min="100" max="8000" value="1920"> ×
-              <input id="inp-ch" type="number" min="100" max="8000" value="1080">
+              <input id="inp-cw" type="number" min="100" max="8000" value="1920" aria-label="自定义壁纸宽度"> ×
+              <input id="inp-ch" type="number" min="100" max="8000" value="1080" aria-label="自定义壁纸高度">
             </div>
           </div>
           <div class="bg-photo">
@@ -513,8 +513,8 @@ if (window.GuestWorkspace?.selected()) {
             <div id="novel-bilingual-order-row" class="media-bilingual-order-row" hidden>
               <span class="media-bilingual-order-lbl">双语顺序</span>
               <select id="sel-novel-bilingual-order" aria-label="双语字幕上下顺序">
-                <option value="original-top">原文在上 · 目标语在下</option>
-                <option value="target-top">目标语在上 · 原文在下</option>
+                <option value="original-top">原文在上</option>
+                <option value="target-top">译文在上</option>
               </select>
               <button id="btn-novel-swap-order" class="btn small ghost" type="button" title="互换原文与目标语言上下位置"><svg class="ic duotone" aria-hidden="true"><use href="#u-swap"/></svg><span>互换</span></button>
             </div>
@@ -622,8 +622,8 @@ if (window.GuestWorkspace?.selected()) {
             <div id="podcast-bilingual-order-row" class="media-bilingual-order-row">
               <span class="media-bilingual-order-lbl">双语顺序</span>
               <select id="sel-podcast-bilingual-order" aria-label="双语字幕上下顺序">
-                <option value="original-top">原文在上 · 目标语在下</option>
-                <option value="target-top">目标语在上 · 原文在下</option>
+                <option value="original-top">原文在上</option>
+                <option value="target-top">译文在上</option>
               </select>
               <button id="btn-podcast-swap-order" class="btn small ghost" type="button" title="互换原文与目标语言上下位置"><svg class="ic duotone" aria-hidden="true"><use href="#u-swap"/></svg><span>互换</span></button>
             </div>
@@ -1137,7 +1137,7 @@ if (window.GuestWorkspace?.selected()) {
 <!-- ============ live (interactive) overlay ============ -->
 <div id="live-overlay" class="live-overlay" hidden>
   <canvas id="live-canvas"></canvas>
-  <button id="btn-exit-live" class="live-exit" title="退出实时壁纸" aria-label="退出实时壁纸"><svg class="ic duotone" aria-hidden="true"><use href="#u-close"/></svg></button>
+  <button id="btn-exit-live" class="live-exit" type="button" title="退出实时壁纸" aria-label="退出实时壁纸"><svg class="ic duotone" aria-hidden="true"><use href="#u-close"/></svg></button>
   <div id="live-peek" class="live-peek" hidden></div>
   <div id="unlock-ring" class="unlock-ring" hidden></div>
 </div>
@@ -1164,9 +1164,9 @@ if (window.GuestWorkspace?.selected()) {
 
     <div class="mini-label">下载模板，填好再导入：</div>
     <div class="chips pack-chips">
-      <button class="chip" data-pack="simple">简洁模板</button>
-      <button class="chip" data-pack="full">完整模板</button>
-      <button class="chip" data-pack="excel">Excel 模板</button>
+      <button class="chip" type="button" data-pack="simple">简洁模板</button>
+      <button class="chip" type="button" data-pack="full">完整模板</button>
+      <button class="chip" type="button" data-pack="excel">Excel 模板</button>
     </div>
 
     <div class="divider"></div>
@@ -1215,7 +1215,7 @@ if (window.GuestWorkspace?.selected()) {
   <div class="modal-card media-modal-card" role="dialog" aria-modal="true" aria-labelledby="media-picker-title">
     <div class="modal-head">
       <h2 id="media-picker-title">从本机导入</h2>
-      <button id="btn-close-media-picker" class="modal-close" type="button" title="关闭"><svg class="ic duotone" aria-hidden="true"><use href="#u-close"/></svg></button>
+      <button id="btn-close-media-picker" class="modal-close" type="button" title="关闭" aria-label="关闭导入选择器"><svg class="ic duotone" aria-hidden="true"><use href="#u-close"/></svg></button>
     </div>
     <p id="media-picker-hint" class="hint"></p>
     <div id="media-picker-list" class="media-picker-list"></div>
@@ -1230,7 +1230,7 @@ if (window.GuestWorkspace?.selected()) {
         <h2 id="media-vocab-title">发现目标词书生词</h2>
         <p id="media-vocab-summary" class="hint"></p>
       </div>
-      <button id="btn-close-media-vocab" class="modal-close" type="button" title="关闭"><svg class="ic duotone" aria-hidden="true"><use href="#u-close"/></svg></button>
+      <button id="btn-close-media-vocab" class="modal-close" type="button" title="关闭" aria-label="关闭词书命中列表"><svg class="ic duotone" aria-hidden="true"><use href="#u-close"/></svg></button>
     </div>
     <div class="media-vocab-toolbar">
       <span class="hint" style="margin:0">这些词将在壁纸与派大星字幕中自动高亮提醒</span>
@@ -1248,7 +1248,7 @@ if (window.GuestWorkspace?.selected()) {
         <h2 id="novel-notes-title"><img class="wp-ic" src="assets/icons/book-open.png" alt="" aria-hidden="true"><span>小说查词定位 &amp; 标注笔记</span></h2>
         <p id="novel-notes-subtitle" class="hint"></p>
       </div>
-      <button id="btn-novel-notes-close" class="modal-close" type="button" title="关闭"><svg class="ic duotone" aria-hidden="true"><use href="#u-close"/></svg></button>
+      <button id="btn-novel-notes-close" class="modal-close" type="button" title="关闭" aria-label="关闭小说查词与笔记"><svg class="ic duotone" aria-hidden="true"><use href="#u-close"/></svg></button>
     </div>
     <div class="novel-notes-tabs" role="tablist">
       <button id="tab-novel-find-word" class="novel-notes-tab on" type="button" role="tab" aria-selected="true"><img class="wp-ic" src="assets/icons/feat-find-word.png" alt="" aria-hidden="true"><span>按词找页</span></button>
@@ -1302,7 +1302,7 @@ if (window.GuestWorkspace?.selected()) {
         <h2 id="pet-studio-title"><img class="wp-ic" src="assets/icons/feat-pet-studio.png" alt="" aria-hidden="true"><span>桌宠工坊 · 自定义形象与动作</span></h2>
         <p class="hint" style="margin:2px 0 0">支持导入自定义精灵表 / 单图角色、编排事件动作组合、导入导出完整宠物包 JSON。</p>
       </div>
-      <button id="btn-close-pet-studio" class="modal-close" type="button" title="关闭"><svg class="ic duotone" aria-hidden="true"><use href="#u-close"/></svg></button>
+      <button id="btn-close-pet-studio" class="modal-close" type="button" title="关闭" aria-label="关闭桌宠工坊"><svg class="ic duotone" aria-hidden="true"><use href="#u-close"/></svg></button>
     </div>
     <div id="pet-studio-tabs" class="channel-tabs" role="tablist">
       <button type="button" class="channel-tab on" role="tab" aria-selected="true" data-pet-tab="packs">形象与导入</button>
@@ -1380,7 +1380,7 @@ if (window.GuestWorkspace?.selected()) {
   </div>
 </div>
 
-<div id="toast" class="toast"></div>
+<div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <!-- ?v= busts browser cache — bump after any js/ change -->
 <script src="js/srs-policy.js?v=20261029a"></script>
@@ -1401,7 +1401,7 @@ if (window.GuestWorkspace?.selected()) {
 <script src="js/local-google.js?v=20261123-local-google"></script>
 <script src="js/media-channels.js?v=20261210c"></script>
 <script src="js/pet-studio.js?v=20261210c"></script>
-<script src="js/app.js?v=20261210c"></script>
+<script src="js/app.js?v=20261210d"></script>
 <script src="js/support.js?v=20261210b"></script>
 </body>
 </html>

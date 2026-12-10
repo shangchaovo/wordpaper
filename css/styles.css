@@ -47,7 +47,7 @@
 .shortcut-key { min-width: 58px; max-width: 130px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--ink); font: 600 12px var(--font); cursor: pointer; }
 .shortcut-key:focus-visible, .shortcut-key[data-recording="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
 #pet-shortcuts-status[data-error="true"] { color: var(--ink); font-weight: 650; }
-.shortcut-actions { position: sticky; bottom: -24px; background: var(--bg); padding: 14px 0; margin-bottom: -10px; }
+.shortcut-actions { position: sticky; bottom: -24px; z-index: 2; background: var(--panel); border-top: 1px solid var(--line); padding: 12px 0 14px; margin-bottom: -10px; }
 .shortcut-actions .primary { margin-left: auto; }
 @media (max-width: 540px) { .shortcut-grid { grid-template-columns: 1fr; } }
 .model-form { display: grid; gap: 9px; margin-top: 18px; }
@@ -107,9 +107,7 @@ body::before {
  .logo span { position: relative; z-index: 1; transform: translateY(-1px); }
 @keyframes logo-wob { 0%, 100% { transform: rotate(-4deg) translateY(0); } 50% { transform: rotate(2deg) translateY(-3px); } }
 .topbar h1 { font-size: 23px; margin: 0; letter-spacing: -.025em; font-weight: 800; position: relative; }
-/* 标题旁一闪一闪的小星星 */
-.topbar h1::after { content: "✨"; position: absolute; right: -22px; top: -8px; font-size: 14px; animation: twinkle 2.2s ease-in-out infinite; }
-@keyframes twinkle { 0%, 100% { opacity: .25; transform: scale(.8) rotate(0); } 50% { opacity: 1; transform: scale(1.15) rotate(20deg); } }
+
 .tagline { margin: 2px 0 0; font-size: 12.5px; color: var(--sub); font-weight: 600; }
 .top-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .account-tools { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255,255,255,.68); font-size: 11px; }
@@ -471,7 +469,8 @@ textarea { width: 100%; resize: vertical; margin-bottom: 8px; }
 .plan-history .ph-day.today { box-shadow:0 0 0 2px rgba(63,158,107,.45); }
 
 /* 记忆本搜索栏 */
-.memory-search { display:flex; align-items:center; gap:7px; margin:0 0 11px; padding:7px 11px; background:#fff; border:1px solid var(--line); border-radius:11px; }
+.memory-search { display:flex; align-items:center; gap:7px; margin:0 0 11px; padding:7px 11px; background:#fff; border:1px solid var(--line); border-radius:11px; transition:border-color .16s ease, box-shadow .16s ease; }
+.memory-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .memory-search .ic { width:14px; height:14px; color:var(--sub); flex:0 0 auto; }
 .memory-search input { flex:1 1 auto; min-width:0; border:0; outline:0; background:transparent; font:inherit; font-size:13px; color:var(--ink); }
 .memory-search input::placeholder { color:#c0b3a8; }
@@ -714,7 +713,7 @@ body.live .app { display: none; }
 
 /* ---------- toast ---------- */
 .toast {
-  position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%) translateY(24px) scale(.95);
+  position: fixed; left: 50%; bottom: 132px; transform: translateX(-50%) translateY(18px) scale(.95);
   background: var(--ink); color: #fff8f0; font-size: 13.5px; font-weight: 500; padding: 12px 22px; border-radius: 999px;
   opacity: 0; pointer-events: none; transition: all .28s cubic-bezier(.34,1.56,.64,1); z-index: 200; box-shadow: 0 10px 28px rgba(0,0,0,.3);
 }
