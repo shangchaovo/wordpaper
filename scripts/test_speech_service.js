@@ -52,4 +52,38 @@ const prepare=(service,text,voice)=>new Promise((resolve,reject)=>service.prepar
   assert.equal((await retry).fallback,false);
   await assert.rejects(prepare(service,'anything','not-a-voice'));
   console.log('PASS no unsolicited system voice / online recovery / voice allowlist');
+
+  // Wave 2: tts-cache/ TTL + maxBytes LRU pruning
+  const pruneDir=path.join(temp,'prune-cache');
+  fs.mkdirSync(pruneDir,{recursive:true});
+  const pruner=createSpeechService({cacheDir:pruneDir,edgeBin:path.join(bin,'edge-tts'),maxCacheBytes:400,maxCacheAgeMs:60000,pruneIntervalMs:0});
+  const now=Date.now();
+  const payload100='a'.repeat(100);
+  const meta50=JSON.stringify({cues:[],pad:'01234567890123456789012345678'});
+  const entries=[
+    {stem:'1'.repeat(64),ageMs:120000}, // expired (>60s)
+    {stem:'2'.repeat(64),ageMs:30000},  // oldest unexpired -> evicted by 400B cap
+    {stem:'3'.repeat(64),ageMs:20000},  // kept
+    {stem:'4'.repeat(64),ageMs:10000},  // kept
+  ];
+  for(const e of entries){
+    const mp3=path.join(pruneDir,`${e.stem}.mp3`);
+    const meta=path.join(pruneDir,`${e.stem}.json`);
+    fs.writeFileSync(mp3,payload100);
+    fs.writeFileSync(meta,meta50);
+    const t=new Date(now-e.ageMs);
+    fs.utimesSync(mp3,t,t);
+    fs.utimesSync(meta,t,t);
+  }
+  const pruneRes=await pruner.pruneCache(now);
+  assert.equal(pruneRes.removed,2,'must evict 1 expired + 1 oldest over byte cap');
+  assert.ok(pruneRes.totalBytes<=400,`totalBytes must be <= 400, got ${pruneRes.totalBytes}`);
+  assert.equal(fs.existsSync(path.join(pruneDir,`${entries[0].stem}.mp3`)),false);
+  assert.equal(fs.existsSync(path.join(pruneDir,`${entries[0].stem}.json`)),false);
+  assert.equal(fs.existsSync(path.join(pruneDir,`${entries[1].stem}.mp3`)),false);
+  assert.equal(fs.existsSync(path.join(pruneDir,`${entries[1].stem}.json`)),false);
+  assert.equal(fs.existsSync(path.join(pruneDir,`${entries[2].stem}.mp3`)),true);
+  assert.equal(fs.existsSync(path.join(pruneDir,`${entries[3].stem}.mp3`)),true);
+  console.log('PASS tts-cache TTL + maxBytes LRU pruning');
+
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>fs.rmSync(temp,{recursive:true,force:true}));
