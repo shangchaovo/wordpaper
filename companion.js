@@ -456,11 +456,16 @@ function pickForDate(list, count, dateStr, order) {
   return out;
 }
 
-const SIZES = {
-  'desktop-1920x1080': [1920, 1080],
-  'desktop-2560x1440': [2560, 1440],
-  'desktop-3840x2160': [3840, 2160],
-};
+let SHARED_PRESETS = null;
+try { SHARED_PRESETS = require(path.join(__dirname, 'js', 'shared-presets.js')); } catch {}
+
+const SIZES = SHARED_PRESETS && SHARED_PRESETS.SIZES
+  ? Object.fromEntries(Object.entries(SHARED_PRESETS.SIZES).filter(([k]) => k !== 'custom').map(([k, v]) => [k, [v.w, v.h]]))
+  : {
+      'desktop-1920x1080': [1920, 1080],
+      'desktop-2560x1440': [2560, 1440],
+      'desktop-3840x2160': [3840, 2160],
+    };
 
 /* Build the settings object render.js expects, from config. */
 function normOff(o) {
@@ -468,11 +473,12 @@ function normOff(o) {
   return { x: num(o && o.x), y: num(o && o.y) };
 }
 function normAnchor(v, dflt) { return v === 'top' || v === 'bottom' ? v : (v === 'center' ? 'center' : dflt); }
-const SVG_FONT_STACKS = {
-  hei:  'PingFang SC, Hiragino Sans GB, Microsoft YaHei, Helvetica Neue, sans-serif',
-  song: 'Songti SC, STSong, Noto Serif CJK SC, Georgia, serif',
-  kai:  'Kaiti SC, STKaiti, KaiTi, BiauKai, serif',
-  yuan: 'Yuanti SC, YouYuan, 幼圆, PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif',
+const SVG_FONT_STACKS = (SHARED_PRESETS && SHARED_PRESETS.SVG_FONT_STACKS) || {
+  hei:   'PingFang SC, Hiragino Sans GB, Microsoft YaHei, Helvetica Neue, sans-serif',
+  song:  'Songti SC, STSong, Noto Serif CJK SC, Georgia, serif',
+  kai:   'Kaiti SC, STKaiti, KaiTi, BiauKai, serif',
+  yuan:  'Yuanti SC, YouYuan, 幼圆, PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif',
+  heiti: 'Heiti SC, STHeiti, SimHei, 黑体, PingFang SC, sans-serif',
 };
 function resolveWallpaperDims() {
   if (CFG.size === 'custom') {
@@ -507,16 +513,16 @@ function buildSettings() {
     },
   };
 }
-const THEMES = {
-  cream: { bg: '#fdf6ec', bg2: '#f7e8d4', ink: '#4a3b2e', sub: '#a08a73', accent: '#e8834a', accentSoft: '#fbe0c8', line: 'rgba(74,59,46,0.12)', patternInk: '#d9b48f' },
-  mint: { bg: '#eafaf1', bg2: '#d3f2e0', ink: '#1f4536', sub: '#6f9a87', accent: '#2fae7d', accentSoft: '#c0ecd8', line: 'rgba(31,69,54,0.12)', patternInk: '#9ed9bd' },
-  sky: { bg: '#e8f4fd', bg2: '#d3e9fb', ink: '#1e3a52', sub: '#6f8ba3', accent: '#3b8fd9', accentSoft: '#c2e0f7', line: 'rgba(30,58,82,0.12)', patternInk: '#a4cdec' },
-  sakura: { bg: '#fff1f5', bg2: '#fde3ea', ink: '#57222f', sub: '#ae7d8b', accent: '#f1789b', accentSoft: '#fad3de', line: 'rgba(87,34,47,0.10)', patternInk: '#f3b6c7' },
-  liquid: { bg: '#f8fbff', bg2: '#dce7f0', ink: '#223242', sub: '#6a7f92', accent: '#7299b8', accentSoft: '#dbe8f2', line: 'rgba(53,79,101,0.12)', patternInk: '#bfd2e0', liquid: true },
-  pearl: { bg: '#ffffff', bg2: '#fafafc', ink: '#2b2b30', sub: '#9a9aa2', accent: '#8e8e93', accentSoft: '#f4f4f6', line: 'rgba(43,43,48,0.10)', patternInk: '#e8e8ec' },
-  night: { bg: '#151a2e', bg2: '#1f2745', ink: '#eef1f8', sub: '#8b95b3', accent: '#7aa2f7', accentSoft: '#2a3358', line: 'rgba(238,241,248,0.14)', patternInk: '#3a4670' },
-  forest: { bg: '#12211c', bg2: '#1c332a', ink: '#e8f0ea', sub: '#8fae9f', accent: '#5ec99a', accentSoft: '#234534', line: 'rgba(232,240,234,0.12)', patternInk: '#2e5040' },
-  darkliquid: { bg: '#0b0e17', bg2: '#131a2c', ink: '#f2f5fc', sub: '#93a0bd', accent: '#7aa2f7', accentSoft: 'rgba(122,162,247,0.16)', line: 'rgba(242,245,252,0.16)', patternInk: '#2c3a5e', liquid: true, dark: true },
+const THEMES = (SHARED_PRESETS && SHARED_PRESETS.THEMES) || {
+  cream:      { name: '奶油', bg: '#fff6ea', bg2: '#ffe9d0', ink: '#4a3b2e', sub: '#a68e75', accent: '#ff9d5c', accentSoft: '#ffe0c2', line: 'rgba(74,59,46,0.10)', patternInk: '#eec9a3', blob: true },
+  mint:       { name: '薄荷', bg: '#effcf4', bg2: '#dcf6e6', ink: '#1f4536', sub: '#74a08c', accent: '#41c189', accentSoft: '#cdf0de', line: 'rgba(31,69,54,0.10)', patternInk: '#abe3c6', blob: true },
+  sky:        { name: '天空', bg: '#eef7fe', bg2: '#dcedfc', ink: '#1e3a52', sub: '#7490a8', accent: '#4f9fe0', accentSoft: '#cfe7fa', line: 'rgba(30,58,82,0.10)', patternInk: '#b0d6f0', blob: true },
+  sakura:     { name: '樱花', bg: '#fff1f5', bg2: '#fde3ea', ink: '#57222f', sub: '#ae7d8b', accent: '#f1789b', accentSoft: '#fad3de', line: 'rgba(87,34,47,0.10)', patternInk: '#f3b6c7', blob: true },
+  liquid:     { name: '玻璃', bg: '#f8fbff', bg2: '#dce7f0', ink: '#223242', sub: '#6a7f92', accent: '#7299b8', accentSoft: '#dbe8f2', line: 'rgba(53,79,101,0.12)', patternInk: '#bfd2e0', blob: false, liquid: true },
+  pearl:      { name: '珍珠', bg: '#ffffff', bg2: '#f1f1f4', ink: '#2b2b30', sub: '#9a9aa2', accent: '#8e8e93', accentSoft: '#ececf0', line: 'rgba(43,43,48,0.10)', patternInk: '#d6d6db', blob: false, liquid: true },
+  night:      { name: '夜空', bg: '#151a2e', bg2: '#1f2745', ink: '#eef1f8', sub: '#8b95b3', accent: '#7aa2f7', accentSoft: '#2a3358', line: 'rgba(238,241,248,0.14)', patternInk: '#3a4670', blob: true },
+  forest:     { name: '森林', bg: '#12211c', bg2: '#1c332a', ink: '#e8f0ea', sub: '#8fae9f', accent: '#5ec99a', accentSoft: '#234534', line: 'rgba(232,240,234,0.12)', patternInk: '#2e5040', blob: true },
+  darkliquid: { name: '墨璃', bg: '#0b0e17', bg2: '#131a2c', ink: '#f2f5fc', sub: '#93a0bd', accent: '#7aa2f7', accentSoft: 'rgba(122,162,247,0.16)', line: 'rgba(242,245,252,0.16)', patternInk: '#2c3a5e', blob: false, liquid: true, dark: true },
 };
 
 /* Render the wallpaper to a PNG file WITHOUT any dependency, by drawing SVG
@@ -8405,6 +8411,23 @@ function run(argv){
 }
 
 /* ---------------- HTTP server: serve app + endpoints ---------------- */
+let _companionRootPagesCache = null;
+function loadCompanionRootPages() {
+  if (_companionRootPagesCache) return _companionRootPagesCache;
+  let pages = ['index.html', 'login.html', 'connect.html', 'pet-chat.html', 'pet-sentence.html', 'desktop-live-wallpaper.html'];
+  try {
+    const manifestPath = path.join(__dirname, 'lib', 'payload-manifest.json');
+    if (fs.existsSync(manifestPath)) {
+      const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      if (Array.isArray(parsed && parsed.rootHtmlPages) && parsed.rootHtmlPages.length) {
+        pages = parsed.rootHtmlPages.filter(p => typeof p === 'string' && p.endsWith('.html'));
+      }
+    }
+  } catch {}
+  _companionRootPagesCache = Array.from(new Set([...pages, 'pet-voices.html']));
+  return _companionRootPagesCache;
+}
+
 const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'application/javascript', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.csv': 'text/csv' };
 
 function serveStatic(req, res, pathname) {
@@ -8415,7 +8438,7 @@ function serveStatic(req, res, pathname) {
   if (decoded === '/') decoded = '/index.html';
   const segments = decoded.split('/').filter(Boolean);
   // 根目录只放行白名单里的页面:站点首页 + AI 对话浮窗 + 实时播客桌面壁纸(WebView 加载)。
-  const ROOT_PAGES = ['index.html', 'pet-chat.html', 'pet-sentence.html', 'pet-voices.html', 'desktop-live-wallpaper.html'];
+  const ROOT_PAGES = loadCompanionRootPages();
   const direct = segments.length === 1 && ROOT_PAGES.includes(segments[0]);
   const allowed = segments.length >= 2 && ['css', 'js', 'data'].includes(segments[0])
     && !segments.some(segment => segment === '.' || segment === '..' || segment.startsWith('.'));
