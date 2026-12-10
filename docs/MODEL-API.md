@@ -2,8 +2,10 @@
 
 在主窗口右上角打开「设置 → 模型接口」，填写接口格式、Base URL、模型名称和 API Key。造句窗口也有「模型接口」入口，会打开当前 WordPaper App 的设置。点击「验证并绑定」后，服务端用一条短请求测试；成功后配置绑定到当前登录账号。可以测试连接、更换或解除绑定，学习记录保持原位。
 
-- OpenAI 兼容格式使用 `POST <Base URL>/chat/completions`。DeepSeek 官方示例是 `https://api.deepseek.com`，模型名按服务商控制台填写。参考 [DeepSeek 官方接入文档](https://api-docs.deepseek.com/)。
-- Anthropic 格式使用 `POST <Base URL>/messages`，官方 Base URL 是 `https://api.anthropic.com/v1`。自建代理需要填写其提供的完整前缀。参考 [Messages API](https://platform.claude.com/docs/en/api/messages/create)。
+- **原生 Magpie 协议（`protocol: "magpie"`，本机推荐）**：默认连接本地 Magpie 网关 `http://127.0.0.1:3425/v1`（若填写无路径的根地址会自动补全 `/v1`），同样支持局域网 / Tailscale 地址。连接本机 `127.0.0.1` 时 API Key 可留空（必要时服务端自动读取本机 `~/.config/magpie` 凭据）；跨设备访问时请填写 Magpie 的 `lanKey` / Caller Key 或在运行 Magpie 的电脑将当前设备 IP 加入 `MAGPIE_ALLOW_IPS`。
+- **`auto/*` 模型列表自动拉取**：前端可通过 `POST /api/account/model/models` 实时拉取网关 `/v1/models` 并自动将 `auto/*` 智能路由模型置顶排序（默认推荐顺序如 `auto/deepseek-v4.1-flash`、`auto/glm-5.3-flash`、`auto/fast`、`auto/deepseek-v3`）；Anthropic 协议不支持 `/v1/models`，需直接填写模型名。
+- **OpenAI 兼容格式（`protocol: "openai"`）**：使用 `POST <Base URL>/chat/completions`。DeepSeek 官方示例是 `https://api.deepseek.com`，模型名按服务商控制台填写。参考 [DeepSeek 官方接入文档](https://api-docs.deepseek.com/)。
+- **Anthropic 格式（`protocol: "anthropic"`）**：使用 `POST <Base URL>/messages`，官方 Base URL 是 `https://api.anthropic.com/v1`。自建代理需要填写其提供的完整前缀。参考 [Messages API](https://platform.claude.com/docs/en/api/messages/create)。
 - 完整的 `/chat/completions` 或 `/messages` 地址会自动去除末尾方法路径。模型名不会自动替换成其他供应商或账号。
 - 修改模型名时，API Key 留空可保留原密钥；更换地址或接口格式时必须重新填写 Key。测试连接不会保存新的配置。
 - 模型费用由接口账户承担。造句、当前词条和相应对话内容会发给配置的服务商；测试连接也会产生一次短调用。
@@ -12,7 +14,10 @@
 
 服务端从登录会话确定用户，不接收请求体指定的用户 ID。密钥使用 AES-256-GCM 加密，密文绑定账号 ID，保存在 SQLite 的 `user_models` 表。加密主密钥是服务数据目录下权限为 `0600` 的 `model-key.bin`。客户端不回显 Key，不写入 localStorage，也不放进 `/api/state`、用户备份或静态文件。
 
-本机账号的配置保存在这台 Mac。连接主账号后，配置操作与模型调用转发到主账号服务器；明文 Key 不下发到卫星客户端。主账号服务器必须同样升级到支持此接口的版本，否则会明确提示升级。主账号离线或登录过期时返回错误，不把密钥操作加入离线同步队列。
+本机账号的配置保存在这台 Mac。连接主账号（`mirroring` 卫星模式）后采用双层作用域：
+
+- **账号级云端模型（`scope: "account"`）**：绑定公网 OpenAI / Anthropic 端点时，配置操作与 `/api/ai/chat` 调用转发到主账号服务器并清理本机设备覆盖；明文 Key 不下发到卫星客户端。主账号服务器必须同样升级到支持此接口的版本，否则会明确提示升级；主账号离线或登录过期时返回错误，不把密钥操作加入离线同步队列。
+- **设备级本机直连（`scope: "device"`）**：在卫星 Mac 上绑定 `magpie` 协议或本机回环 / 局域网私有端点时，配置会加密保存在当前 Mac 的本地 SQLite，`GET /api/account/model` 与 `POST /api/ai/chat` 优先直连当前设备网关而不经主账号转发；在本机解除绑定（`DELETE /api/account/model`）后自动回退恢复主账号云端模型（返回 `restoredUpstream: true`）。
 
 服务器运维备份需要一起保存 `wordpaper.sqlite` 与 `model-key.bin`，并按敏感凭据保护；只有数据库而没有主密钥无法恢复模型 Key。普通用户数据导出刻意排除密钥，换到独立账号或新安装后需重新绑定。
 

@@ -1,0 +1,29 @@
+{
+  "payloadFiles": [
+    "server.js",
+    "companion.js",
+    "package.json",
+    "index.html",
+    "login.html",
+    "connect.html",
+    "pet-chat.html",
+    "pet-sentence.html",
+    "desktop-live-wallpaper.html",
+    "VERSION"
+  ],
+  "payloadDirs": [
+    "lib",
+    "css",
+    "js",
+    "data",
+    "assets"
+  ],
+  "rootHtmlPages": [
+    "index.html",
+    "login.html",
+    "connect.html",
+    "pet-chat.html",
+    "pet-sentence.html",
+    "desktop-live-wallpaper.html"
+  ]
+}

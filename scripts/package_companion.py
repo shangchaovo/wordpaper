@@ -22,6 +22,7 @@ Bundle layout (inside 每日壁纸伴侣.zip):
 
 Zero third-party deps — uses only the stdlib zipfile.
 """
+import json
 import os
 import stat
 import zipfile
@@ -175,10 +176,13 @@ def main():
         # bundled Node runtimes (executable) — 免安装的关键
         for path, arch in node_bins:
             add_file(zf, path, f"{BUNDLE}/bin/node-{arch}", mode=0o755)
-        # Complete portable local service + website.
-        for name in ("server.js", "companion.js", "index.html", "login.html", "connect.html", "pet-chat.html", "pet-sentence.html", "desktop-live-wallpaper.html", "package.json", ".node-version"):
+        # Complete portable local service + website (single source of truth: lib/payload-manifest.json).
+        with open(os.path.join(ROOT, "lib", "payload-manifest.json"), encoding="utf-8") as _mf:
+            manifest = json.load(_mf)
+        companion_files = list(manifest["payloadFiles"]) + [".node-version"]
+        for name in companion_files:
             add_file(zf, os.path.join(ROOT, name), f"{BUNDLE}/{name}")
-        for directory in ("lib", "css", "js", "data", "assets"):
+        for directory in manifest["payloadDirs"]:
             source_dir = os.path.join(ROOT, directory)
             for current, dirs, files in os.walk(source_dir):
                 dirs[:] = sorted(d for d in dirs if not d.startswith("."))

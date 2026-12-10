@@ -7,11 +7,13 @@ cd "$(dirname "$0")/.."
 APP="/Applications/WordPaper.app"
 PAYLOAD="${WORDPAPER_PAYLOAD_DIR:-$HOME/Library/Application Support/WordPaper/payload}"
 mkdir -p "$PAYLOAD/bin"
-for f in server.js companion.js package.json index.html login.html connect.html pet-chat.html pet-sentence.html desktop-live-wallpaper.html; do
+MANIFEST_FILES=$(node -e "const m=JSON.parse(require('fs').readFileSync('lib/payload-manifest.json','utf8'));console.log(m.payloadFiles.filter(f=>f!=='VERSION').join(' '))" 2>/dev/null || echo "server.js companion.js package.json index.html login.html connect.html pet-chat.html pet-sentence.html desktop-live-wallpaper.html")
+MANIFEST_DIRS=$(node -e "const m=JSON.parse(require('fs').readFileSync('lib/payload-manifest.json','utf8'));console.log(m.payloadDirs.join(' '))" 2>/dev/null || echo "lib css js data assets")
+for f in $MANIFEST_FILES; do
   [ -f "$f" ] && cp -f "$f" "$PAYLOAD/$f"
 done
 cp -f "$APP/Contents/Resources/VERSION" "$PAYLOAD/VERSION"   # must match bundle VERSION
-for d in lib css js data assets; do
+for d in $MANIFEST_DIRS; do
   [ -d "$d" ] && rsync -a --delete "$d/" "$PAYLOAD/$d/"
 done
 if [ ! -x "$PAYLOAD/bin/shazam-align" ] || [ scripts/shazam-align.swift -nt "$PAYLOAD/bin/shazam-align" ]; then
