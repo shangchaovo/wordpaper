@@ -164,22 +164,43 @@ async function json(base, url, options) {
 
   function rawReq(portNum, { method = 'GET', path: reqPath = '/status.json', headers = {}, body = null, chunked = false }) {
     return new Promise((resolve, reject) => {
+      let settled = false;
+      let gotRes = false;
+      const done = (val) => { if (!settled) { settled = true; resolve(val); } };
+      const fail = (err) => { if (!settled) { settled = true; reject(err); } };
       const req = http.request({ host: '127.0.0.1', port: portNum, method, path: reqPath, headers }, res => {
+        gotRes = true;
         const chunks = [];
         res.on('data', c => chunks.push(c));
-        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+        res.on('end', () => done({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+        res.on('close', () => done({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
       });
-      req.on('error', reject);
+      req.on('error', err => {
+        if (gotRes || (body && (err.code === 'ECONNRESET' || err.code === 'EPIPE'))) {
+          setTimeout(() => { if (!settled) fail(err); }, 300);
+          return;
+        }
+        fail(err);
+      });
       if (chunked && body) {
         const step = 256 * 1024;
-        for (let off = 0; off < body.length; off += step) {
-          if (req.destroyed) break;
-          req.write(body.subarray(off, off + step));
-        }
-        req.end();
+        let off = 0;
+        const pump = () => {
+          if (settled || gotRes || req.destroyed) return;
+          if (off >= body.length) { try { req.end(); } catch {} return; }
+          const slice = body.subarray(off, off + step);
+          off += step;
+          try {
+            if (req.write(slice)) setImmediate(pump);
+            else req.once('drain', pump);
+          } catch {}
+        };
+        pump();
       } else {
-        if (body) req.write(body);
-        req.end();
+        if (body) {
+          try { req.write(body); } catch {}
+        }
+        try { req.end(); } catch {}
       }
     });
   }
