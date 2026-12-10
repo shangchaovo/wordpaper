@@ -99,7 +99,7 @@
 
 - **12 本内置分级词书 + 自定义导入**：内置日语（JLPT N5、N4–N2）、英语（初中、高中、四级、六级、考研、雅思、托福、GRE）、法语高频 1155、西语高频 1400 共 12 本词书，支持 Excel / CSV / 文本粘贴与 **macOS 原生 Apple Vision 截图 OCR 导词**。
 - **超低功耗多屏实时动态壁纸引擎**（`desktop-live-wallpaper.html`）：在桌面图标层下方（`kCGDesktopIconWindowLevel - 1`）以单层轻量画布统一驱动多显示器动态壁纸，5K 显示器实测内存/显存总占用控制在 **~210 MB**、静态闲置 **0% CPU**。
-- **全画布自由拖拽与四套界面材质**：单词组、提醒事项、自定义标题/落款均可在预览画布上按住直拖（分数坐标自适应 1080p / 2K / 4K / 带鱼屏），内置糖果、校样、Liquid 液态玻璃、暗夜墨璃四套主题。
+- **全画布自由拖拽与两套官方界面材质**：单词组、提醒事项、自定义标题/落款均可在预览画布上按住直拖（分数坐标自适应 1080p / 2K / 4K / 带鱼屏），内置 Liquid 液态玻璃、暗夜墨璃两套官方主题。
 
 <table>
   <tr>
@@ -287,7 +287,7 @@ node scripts/test_media_channels.js      # 双语小说分页、Apple TTML 逐�
 node scripts/test_pet_studio.js          # 桌宠工坊自定义精灵包导入导出与情绪升温阈值回归
 node scripts/test_patrick_reminders.js   # 派大星定时提醒摘要、跨日去重与壁纸渲染测试
 npm run test:mac                         # 原生 Cocoa 窗口、启动器复用与真实 hdiutil + rsync DMG 升级测试
-python3 scripts/e2e.py                   # Playwright 73 项端到端全链路断言（独立临时端口与数据库）
+python3 scripts/e2e.py                   # Playwright 全链路端到端断言（独立临时端口与数据库）
 ```
 
 ---

@@ -71,8 +71,10 @@ BUNDLE_DIGEST_FILENAME = ".wordpaper-bundle-sha256.json"
 VERSION = open(os.path.join(ROOT, "VERSION"), encoding="utf-8").read().strip()
 VOLNAME = "WordPaper 每日壁纸"
 
-PAYLOAD_FILES = ["server.js", "companion.js", "package.json", "index.html", "login.html", "connect.html", "pet-chat.html", "pet-sentence.html", "desktop-live-wallpaper.html", "VERSION"]
-PAYLOAD_DIRS = ["lib", "css", "js", "data", "assets"]
+with open(os.path.join(ROOT, "lib", "payload-manifest.json"), encoding="utf-8") as _mf:
+    _PAYLOAD_MANIFEST = json.load(_mf)
+PAYLOAD_FILES = list(_PAYLOAD_MANIFEST["payloadFiles"])
+PAYLOAD_DIRS = list(_PAYLOAD_MANIFEST["payloadDirs"])
 NATIVE_SWIFT_HELPERS = [
     ("shazam-align", os.path.join(HERE, "shazam-align.swift")),
     ("media-pause", os.path.join(HERE, "media-pause.swift")),

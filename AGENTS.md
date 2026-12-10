@@ -169,7 +169,7 @@ python3 scripts/build_patrick_sheet.py  # 重切 assets/patrick/ 6×4 精灵表�
 
 ## 9. 版本、Bundle 代码签名、双模式更新与 CI/CD 契约
 
-- **版本与标签契约**：仓库根 `VERSION` 为唯一构建版本源，必须与 `package.json` / `package-lock.json` 严格一致；正式 Release 标签严格匹配 `/^companion-v(\d+\.\d+\.\d+)$/`（如 `companion-v2.7.13`），且 `draft: false, prerelease: false`。
+- **版本与清单单一真源**：仓库根 `VERSION` 为唯一构建版本源，通过 `python3 scripts/bump_version.py --check` 强校验 `VERSION` / `package.json` / `package-lock.json` / `README.md` / `AGENTS.md` / `CLAUDE.md` 一致性（升级用 `python3 scripts/bump_version.py <X.Y.Z> [--bump-assets <stamp>]`）；发布与静态路由载荷清单统一收口至 `lib/payload-manifest.json`（供 `lib/updater.js`、`server.js`、`companion.js`、`scripts/package_app.py`、`scripts/package_companion.py`、`scripts/dev_deploy_local.sh` 共享）；正式 Release 标签严格匹配 `/^companion-v(\d+\.\d+\.\d+)$/`（如 `companion-v2.7.13`），且 `draft: false, prerelease: false`。
 - **Bundle 级代码签名（`scripts/package_app.py`）**：全部 `Resources/`（含官方 SHA-256 校验的 `bin/node-*`）就位后，先单独签名 `MacOS/launcher.sh` 与 Universal `Resources/bin/{shazam-align,media-pause}`（Swift 辅助编译缓存键基于源码 SHA-256），记录 `nativePreSignSha256` 至 `RELEASE_SHA256.json`，再对 `WordPaper.app` 执行**非 `--deep`** 的 Bundle 级签名（`--sign - --identifier cc.cd.wordpaper.companion` 或 `WORDPAPER_CODESIGN_IDENTITY`，**严禁 `--deep`** 以免破坏 Node 官方签名与 V8 JIT 权限），并生成包外 `.wordpaper-bundle-sha256.json`。
 - **双模式应用内自更新（`lib/updater.js`）**：
   - **Mode A（包外 `payload/` 无损热更）**：当前 `.app` 签名合法且 `nativePreSignSha256` / `launcher.sh` / `Info.plist`（除版本号外）未变时自动触发，100% 冻结 `.app` `CDHash` 与 macOS TCC「完全磁盘访问权限」。

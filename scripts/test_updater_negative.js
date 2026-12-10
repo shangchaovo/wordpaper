@@ -14,20 +14,24 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-upd-neg-'));
 process.env.WORDPAPER_DATA_DIR = path.join(tmp, 'state');
 process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
 
+const payloadManifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'lib', 'payload-manifest.json'), 'utf8'));
+const rootPayloadFiles = payloadManifest.payloadFiles.filter(f => f !== 'VERSION');
+const payloadDirs = payloadManifest.payloadDirs;
+
 const appPath = path.join(tmp, 'fakeRes', 'WordPaper.app');
 const resPath = path.join(appPath, 'Contents', 'Resources');
 fs.mkdirSync(resPath, { recursive: true });
-for (const f of ['server.js', 'companion.js', 'package.json', 'index.html', 'login.html', 'connect.html', 'pet-chat.html', 'pet-sentence.html']) fs.writeFileSync(path.join(resPath, f), 'stale');
+for (const f of rootPayloadFiles) fs.writeFileSync(path.join(resPath, f), 'stale');
 fs.writeFileSync(path.join(resPath, 'VERSION'), '2.2.3');
-for (const d of ['lib', 'css', 'js', 'data', 'assets']) fs.mkdirSync(path.join(resPath, d), { recursive: true });
+for (const d of payloadDirs) fs.mkdirSync(path.join(resPath, d), { recursive: true });
 fs.writeFileSync(path.join(resPath, 'lib', 'updater.js'), 'x');
 fs.writeFileSync(path.join(resPath, 'js', 'app.js'), 'x');
 
 const mountRes = path.join(tmp, 'dmgMount', 'WordPaper.app', 'Contents', 'Resources');
 fs.mkdirSync(mountRes, { recursive: true });
-for (const f of ['server.js', 'companion.js', 'package.json', 'index.html', 'login.html', 'connect.html', 'pet-chat.html', 'pet-sentence.html']) fs.writeFileSync(path.join(mountRes, f), 'new');
+for (const f of rootPayloadFiles) fs.writeFileSync(path.join(mountRes, f), 'new');
 fs.writeFileSync(path.join(mountRes, 'VERSION'), '2.3.0');
-for (const d of ['lib', 'css', 'js', 'data', 'assets']) fs.mkdirSync(path.join(mountRes, d), { recursive: true });
+for (const d of payloadDirs) fs.mkdirSync(path.join(mountRes, d), { recursive: true });
 fs.writeFileSync(path.join(mountRes, 'lib', 'updater.js'), '// ok');
 // CORRUPT: js/app.js has different content than manifest records
 fs.writeFileSync(path.join(mountRes, 'js', 'app.js'), '// CLEAN');

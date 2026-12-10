@@ -1,4 +1,4 @@
-# Upload only the public server payload and the optional portable Mac runtimes.
+# Upload only the public server payload (kept in sync with lib/payload-manifest.json) and the optional portable Mac runtimes.
 **
 !package.json
 !package-lock.json

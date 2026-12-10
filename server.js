@@ -259,6 +259,15 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
 };
 
+const FALLBACK_ROOT_HTML_PAGES = ['index.html', 'login.html', 'connect.html', 'pet-chat.html', 'pet-sentence.html', 'desktop-live-wallpaper.html'];
+const ROOT_HTML_PAGES = (() => {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'lib', 'payload-manifest.json'), 'utf8'));
+    if (Array.isArray(raw.rootHtmlPages) && raw.rootHtmlPages.length) return new Set(raw.rootHtmlPages);
+  } catch {}
+  return new Set(FALLBACK_ROOT_HTML_PAGES);
+})();
+
 const STATIC_RULES = {
   css: new Set(['.css', '.woff', '.woff2', '.png', '.svg']),
   js: new Set(['.js']),
@@ -1267,14 +1276,16 @@ function safeStaticPath(pathname) {
   let decoded;
   try { decoded = decodeURIComponent(pathname); } catch { return null; }
   if (decoded.includes('\0') || decoded.includes('\\')) return null;
-  if (decoded === '/' || decoded === '/index.html') return path.join(ROOT, 'index.html');
-  if (decoded === '/login' || decoded === '/login.html') return path.join(ROOT, 'login.html');
-  if (decoded === '/connect.html') return path.join(ROOT, 'connect.html');
-  if (decoded === '/pet-sentence.html') return path.join(ROOT, 'pet-sentence.html');
+  if (decoded === '/') return path.join(ROOT, 'index.html');
+  if (decoded === '/login') return path.join(ROOT, 'login.html');
   if (decoded === '/pet-voices.html') return path.join(ROOT, 'assets', 'pet-voices.html');
   if (decoded === '/desktop-live-wallpaper.html') {
     const rootLive = path.join(ROOT, 'desktop-live-wallpaper.html');
     return fs.existsSync(rootLive) ? rootLive : path.join(ROOT, 'assets', 'desktop-live-wallpaper.html');
+  }
+  const rootName = decoded.startsWith('/') ? decoded.slice(1) : '';
+  if (rootName && !rootName.includes('/') && ROOT_HTML_PAGES.has(rootName)) {
+    return path.join(ROOT, rootName);
   }
 
   const segments = decoded.split('/').filter(Boolean);
@@ -2172,7 +2183,7 @@ function normalizeImportedReview(payload) {
     const dryRun = body.dryRun === true;
     const incoming = normalizeImportedReview(body.payload !== undefined ? body.payload : body);
     if (!incoming || !incoming.libs) { json(res, 400, { error: '无法识别这份文件：既不是 WordPaper 进度导出，也不是备份 JSON' }); return; }
-    const INTERVALS = [20, 60, 540, 1440, 2880, 4320, 8640, 17280];
+    const INTERVALS = srsPolicy.INTERVALS_MIN;
     const current = mirroring() ? await upstream.mirroredState() : storage.getState(session.user.id);
     const rawReview = (current.state && current.state.review && typeof current.state.review === 'object' && !Array.isArray(current.state.review))
       ? current.state.review : {};
@@ -2318,7 +2329,7 @@ function normalizeImportedReview(payload) {
     const review = (snapshot && snapshot.state && snapshot.state.review) || {};
     const url = new URL(req.url, 'http://wordpaper.invalid');
     const format = String(url.searchParams.get('format') || 'csv').toLowerCase();
-    const INTERVALS = [20, 60, 540, 1440, 2880, 4320, 8640, 17280];
+    const INTERVALS = srsPolicy.INTERVALS_MIN;
     const rows = [];
     Object.keys(review).forEach(libId => {
       const words = (review[libId] && review[libId].words) || {};
