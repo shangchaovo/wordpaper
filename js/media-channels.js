@@ -92,9 +92,11 @@
   }
 
   async function apiJson(url, opts = {}) {
+    const method = String(opts.method || 'GET').toUpperCase();
+    const wantsJson = opts.body !== undefined || method === 'POST' || method === 'PUT' || method === 'PATCH';
     const res = await fetch(url, {
-      method: opts.method || 'GET',
-      headers: Object.assign(csrfHeaders(opts.body !== undefined), opts.headers || {}),
+      method,
+      headers: Object.assign(csrfHeaders(wantsJson), opts.headers || {}),
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       cache: 'no-store',
     });
@@ -1136,7 +1138,7 @@
     try {
       await fetch('pet-subtitle.php', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: csrfHeaders(true),
         body: JSON.stringify(payload),
       });
     } catch {}
@@ -4274,9 +4276,10 @@
       vocabLibrary: currentVocabLibrary(),
       targetLang: $('#sel-podcast-lang')?.value || 'zh',
     });
+    const uploadType = /^audio\//i.test(String(file && file.type || '')) ? file.type : 'application/octet-stream';
     const uploadRes = await fetch(`/api/media/podcasts/upload?${q.toString()}`, {
       method: 'POST',
-      headers: csrfHeaders(false),
+      headers: Object.assign(csrfHeaders(false), { 'Content-Type': uploadType }),
       body: file,
     });
     const res = await uploadRes.json().catch(() => ({}));
@@ -4624,7 +4627,7 @@
   }
 
   async function pollAppleNow() {
-    if (activeChannel !== 'podcast' && document.hidden) return;
+    if (activeChannel !== 'podcast' || document.hidden || (window.Store && window.Store.isGuest && window.Store.isGuest())) return;
     try {
       const res = await apiJson('/api/media/podcasts/apple-now');
       appleNowState = res && res.episode ? res.episode : null;

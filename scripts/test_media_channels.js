@@ -295,7 +295,7 @@ async function testApplePodcastsSeamlessTakeover() {
       mirroring: () => false,
       mode: 'local',
       isSameMachineRequest: () => true,
-      requestSession: () => null,
+      requestSession: () => ({ user: { id: 1, username: 'tester' }, csrfToken: 'test-csrf' }),
       requireCsrf: () => true,
       readBody: (req) => new Promise((resolve) => {
         const chunks = [];
@@ -742,6 +742,7 @@ async function testShazamAdSkipAlgorithms() {
       { start: 0, end: 200, offset: 0 },
       { start: 260, end: 600, offset: -60 },
     ]);
+    shazamAligner._setTestAllowPrivate(true);
     shazamAligner._setTestQueryWorker(varAWorker);
     shazamAligner.rememberPinnedUrl('pod_pin_inv', origUrl, variantA, mp3TotalBytes);
     const resA = await shazamAligner.scanUpcomingAd({
@@ -777,6 +778,7 @@ async function testShazamAdSkipAlgorithms() {
     assert.ok(Math.abs(resB.adEnd - 230) <= 0.6, `variantB expected adEnd ~230, got ${resB.adEnd}`);
     assert.strictEqual(resB.offsetAfter, -30);
   } finally {
+    shazamAligner._setTestAllowPrivate(false);
     shazamAligner._setTestQueryWorker(null);
     shazamAligner._clearAdCache();
     if (srv) await new Promise(r => srv.close(r));
@@ -832,7 +834,7 @@ async function testPodcastAdHttpRoutesAndBackfill() {
         mirroring: () => false,
         mode,
         isSameMachineRequest: () => true,
-        requestSession: () => null,
+        requestSession: () => ({ user: { id: 1, username: 'tester' }, csrfToken: 'test-csrf' }),
         requireCsrf: () => true,
         readBody: (req) => new Promise((resolve) => {
           const chunks = [];
@@ -1224,7 +1226,7 @@ async function testCompanionAndLiveWallpaperIntegration() {
     // Sync podcast state with v2.7.5 fields
     const postRes = await fetch(`${base}/desktop-live-podcast.php`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-WordPaper-Local': '1' },
       body: JSON.stringify({
         active: true,
         channel: 'podcast',
@@ -1259,7 +1261,7 @@ async function testCompanionAndLiveWallpaperIntegration() {
     // Trigger action: skip-ad -> MUST set adSkipping=true, increment seq, set action='skip-ad', and NOT flip playing!
     const actRes = await fetch(`${base}/desktop-live-podcast-action.php`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-WordPaper-Local': '1' },
       body: JSON.stringify({ action: 'skip-ad' }),
     }).then(r => r.json());
     assert.strictEqual(actRes.ok, true);
@@ -1277,7 +1279,7 @@ async function testCompanionAndLiveWallpaperIntegration() {
     // Clear adSkipping & emit adSkipNotice + switch vocabPanelPosition to 'left' & showVocabPanel=true
     await fetch(`${base}/desktop-live-podcast.php`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-WordPaper-Local': '1' },
       body: JSON.stringify({
         active: true,
         channel: 'podcast',
@@ -1751,7 +1753,7 @@ async function testV277BilingualOrderNovelPagingAndPatrick() {
     // Seed novel channel + upload canvas frame (canvasContentVer === contentVer)
     await fetch(`${compBase}/desktop-live-podcast.php`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-WordPaper-Local': '1' },
       body: JSON.stringify({
         active: true,
         channel: 'novel',
@@ -1775,7 +1777,7 @@ async function testV277BilingualOrderNovelPagingAndPatrick() {
     const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
     const upRes = await fetch(`${compBase}/desktop-live-canvas.php`, {
       method: 'POST',
-      headers: { 'Content-Type': 'image/png' },
+      headers: { 'Content-Type': 'image/png', 'X-WordPaper-Local': '1' },
       body: tinyPng,
     }).then(r => r.json());
     assert.strictEqual(upRes.ok, true);
@@ -1806,7 +1808,7 @@ async function testV277BilingualOrderNovelPagingAndPatrick() {
     await new Promise(r => setTimeout(r, 120));
 
     // Direct browser-less desktop page turn!
-    const turnResp = await fetch(`${compBase}/pet-novel-page.php?dir=1`, { method: 'POST' }).then(r => r.json());
+    const turnResp = await fetch(`${compBase}/pet-novel-page.php?dir=1`, { method: 'POST', headers: { 'X-WordPaper-Local': '1' } }).then(r => r.json());
     assert.strictEqual(turnResp.ok, true);
     assert.strictEqual(turnResp.novelId, threePageNovel.id);
     assert.strictEqual(turnResp.pageIndex, 1);
@@ -1836,7 +1838,7 @@ async function testV277BilingualOrderNovelPagingAndPatrick() {
     // Partial translate status patch must preserve channel + novelData
     await fetch(`${compBase}/desktop-live-podcast.php`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-WordPaper-Local': '1' },
       body: JSON.stringify({ translating: true, translateStatus: '✨ AI 正在翻译第 2 页…' }),
     }).then(r => r.json());
     const duringTr = await fetch(`${compBase}/desktop-live-podcast.json?ver=0&cver=0`).then(r => r.json());
@@ -1849,7 +1851,7 @@ async function testV277BilingualOrderNovelPagingAndPatrick() {
 
     await fetch(`${compBase}/desktop-live-podcast.php`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-WordPaper-Local': '1' },
       body: JSON.stringify({ translating: false }),
     }).then(r => r.json());
     const afterTr = await fetch(`${compBase}/desktop-live-podcast.json?ver=0&cver=0`).then(r => r.json());
@@ -1859,7 +1861,7 @@ async function testV277BilingualOrderNovelPagingAndPatrick() {
     // Podcast bilingualOrder in companion podcastSummaryForPatrick
     await fetch(`${compBase}/desktop-live-podcast.php`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-WordPaper-Local': '1' },
       body: JSON.stringify({
         active: true,
         channel: 'podcast',
@@ -2374,7 +2376,7 @@ async function testV279NovelVocabCaptureAndWordNotes() {
 
     const filteredOnly = [{ word: 'deviate', phonetic: '/ˈdiːvieɪt/', meaning: 'v. 偏离', forms: ['deviate', 'deviated'] }];
     await fetch(`${compBase}/desktop-live-podcast.php`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-WordPaper-Local': '1' },
       body: JSON.stringify({
         active: true, channel: 'novel', desktopWallpaper: true,
         novelData: {
@@ -2406,7 +2408,7 @@ async function testV279NovelVocabCaptureAndWordNotes() {
     await new Promise(r => setTimeout(r, 120));
 
     // Browser-less desktop page turn to Page 1
-    const turnResp = await fetch(`${compBase}/pet-novel-page.php?dir=1`, { method: 'POST' }).then(r => r.json());
+    const turnResp = await fetch(`${compBase}/pet-novel-page.php?dir=1`, { method: 'POST', headers: { 'X-WordPaper-Local': '1' } }).then(r => r.json());
     assert.strictEqual(turnResp.ok, true);
     assert.strictEqual(turnResp.pageIndex, 1);
     await new Promise(r => setTimeout(r, 80));
@@ -2704,6 +2706,264 @@ function testV2710NovelDenseBilingualAutoFit() {
   assert.strictEqual(mockCard.style.overflowY, 'auto', 'extreme overflowing page must fall back to overflow-y: auto');
 }
 
+
+async function testMediaSecurityAndCacheRegressions() {
+  const http = require('http');
+  const { createMediaRoutes } = require('../lib/media/media-routes');
+  const shazamAligner = require('../lib/media/shazam-aligner');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-media-sec-'));
+  const dataDir = path.join(tmpDir, 'data');
+  const fakeAppleRoot = path.join(tmpDir, 'apple-podcasts');
+  const outsideDir = path.join(tmpDir, 'outside');
+  fs.mkdirSync(path.join(fakeAppleRoot, 'Library', 'Cache'), { recursive: true });
+  fs.mkdirSync(path.join(dataDir, 'media', 'novels'), { recursive: true });
+  fs.mkdirSync(path.join(dataDir, 'media', 'podcasts', 'audio'), { recursive: true });
+  fs.mkdirSync(outsideDir, { recursive: true });
+
+  const outsideSecret = path.join(outsideDir, 'secret.txt');
+  const outsideFakeAudio = path.join(outsideDir, 'secret.mp3');
+  const outsideFakeTtml = path.join(outsideDir, 'secret.ttml');
+  fs.writeFileSync(outsideSecret, 'TOP_SECRET_LINE_1\n\nTOP_SECRET_LINE_2');
+  fs.writeFileSync(outsideFakeAudio, Buffer.from([0xff, 0xfb, 0x90, 0x00, 0x01, 0x02]));
+  fs.writeFileSync(outsideFakeTtml, '<tt><body><div><p begin="0.0s" end="1.0s">secret</p></div></body></tt>');
+
+  const allowedNovelTxt = path.join(dataDir, 'media', 'novels', 'allowed.txt');
+  fs.writeFileSync(allowedNovelTxt, 'Chapter 1\n\nHello allowed novel content for security test.');
+  const allowedAudio = path.join(fakeAppleRoot, 'Library', 'Cache', 'ep.mp3');
+  fs.writeFileSync(allowedAudio, Buffer.from([0xff, 0xfb, 0x90, 0x00, 0x11, 0x22]));
+  const allowedTtml = path.join(fakeAppleRoot, 'Library', 'Cache', 'ep.ttml');
+  fs.writeFileSync(allowedTtml, '<tt><body><div><p begin="0.0s" end="1.5s">Allowed line</p></div></body></tt>');
+
+  // Symlink inside managed dir pointing outside must be rejected after realpathSync
+  const escapeNovelLink = path.join(dataDir, 'media', 'novels', 'escape.txt');
+  const escapeAudioLink = path.join(fakeAppleRoot, 'Library', 'Cache', 'escape.mp3');
+  fs.symlinkSync(outsideSecret, escapeNovelLink);
+  fs.symlinkSync(outsideFakeAudio, escapeAudioLink);
+
+  const prevAppleRoot = process.env.WORDPAPER_APPLE_PODCASTS_ROOT;
+  process.env.WORDPAPER_APPLE_PODCASTS_ROOT = fakeAppleRoot;
+
+  let localSrv, publicSrv, localMockSrv;
+  try {
+    const readBody = (req, limit) => new Promise((resolve, reject) => {
+      const chunks = [];
+      let sz = 0;
+      req.on('data', c => { sz += c.length; if (limit && sz > limit) reject(Object.assign(new Error('too large'), { status: 413 })); else chunks.push(c); });
+      req.on('end', () => resolve(Buffer.concat(chunks)));
+      req.on('error', reject);
+    });
+    const json = (res, code, obj) => {
+      res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(obj));
+    };
+    const makeSrv = (mode) => {
+      const handleMedia = createMediaRoutes({
+        dataDir,
+        storage: null,
+        upstream: null,
+        mirroring: () => false,
+        mode,
+        isSameMachineRequest: () => true,
+        requestSession: (req) => req.headers.cookie === 'wp_session=valid'
+          ? { user: { id: 42, username: 'secuser' }, csrfToken: 'csrf-ok' }
+          : null,
+        requireCsrf: (req, res, session) => {
+          if (req.headers['x-csrf-token'] === session.csrfToken) return true;
+          json(res, 403, { error: 'CSRF 校验失败' });
+          return false;
+        },
+        readBody,
+        json,
+      });
+      return http.createServer((req, res) => {
+        const u = new URL(req.url, 'http://127.0.0.1');
+        handleMedia(req, res, u.pathname);
+      });
+    };
+
+    localSrv = makeSrv('local');
+    publicSrv = makeSrv('public');
+    localMockSrv = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' });
+      res.end('INTERNAL_SECRET_BODY');
+    });
+    await new Promise(r => localSrv.listen(0, '127.0.0.1', r));
+    await new Promise(r => publicSrv.listen(0, '127.0.0.1', r));
+    await new Promise(r => localMockSrv.listen(0, '127.0.0.1', r));
+
+    const localBase = `http://127.0.0.1:${localSrv.address().port}`;
+    const publicBase = `http://127.0.0.1:${publicSrv.address().port}`;
+    const mockUrl = `http://127.0.0.1:${localMockSrv.address().port}/meta.mp3`;
+    const authHeaders = { Cookie: 'wp_session=valid', 'X-CSRF-Token': 'csrf-ok', 'Content-Type': 'application/json' };
+
+    // 1. S3: Unauthenticated GET/POST/DELETE rejected with 401 in both local & public modes
+    for (const base of [localBase, publicBase]) {
+      assert.strictEqual((await fetch(`${base}/api/media/novels`)).status, 401, `${base} GET /novels without auth must be 401`);
+      assert.strictEqual((await fetch(`${base}/api/media/podcasts`)).status, 401, `${base} GET /podcasts without auth must be 401`);
+      assert.strictEqual((await fetch(`${base}/api/media/podcasts/apple-now`)).status, 401, `${base} GET /apple-now without auth must be 401`);
+      assert.strictEqual((await fetch(`${base}/api/media/lookup`, {
+        method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ word: 'test' }),
+      })).status, 401, `${base} unauthenticated text/plain POST must be 401`);
+    }
+
+    // 2. S3: Authenticated mutation without CSRF -> 403; wrong Content-Type (text/plain) -> 415
+    assert.strictEqual((await fetch(`${localBase}/api/media/lookup`, {
+      method: 'POST',
+      headers: { Cookie: 'wp_session=valid', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ word: 'apple' }),
+    })).status, 403, 'missing CSRF token must return 403');
+
+    assert.strictEqual((await fetch(`${localBase}/api/media/lookup`, {
+      method: 'POST',
+      headers: { Cookie: 'wp_session=valid', 'X-CSRF-Token': 'csrf-ok', 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ word: 'apple' }),
+    })).status, 415, 'text/plain on JSON mutation must return 415');
+
+    // Valid authenticated JSON POST succeeds
+    const rLookup = await fetch(`${localBase}/api/media/lookup`, {
+      method: 'POST', headers: authHeaders, body: JSON.stringify({ word: 'apple' }),
+    });
+    assert.strictEqual(rLookup.status, 200, 'authenticated JSON POST with CSRF must succeed');
+
+    // Upload rejects text/plain (415) and accepts audio/mpeg (200)
+    assert.strictEqual((await fetch(`${localBase}/api/media/podcasts/upload?name=clip.mp3`, {
+      method: 'POST',
+      headers: { Cookie: 'wp_session=valid', 'X-CSRF-Token': 'csrf-ok', 'Content-Type': 'text/plain' },
+      body: Buffer.from([0xff, 0xfb, 0x90, 0x00]),
+    })).status, 415, 'upload with text/plain must return 415');
+
+    const rUpload = await fetch(`${localBase}/api/media/podcasts/upload?name=clip.mp3`, {
+      method: 'POST',
+      headers: { Cookie: 'wp_session=valid', 'X-CSRF-Token': 'csrf-ok', 'Content-Type': 'audio/mpeg' },
+      body: Buffer.from([0xff, 0xfb, 0x90, 0x00, 0x01]),
+    });
+    assert.strictEqual(rUpload.status, 200, 'upload with audio/mpeg + CSRF must succeed');
+    const uploadedPod = (await rUpload.json()).podcast;
+    assert.strictEqual((await fetch(`${localBase}/api/media/podcasts/${uploadedPod.id}/audio`, {
+      headers: { Cookie: 'wp_session=valid' },
+    })).status, 200, 'streaming uploaded owned audio must succeed');
+
+    // 3. SSRF: private, loopback, metadata, internal, file:// rejected on fetch-url, podcasts/import, audio proxy, and shazam-aligner
+    for (const badUrl of [
+      mockUrl,
+      'http://169.254.169.254/latest/meta-data/iam/security-credentials/.mp3',
+      'http://10.0.0.1/internal.mp3',
+      'http://localhost:8772/healthz',
+      'http://metadata.google.internal/computeMetadata/v1/',
+      'file:///etc/passwd',
+    ]) {
+      const rf = await fetch(`${publicBase}/api/media/podcasts/fetch-url`, {
+        method: 'POST', headers: authHeaders, body: JSON.stringify({ url: badUrl }),
+      });
+      assert.strictEqual(rf.status, 400, `fetch-url must block SSRF URL ${badUrl}, got ${rf.status}`);
+      const ri = await fetch(`${publicBase}/api/media/podcasts/import`, {
+        method: 'POST', headers: authHeaders, body: JSON.stringify({ audioUrl: badUrl, title: 'ssrf' }),
+      });
+      assert.strictEqual(ri.status, 400, `podcasts/import audioUrl must block SSRF URL ${badUrl}, got ${ri.status}`);
+    }
+    // Even if a pre-existing podcast JSON contains a loopback audioUrl, GET /:id/audio blocks it
+    const pStore = podcastStoreMod.createPodcastStore(dataDir);
+    const tamperedUrlDoc = pStore.importPodcast({ source: 'rss', title: 'Tampered URL', audioUrl: mockUrl });
+    const rProxyBlock = await fetch(`${publicBase}/api/media/podcasts/${tamperedUrlDoc.id}/audio`, {
+      headers: { Cookie: 'wp_session=valid' },
+    });
+    assert.strictEqual(rProxyBlock.status, 400, 'proxyRemoteAudio must block loopback audioUrl');
+    assert.ok(!(await rProxyBlock.text()).includes('INTERNAL_SECRET_BODY'));
+
+    // shazam-aligner blocks loopback URL when allowPrivateForTest is false
+    shazamAligner._setTestAllowPrivate(false);
+    await assert.rejects(() => shazamAligner.ensurePinnedAudio('pod_ssrf', mockUrl), (err) => err && (err.code === 'private_endpoint' || /私有网络|private/i.test(err.message)));
+
+    // 4. Local path allowlist: local blocks outside & symlink escapes, allows managed dirs; public blocks ALL local paths (incl. ttmlPath)
+    assert.strictEqual((await fetch(`${localBase}/api/media/novels/import`, {
+      method: 'POST', headers: authHeaders, body: JSON.stringify({ filePath: outsideSecret }),
+    })).status, 403, 'local novel import outside managed dirs must be 403');
+    assert.strictEqual((await fetch(`${localBase}/api/media/novels/import`, {
+      method: 'POST', headers: authHeaders, body: JSON.stringify({ filePath: escapeNovelLink }),
+    })).status, 403, 'local novel symlink escape must be 403');
+    assert.strictEqual((await fetch(`${localBase}/api/media/novels/import`, {
+      method: 'POST', headers: authHeaders, body: JSON.stringify({ filePath: allowedNovelTxt }),
+    })).status, 200, 'local novel inside dataDir/media must be allowed');
+
+    assert.strictEqual((await fetch(`${localBase}/api/media/podcasts/import`, {
+      method: 'POST', headers: authHeaders, body: JSON.stringify({ audioPath: outsideFakeAudio }),
+    })).status, 403, 'local podcast audioPath outside managed dirs must be 403');
+    assert.strictEqual((await fetch(`${localBase}/api/media/podcasts/import`, {
+      method: 'POST', headers: authHeaders, body: JSON.stringify({ audioPath: escapeAudioLink }),
+    })).status, 403, 'local podcast audioPath symlink escape must be 403');
+    assert.strictEqual((await fetch(`${localBase}/api/media/podcasts/import`, {
+      method: 'POST', headers: authHeaders, body: JSON.stringify({ ttmlPath: outsideFakeTtml }),
+    })).status, 403, 'local podcast ttmlPath outside managed dirs must be 403');
+
+    const rPodOk = await fetch(`${localBase}/api/media/podcasts/import`, {
+      method: 'POST', headers: authHeaders, body: JSON.stringify({ audioPath: allowedAudio, ttmlPath: allowedTtml }),
+    });
+    assert.strictEqual(rPodOk.status, 200, 'local podcast inside Apple Podcasts root must be allowed');
+    const okPod = (await rPodOk.json()).podcast;
+    assert.strictEqual((await fetch(`${localBase}/api/media/podcasts/${okPod.id}/audio`, {
+      headers: { Cookie: 'wp_session=valid' },
+    })).status, 200, 'streaming audio inside Apple Podcasts root must be allowed');
+
+    // Pre-existing tampered doc.audioPath pointing outside allowed roots must be blocked at read time
+    const tamperedPathDoc = pStore.importPodcast({ source: 'local', title: 'Tampered Path', audioPath: outsideFakeAudio });
+    assert.strictEqual((await fetch(`${localBase}/api/media/podcasts/${tamperedPathDoc.id}/audio`, {
+      headers: { Cookie: 'wp_session=valid' },
+    })).status, 403, 'GET /:id/audio must block tampered audioPath outside managed dirs');
+
+    // Public mode blocks ALL local paths including body.ttmlPath
+    assert.strictEqual((await fetch(`${publicBase}/api/media/novels/import`, {
+      method: 'POST', headers: authHeaders, body: JSON.stringify({ filePath: allowedNovelTxt }),
+    })).status, 403, 'public novel import with filePath must be 403');
+    assert.strictEqual((await fetch(`${publicBase}/api/media/podcasts/import`, {
+      method: 'POST', headers: authHeaders, body: JSON.stringify({ audioPath: allowedAudio }),
+    })).status, 403, 'public podcast import with audioPath must be 403');
+    assert.strictEqual((await fetch(`${publicBase}/api/media/podcasts/import`, {
+      method: 'POST', headers: authHeaders, body: JSON.stringify({ ttmlPath: allowedTtml }),
+    })).status, 403, 'public podcast import with ttmlPath must be 403');
+
+    // 5. apple-now TTL cache + coalescing + podcasts.list() mtime cache
+    let probeCount = 0;
+    podcastStoreMod.setAppleRuntimeHandlersForTest({
+      probe: () => { probeCount++; return { appRunning: false, playing: false }; },
+    });
+    await Promise.all([
+      fetch(`${localBase}/api/media/podcasts/apple-now`, { headers: { Cookie: 'wp_session=valid' } }),
+      fetch(`${localBase}/api/media/podcasts/apple-now`, { headers: { Cookie: 'wp_session=valid' } }),
+      fetch(`${localBase}/api/media/podcasts/apple-now`, { headers: { Cookie: 'wp_session=valid' } }),
+    ]);
+    assert.strictEqual(probeCount, 1, `concurrent apple-now must coalesce to 1 probe, got ${probeCount}`);
+    await fetch(`${localBase}/api/media/podcasts/apple-now`, { headers: { Cookie: 'wp_session=valid' } });
+    assert.strictEqual(probeCount, 1, `subsequent apple-now within TTL must hit cache, got ${probeCount}`);
+
+    // podcasts.list() mtime cache: second call does not re-read unchanged JSON, and save/remove invalidates immediately
+    const list1 = pStore.list();
+    const list2 = pStore.list();
+    assert.strictEqual(list1.length, list2.length);
+    assert.strictEqual(list1[0], list2[0], 'podcasts.list() must return cached summary reference for unchanged files');
+    const updatedDoc = pStore.get(okPod.id);
+    updatedDoc.title = 'Updated Cache Title';
+    pStore.save(updatedDoc);
+    const list3 = pStore.list();
+    assert.strictEqual(list3.find(x => x.id === okPod.id).title, 'Updated Cache Title', 'save() must invalidate list() cache');
+    assert.strictEqual(pStore.remove(okPod.id), true);
+    assert.strictEqual(pStore.list().some(x => x.id === okPod.id), false, 'remove() must invalidate list() cache');
+
+    // 6. Frontend js/media-channels.js checks: pollAppleNow skips when non-podcast OR hidden, pet-subtitle.php uses csrfHeaders(true)
+    const mcSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'media-channels.js'), 'utf8');
+    assert.ok(mcSrc.includes("if (activeChannel !== 'podcast' || document.hidden"), 'pollAppleNow must skip when non-podcast OR hidden');
+    assert.ok(!/fetch\('pet-subtitle\.php',\s*\{\s*method:\s*'POST',\s*headers:\s*\{\s*'Content-Type'/.test(mcSrc), 'pet-subtitle.php must use csrfHeaders(true)');
+  } finally {
+    podcastStoreMod.setAppleRuntimeHandlersForTest({});
+    shazamAligner._setTestAllowPrivate(false);
+    if (prevAppleRoot === undefined) delete process.env.WORDPAPER_APPLE_PODCASTS_ROOT;
+    else process.env.WORDPAPER_APPLE_PODCASTS_ROOT = prevAppleRoot;
+    if (localSrv) await new Promise(r => localSrv.close(r));
+    if (publicSrv) await new Promise(r => publicSrv.close(r));
+    if (localMockSrv) await new Promise(r => localMockSrv.close(r));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 (async () => {
   testVocabMatcher();
   testBasicWordFilterAndVocabMatcher();
@@ -2721,6 +2981,7 @@ function testV2710NovelDenseBilingualAutoFit() {
   await testV277BilingualOrderNovelPagingAndPatrick();
   await testV279NovelVocabCaptureAndWordNotes();
   testV2710NovelDenseBilingualAutoFit();
+  await testMediaSecurityAndCacheRegressions();
   console.log('✓ test_media_channels passed');
 })().catch((err) => {
   console.error(err);
