@@ -1,15 +1,19 @@
-FROM node:22-alpine AS bundle
+FROM node:24-slim AS bundle
 
 WORKDIR /app
-RUN apk add --no-cache python3
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends python3 \
+  && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
 COPY . .
 RUN python3 scripts/package_companion.py >/dev/null
 
-FROM node:22-alpine
+FROM node:24-slim
 
-RUN apk add --no-cache espeak-ng
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends espeak-ng unzip \
+  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=bundle --chown=node:node /app /app
 

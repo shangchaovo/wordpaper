@@ -24,17 +24,17 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
 
       - name: Set up Node 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
 
       - name: Set up Python 3.13
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.13'
 
@@ -63,14 +63,26 @@ jobs:
             echo "::error::Release tag ($TAG) must match companion-v${VERSION_FILE} (required by lib/updater.js)"
             exit 1
           fi
+          if [[ -f scripts/bump_version.py ]]; then
+            python scripts/bump_version.py --check
+          fi
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
           echo "RELEASE_VERSION=$VERSION_FILE" >> "$GITHUB_ENV"
           echo "Validated release tag $TAG for version $VERSION_FILE"
 
       - name: Install Python test and packaging dependencies
-        run: |
-          python -m pip install --upgrade pip playwright dmgbuild
-          python -m playwright install chromium
+        run: python -m pip install --upgrade pip -r scripts/requirements-dev.txt
+
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ hashFiles('scripts/requirements-dev.txt') }}
+
+      - name: Install Playwright Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: python -m playwright install chromium
 
       - name: Run automated test gates
         run: |
@@ -79,19 +91,20 @@ jobs:
           for f in js/*.js; do node --check "$f"; done
           while IFS= read -r -d '' f; do node --check "$f"; done < <(find lib -name '*.js' -print0)
           npm test
+          npm run test:memory-scroll
           node scripts/test_media_channels.js
           node scripts/test_pet_studio.js
           node scripts/test_patrick_reminders.js
           npm run test:motion
 
       - name: Cache bundled speech runtimes
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: scripts/speech-dist
           key: speech-dist-${{ runner.os }}-v1-${{ hashFiles('scripts/build_speech_runtime.py', 'scripts/requirements-speech.txt') }}
 
       - name: Cache bundled Node v24.19.0 runtimes
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: scripts/node-dist
           key: node-dist-darwin-v24.19.0-v1

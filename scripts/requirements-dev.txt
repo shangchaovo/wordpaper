@@ -1,0 +1,4 @@
+# Development, browser E2E, and macOS packaging dependencies
+playwright>=1.48.0,<2.0
+pillow>=11.0.0,<13.0
+dmgbuild>=1.6.1,<2.0; sys_platform == "darwin"
