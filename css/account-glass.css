@@ -224,6 +224,26 @@
   }
 }
 
-#mini-account h3 { margin: 0 0 6px; }
+#account-dialog #mini-account {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 14px 15px;
+  border: 1px solid var(--account-rim);
+  border-radius: 17px;
+  background: var(--account-surface);
+  box-shadow: inset 0 1px 0 var(--account-highlight), 0 5px 16px #1024450d;
+}
+#account-dialog #mini-account[hidden] { display: none; }
+#account-dialog #mini-account .account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 8px;
+  margin-top: 2px;
+}
+#mini-account h3 { margin: 0; font-size: 14.5px; color: var(--account-ink); }
 #mini-code { display:block; margin-top:9px; font-size:16px; font-weight:600; font-variant-numeric: tabular-nums; }
 #mini-code:empty { display:none; }

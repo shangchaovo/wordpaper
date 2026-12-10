@@ -164,7 +164,7 @@
   color: var(--accent-2);
   border-color: color-mix(in srgb, var(--accent) 46%, transparent);
 }
-:root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .app .btn.primary {
+:root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) :is(.app, .modal-card, dialog.account-dialog) .btn.primary {
   color: var(--accent-ink);
   background: var(--lg-action);
   border-color: color-mix(in srgb, var(--accent) 70%, #ffffff);
@@ -173,7 +173,7 @@
     inset 0 -1px 0 rgba(0, 0, 0, .18),
     0 5px 14px -4px color-mix(in srgb, var(--accent) 42%, transparent);
 }
-:root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .app .btn.primary:hover:not(:disabled) {
+:root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) :is(.app, .modal-card, dialog.account-dialog) .btn.primary:hover:not(:disabled) {
   color: var(--accent-ink);
   filter: brightness(1.04);
   box-shadow:
@@ -251,7 +251,7 @@
   outline-offset: 2px;
 }
 :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .ui-theme-option:focus-visible { outline-offset: -2px; }
-:root[data-ui-theme="darkliquid"] :is(select, textarea, input:not([type]), input[type="text"], input[type="search"], input[type="number"], input[type="time"]) {
+:root[data-ui-theme="darkliquid"] :is(select, textarea, input:not([type]), input[type="text"], input[type="search"], input[type="number"], input[type="time"], input[type="url"], input[type="password"], input[type="email"]) {
   color: var(--ink);
   background: rgba(14, 17, 24, .65);
   border-color: var(--line-strong);

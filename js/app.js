@@ -54,7 +54,7 @@
   ];
 
   const BG_PATTERNS = [
-    { id: 'soft', name: '柔光', icon: '☼' },
+    { id: 'soft', name: '柔光', icon: '◌' },
     { id: 'blobs', name: '光斑', icon: '○' },
     { id: 'dots', name: '圆点', icon: '●' },
     { id: 'grid', name: '方格', icon: '□' },
@@ -97,6 +97,21 @@
 
   /* 弹窗统一走这里关闭：先播一小段落回动画再 hidden，避免"啪一下消失"。
      动画结束时机用 animationend + 兜底定时器，双保险都不会卡住 hidden。 */
+  const modalFocusReturn = new WeakMap();
+  function rememberModalTrigger(el) {
+    if (!el) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && !el.contains(active)) {
+      modalFocusReturn.set(el, active);
+    }
+  }
+  function restoreModalFocus(el) {
+    const prev = el && modalFocusReturn.get(el);
+    if (prev && prev.isConnected && typeof prev.focus === 'function') {
+      try { prev.focus({ preventScroll: true }); } catch {}
+    }
+    if (el) modalFocusReturn.delete(el);
+  }
   function closeModal(el) {
     if (!el || el.hidden) return;
     if (el.classList.contains('modal-closing')) return;
@@ -107,6 +122,7 @@
       done = true;
       el.classList.remove('modal-closing');
       el.hidden = true;
+      restoreModalFocus(el);
     };
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const duration = reduced || !card || !el.getAnimations ? 0 : 200;
@@ -615,11 +631,28 @@
       const lib = LIBRARIES.find(item => item.id === settings.library);
       if (lib) openLibraryBrowser(lib);
     });
+    const extraOverlays = ['#dl-modal', '#media-picker-modal', '#media-vocab-modal', '#pet-studio-modal', '#novel-notes-modal'];
+    const overlayObserver = typeof MutationObserver === 'function' ? new MutationObserver(records => {
+      for (const rec of records) {
+        if (rec.target && !rec.target.hidden) rememberModalTrigger(rec.target);
+      }
+    }) : null;
+    [modal, libraryModal, memoryModal, ...extraOverlays.map(sel => $(sel))].filter(Boolean).forEach(ov => {
+      if (overlayObserver) overlayObserver.observe(ov, { attributes: true, attributeFilter: ['hidden'] });
+    });
+    const petStudioModal = $('#pet-studio-modal');
+    if (petStudioModal) petStudioModal.addEventListener('click', e => { if (e.target === petStudioModal) closeModal(petStudioModal); });
+    const novelNotesModal = $('#novel-notes-modal');
+    if (novelNotesModal) novelNotesModal.addEventListener('click', e => { if (e.target === novelNotesModal) closeModal(novelNotesModal); });
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape') return;
       if (modal && !modal.hidden) closeModal(modal);
       if (libraryModal && !libraryModal.hidden) closeLibraryBrowser();
       if (memoryModal && !memoryModal.hidden) closeMemoryNotebook();
+      const dlM = $('#dl-modal'); if (dlM && !dlM.hidden) closeDlModal();
+      const mpM = $('#media-picker-modal'); if (mpM && !mpM.hidden) closeModal(mpM);
+      const mvM = $('#media-vocab-modal'); if (mvM && !mvM.hidden) closeModal(mvM);
+      if (petStudioModal && !petStudioModal.hidden) closeModal(petStudioModal);
     });
     const libFilter = $('#library-filter');
     if (libFilter) libFilter.addEventListener('input', renderLibraryCards);
@@ -2945,7 +2978,7 @@
     const ROUNDS = window.Review.INTERVALS_MIN.length;
     /* 卡片来源标注:🐾=派大星考过(patrickQuiz 事件 / markPetQuiz);🆕=新词(还没作答过)。 */
     const petTag = item.petQuiz && item.petQuiz.count ? '<span class="memory-tag pet">派大星考过' + (item.petQuiz.count > 1 ? '×' + item.petQuiz.count : '') + '</span>' : '';
-    const newTag = !item.manualMastered && (Number(item.reviewCount) || 0) === 0 ? '<span class="memory-tag new">🆕 新词</span>' : '';
+    const newTag = !item.manualMastered && (Number(item.reviewCount) || 0) === 0 ? '<span class="memory-tag new">新词</span>' : '';
 
     const dueNow = !!(item.due && item.due <= now);
     const card = document.createElement('article');
@@ -4046,7 +4079,17 @@
 
   function startClock() {
     clearInterval(clockTimer);
-    clockTimer = setInterval(() => { if (cyclePage === 'words') paintLive('words'); }, 30000);
+    let lastDay = todayStr();
+    clockTimer = setInterval(() => {
+      if (!liveActive || cyclePage !== 'words') return;
+      const curDay = todayStr();
+      const hasTimedReminder = settings.showReminders && window.Reminders && typeof window.Reminders.list === 'function'
+        && window.Reminders.list().some(r => r && !r.done && Boolean(r.time));
+      if (curDay !== lastDay || hasTimedReminder) {
+        lastDay = curDay;
+        paintLive('words');
+      }
+    }, 30000);
   }
 
   function setupAntiTouch() {
