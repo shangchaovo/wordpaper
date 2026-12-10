@@ -2,7 +2,7 @@
 
 This file provides guidance to AI coding agents (Codex / Antigravity / Cursor) when working with code in this repository.
 
-**WordPaper**（原「每日壁纸」，当前版本 **`v2.7.13`**）是一款面向电脑桌面的多用户学习壁纸与桌宠伴侣系统：集「单词 / 小说 / 播客」三频道学习、艾宾浩斯 SRS 记忆复习、macOS 实时动态桌面壁纸、派大星桌面小词灵、原生 Magpie / OpenAI 兼容 AI 模型接入以及多设备时间轴云同步于一体。
+**WordPaper**（原「每日壁纸」，当前版本 **`v2.7.14`**）是一款面向电脑桌面的多用户学习壁纸与桌宠伴侣系统：集「单词 / 小说 / 播客」三频道学习、艾宾浩斯 SRS 记忆复习、macOS 实时动态桌面壁纸、派大星桌面小词灵、原生 Magpie / OpenAI 兼容 AI 模型接入以及多设备时间轴云同步于一体。
 
 - **前端零构建**：纯经典浏览器脚本（IIFE 全局对象，无打包器、无 ESM）+ Canvas 渲染 + 2 套官方主题（`Liquid` 浅色 / `暗夜` 墨璃）。
 - **后端与存储**：Node.js `>=22.23.2 <23 || >=24 <25`（内置 `node:sqlite`）；唯一第三方 npm 运行依赖为 `pg`（供云端 PostgreSQL 部署模式使用）；服务端数据库为权威真源，`localStorage` 仅作按用户分区的缓存。

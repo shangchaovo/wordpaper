@@ -3,6 +3,21 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.14] - 2026-12-10
+
+### 第 3 波工程减债：单一真源收敛、并发测试提速 9.4× 与原生 Node 24 CI/CD 升级
+
+- **预设与载荷清单双单一真源（`js/shared-presets.js` / `lib/payload-manifest.json`）**：
+  - 新增 UMD 共享预设模块 `js/shared-presets.js`，前后端（`js/app.js`、`js/render.js`、`companion.js`）共用 `THEMES`、`FONT_STACKS`、`SVG_FONT_STACKS` 与 `SIZES`，修正 `companion.js` 中 `pearl` 主题色值漂移与缺失 `heiti` 字体，合并 `js/app.js` 重复的 `escapeHTML` 定义。
+  - 在 `lib/` 内建立 `lib/payload-manifest.json`（确保旧版 Mode A 热更自动同步），统一驱动 `server.js`、`companion.js`、`lib/updater.js`、`scripts/package_app.py`、`scripts/package_companion.py`（补齐原遗漏 `VERSION`）、`scripts/dev_deploy_local.sh` 与测试校验；`server.js` 同步复用 `js/srs-policy.js` 的 `INTERVALS_MIN` 消除硬编码。
+  - 修复 `scripts/deploy-pages.sh` 误传服务端 `lib/` 源码至 Cloudflare Pages 的问题；删除废弃的 `scripts/macos-launcher.orig.sh` 与旧版 `launchd/com.daily-wallpaper.server.plist`；刷新 `README.md` 与 `docs/MODEL-API.md`（补原生 Magpie 说明），并将 `CLAUDE.md` 精简为指向 `AGENTS.md` 的 20 行单指针入口。
+- **并发测试提速 9.4×、一键版本校验与跨环境治理（`scripts/run_tests.js` / `scripts/bump_version.py` / `scripts/requirements-dev.txt`）**：
+  - 新增零依赖并发测试执行器 `scripts/run_tests.js`，`npm test` 自动执行 39 套纯 Node 与轻量 Python 套件耗时由 ~48s 压至 **~5.1s**（将 Playwright 记忆本滚动拆入 `npm run test:memory-scroll` 并纳入 CI/Release 必跑，无 Playwright 环境开箱绿跑）；同步修复 `companion.js` `413` 响应改为优雅半关闭 `sock.end()` 消除高并发 `EPIPE` 竞态。
+  - 新增 `scripts/bump_version.py`（`--check` 10 项版本一致性校验 + 一键发版同步）与 `scripts/requirements-dev.txt`；`test_native_update.py` 增加 `launchctl managername == Aqua` 前置守卫；`install_macos_service.sh` 改为 `Node >= 22.23.2` + `node:sqlite` 能力探测兼容 Homebrew Node 25/26；`.node-version` 与 `Dockerfile` 统一升级至 Node 24 LTS。
+- **CI/CD 原生 Node 24 Actions 与 Playwright 缓存（`.github/workflows/{ci,release-macos}.yml`）**：
+  - 全量升级官方 Actions 至原生 Node 24 版本（`checkout@v7`、`setup-node@v7`、`setup-python@v7`、`cache@v6`），清零 Node 20 弃用告警；接入 Playwright 浏览器缓存、`bump_version.py --check`、`npm run test:memory-scroll` 与 `e2e.py` 门禁。
+- **100% Mode A 无损热更新**：`scripts/native_app.m`、`scripts/macos-launcher.sh`、`scripts/*.swift` 零改动，`lib/payload-manifest.json` 与 `js/shared-presets.js` 随既有 `lib/`/`js/` 目录自动同步，100% 冻结 `.app` `CDHash` 与完全磁盘访问权限。
+
 ## [2.7.13] - 2026-12-10
 
 ### 第 2 波体验修疵与后台性能降耗：暗夜对比度止血、派大星空转降频与缓存/事件委托优化
