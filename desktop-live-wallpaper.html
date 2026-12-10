@@ -257,13 +257,21 @@
   }
   #pod-main-grid.pos-bottom:not(.no-vocab) .vocab-word { font-size: 15.5px; }
   #pod-main-grid.pos-bottom:not(.no-vocab) .vocab-phonetic { font-size: 11px; }
+  #view-novel {
+    padding: clamp(32px, 4.4vh, 56px) 76px clamp(44px, 6vh, 82px);
+    gap: clamp(14px, 1.8vh, 22px);
+  }
+  #nov-main-grid {
+    height: 100%;
+    min-height: 0;
+  }
   #nov-main-grid.pos-right:not(.no-vocab) {
     grid-template-columns: minmax(0, 1.58fr) minmax(270px, 0.60fr);
     padding-right: clamp(32px, 5vw, 88px);
   }
   #nov-main-grid.pos-right:not(.no-vocab) #nov-vocab-panel {
     align-self: center;
-    max-height: 68vh;
+    max-height: 74vh;
   }
   #nov-main-grid.pos-left:not(.no-vocab) {
     grid-template-columns: minmax(270px, 0.60fr) minmax(0, 1.58fr);
@@ -272,12 +280,12 @@
   #nov-main-grid.pos-left:not(.no-vocab) #nov-vocab-panel {
     order: -1;
     align-self: center;
-    max-height: 68vh;
+    max-height: 74vh;
   }
   #nov-main-grid.pos-bottom:not(.no-vocab) {
     grid-template-columns: 1fr;
     grid-template-rows: minmax(0, 1fr) auto;
-    gap: 18px;
+    gap: 14px;
     align-items: center;
     align-content: center;
     max-width: 1260px;
@@ -285,25 +293,28 @@
     width: 100%;
   }
   #nov-main-grid.pos-bottom:not(.no-vocab) .novel-card {
-    max-height: 49vh;
-    padding: 24px 34px;
-    gap: 12px;
+    max-height: 56vh;
   }
   #nov-main-grid.pos-bottom:not(.no-vocab) #nov-vocab-panel {
     width: 100%;
     max-height: none;
-    padding: 14px 18px 16px;
-    gap: 10px;
-    border-radius: 22px;
+    padding: 10px 16px 12px;
+    gap: 8px;
+    border-radius: 20px;
   }
   #nov-main-grid.pos-bottom:not(.no-vocab) #nov-vocab-list {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
-    gap: 10px;
+    gap: 9px;
   }
   #nov-main-grid.pos-bottom:not(.no-vocab) .vocab-card {
-    padding: 10px 13px;
+    padding: 8px 11px;
     min-width: 0;
+  }
+  #nov-main-grid.pos-bottom:not(.no-vocab) .vocab-meaning {
+    margin-top: 2px;
+    font-size: 12px;
+    line-height: 1.32;
   }
   #nov-main-grid.pos-bottom:not(.no-vocab) .vocab-word,
   #nov-main-grid.pos-bottom:not(.no-vocab) .vocab-phonetic {
@@ -500,34 +511,40 @@
   .novel-column {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
     min-width: 0;
+    min-height: 0;
+    max-height: 100%;
     width: 100%;
   }
   .novel-card {
     background: var(--glass-strong);
     border: 1.5px solid var(--glass-border);
     border-radius: 26px;
-    padding: 36px 44px;
+    padding: var(--nov-pad-y, 30px) var(--nov-pad-x, 42px);
     box-shadow: var(--shadow);
-    max-height: 68vh;
+    max-height: 74vh;
+    min-height: 0;
+    flex: 0 1 auto;
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: var(--nov-gap, 16px);
   }
-  .novel-para-group { display: flex; flex-direction: column; gap: 6px; }
+  .novel-para-group { display: flex; flex-direction: column; gap: var(--nov-para-gap, 6px); }
   .novel-p-main {
-    font-size: clamp(20px, 1.75vw, 28px);
+    font-size: var(--nov-main-fs, clamp(19px, 1.65vw, 26px));
     font-weight: 600;
-    line-height: 1.58;
+    line-height: var(--nov-main-lh, 1.54);
     color: var(--ink);
+    overflow-wrap: break-word;
   }
   .novel-p-sub {
-    font-size: clamp(16px, 1.35vw, 21px);
+    font-size: var(--nov-sub-fs, clamp(15px, 1.3vw, 20px));
     font-weight: 450;
-    line-height: 1.55;
+    line-height: var(--nov-sub-lh, 1.50);
     color: var(--sub);
+    overflow-wrap: break-word;
   }
   .note-hl {
     border-radius: 6px;
@@ -1073,6 +1090,7 @@
     // layers so WebKit doesn't keep extra retina-sized compositing surfaces in memory.
     ['#bg-photo', '#bg-scrim', '#bg-pattern'].forEach(sel => { $(sel).style.display = useCanvas ? 'none' : ''; });
     if (!useCanvas) releaseCanvasSlots();
+    if (!useCanvas && ch === 'novel' && state.novelData && typeof fitNovelCard === 'function') fitNovelCard();
   }
 
   const canvasSlotUrl = { a: '', b: '' };
@@ -1503,6 +1521,78 @@
     karaTimer = setTimeout(tickKaraoke, Math.max(16, Math.min(400, delay)));
   }
 
+  /* ---- NOVEL AUTO-FIT (binary-search exact typography so dense bilingual pages never clip!) ---- */
+  function fitNovelCard() {
+    const card = $('#nov-card');
+    if (!card || !card.style || typeof card.style.setProperty !== 'function') return;
+    const vw = (typeof window !== 'undefined' && Number(window.innerWidth)) || 1440;
+    const fontScale = Math.max(0.6, Math.min(2.0, Number(state.fontScale) || 1));
+    const n = state.novelData || {};
+    const grid = $('#nov-main-grid');
+    const isBottom = Boolean(grid && grid.classList && grid.classList.contains('pos-bottom') && !grid.classList.contains('no-vocab'));
+    const isBilingual = (n.displayMode || 'original') === 'bilingual'
+      && Array.isArray(n.translatedParagraphs) && n.translatedParagraphs.some(Boolean);
+    const notesEl = $('#nov-page-notes');
+    const hasNotes = Boolean(notesEl && !notesEl.hidden);
+
+    const rawMain = Math.max(19, Math.min(26, vw * 0.0155));
+    const baseMain = rawMain * fontScale;
+    const baseSub = baseMain * 0.78;
+    const basePadY = isBottom ? (hasNotes ? 20 : 24) : 30;
+    const basePadX = isBottom ? 34 : 42;
+    const baseGap = isBottom ? 13 : 16;
+    const baseParaGap = isBilingual ? 6 : 4;
+
+    const applyScale = (s) => {
+      const t = Math.max(0, Math.min(1, (1 - s) / (1 - 0.42)));
+      const mainFs = Math.max(11, baseMain * s);
+      const subFs = Math.max(10, baseSub * s);
+      const mainLh = 1.54 - (1.54 - 1.28) * t;
+      const subLh = 1.50 - (1.50 - 1.26) * t;
+      const gapPx = baseGap - (baseGap - 7) * t;
+      const paraGapPx = baseParaGap - (baseParaGap - 2) * t;
+      const padYPx = basePadY - (basePadY - 14) * t;
+      const padXPx = basePadX - (basePadX - 24) * t;
+      card.style.setProperty('--nov-main-fs', `${mainFs.toFixed(2)}px`);
+      card.style.setProperty('--nov-sub-fs', `${subFs.toFixed(2)}px`);
+      card.style.setProperty('--nov-main-lh', mainLh.toFixed(3));
+      card.style.setProperty('--nov-sub-lh', subLh.toFixed(3));
+      card.style.setProperty('--nov-gap', `${gapPx.toFixed(1)}px`);
+      card.style.setProperty('--nov-para-gap', `${paraGapPx.toFixed(1)}px`);
+      card.style.setProperty('--nov-pad-y', `${padYPx.toFixed(1)}px`);
+      card.style.setProperty('--nov-pad-x', `${padXPx.toFixed(1)}px`);
+    };
+
+    card.style.overflowY = 'hidden';
+    applyScale(1.0);
+    const ch = Number(card.clientHeight) || 0;
+    if (ch <= 0) return;
+    if (card.scrollHeight <= card.clientHeight + 1) return;
+
+    let lo = 0.42, hi = 1.0, best = 0.42;
+    let fitsAtMin = false;
+    applyScale(lo);
+    if (card.scrollHeight <= card.clientHeight) {
+      fitsAtMin = true;
+      for (let step = 0; step < 8; step++) {
+        const mid = (lo + hi) * 0.5;
+        applyScale(mid);
+        if (card.scrollHeight <= card.clientHeight) {
+          best = mid;
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      applyScale(best);
+    } else if (card.scrollHeight <= card.clientHeight + 1) {
+      fitsAtMin = true;
+    }
+    if (!fitsAtMin && card.scrollHeight > card.clientHeight + 1) {
+      card.style.overflowY = 'auto';
+    }
+  }
+
   /* ---- NOVEL RENDER (only on page/translation/layout/note change -> 0% idle CPU!) ---- */
   function renderNovelView() {
     if (state.channel !== 'novel' || !state.novelData) return;
@@ -1517,8 +1607,9 @@
     ).trim();
     const libLabel = String(n.vocabLibraryLabel || state.vocabLibraryLabel || '词书');
     const pageNotes = Array.isArray(n.pageNotes) ? n.pageNotes.filter(Boolean) : [];
+    const fontScaleKey = Math.max(0.6, Math.min(2.0, Number(state.fontScale) || 1)).toFixed(2);
     const notesSig = pageNotes.map(nt => `${nt.id || ''}|${nt.word || ''}|${nt.color || ''}|${nt.updatedAt || ''}|${String(nt.note || '').slice(0, 24)}`).join(';');
-    const novelRenderKey = `${state.contentVer}|${order}|${showVocab ? 1 : 0}|${pos}|${filterLabel}|${libLabel}|${pageNotes.length}|${notesSig}`;
+    const novelRenderKey = `${state.contentVer}|${order}|${showVocab ? 1 : 0}|${pos}|${filterLabel}|${libLabel}|${fontScaleKey}|${pageNotes.length}|${notesSig}`;
     if (lastNovelVer === novelRenderKey) return;
     lastNovelVer = novelRenderKey;
     $('#nov-book-title').textContent = `📖 ${n.title || '小说阅读'}`;
@@ -1575,7 +1666,7 @@
     card.classList.remove('slide-enter'); void card.offsetWidth; card.classList.add('slide-enter');
 
     const pageTextAll = [];
-    card.innerHTML = paras.slice(0, 6).map((p, i) => {
+    card.innerHTML = paras.map((p, i) => {
       const tr = trans[i] || '';
       let main = p, sub = '';
       if (mode === 'target') {
@@ -1659,6 +1750,7 @@
         </div>
       `).join('');
     }
+    fitNovelCard();
   }
 
   /* ---- WORDS RENDER (only on refresh/theme change -> 0% idle CPU!) ---- */
@@ -1898,6 +1990,16 @@
       pollState();
     });
   } catch {}
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    let novelResizeTimer = 0;
+    window.addEventListener('resize', () => {
+      if (state.channel !== 'novel' || !state.novelData || shouldUseCanvas('novel')) return;
+      if (novelResizeTimer) return;
+      novelResizeTimer = (typeof requestAnimationFrame === 'function')
+        ? requestAnimationFrame(() => { novelResizeTimer = 0; fitNovelCard(); })
+        : setTimeout(() => { novelResizeTimer = 0; fitNovelCard(); }, 16);
+    });
+  }
   setInterval(pollState, 12000);
 })();
 </script>

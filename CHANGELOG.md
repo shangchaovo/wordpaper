@@ -3,6 +3,17 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.10] - 2026-12-10
+
+### 修复长双语小说页底部译文截断：画布预览与实时动态桌面壁纸双端自适应排版
+
+- **实时动态桌面壁纸 `#nov-card` 二分搜索自适应排版（`desktop-live-wallpaper.html`）**：
+  - 将 `.novel-card` 字号、行高、内边距与段间距全面转为 CSS 变量驱动（`--nov-main-fs` / `--nov-sub-fs` / `--nov-main-lh` / `--nov-sub-lh` / `--nov-gap` / `--nov-para-gap` / `--nov-pad-y` / `--nov-pad-x`），移除 `paras.slice(0, 6)` 截断上限，并将阅读区最大高度提升至 `74vh`（侧栏 / 无词书）与 `56vh`（底部词书条）。
+  - 新增 `fitNovelCard()` 8 步二分搜索自适应缩放（在 `renderNovelView()`、切出画布、窗口 `resize` 及 `fontScale` 变更时自动触发）：在保证最大清晰字号的同时按比例微调行距与段距，确保 850+ 字符密集双语长页在 `1800×1169` / `1440×900` 全 4 种词书布局及带页内标注条时实现 `scrollHeight <= clientHeight` 零截断（极端数千字超长页自动回退 `overflow-y: auto` 绝不静默裁切）。
+- **主工作台 Canvas 预览小说渲染器零截断自适应（`js/render.js` / `index.html`）**：
+  - 统一 `renderNovelPage` 排版测量与绘制为单一 `layoutBlocks()` 路径（消除重复换行与末段多余间距误差），下调最小字号下限至 `max(10, 0.68% U)` 并随缩放进度平滑收紧行高与段间距，同时略增底部词书布局阅读卡高度（`60%`），确保 4K / 1080p 及高 `fontScale` 下全部原文与译文完整呈现零裁切。
+- **`v2.7.1–v2.7.9` 用户应用内 `CDHash` 无损热更新直达**：保持 `scripts/native_app.m`、`scripts/macos-launcher.sh` 与 `scripts/shazam-align.swift` 零改动，应用内「一键更新」直走 Mode A 包外 `payload/` 热更新，100% 保留已授予的 macOS TCC「完全磁盘访问权限」。
+
 ## [2.7.9] - 2026-12-09
 
 ### 小说模式 1:1「词书实时捕捉」面板 & 全书「按词找页 / 标注笔记」闭环

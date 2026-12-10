@@ -1095,14 +1095,14 @@
         cardR: Math.round(U * 0.0095),
       };
     } else {
-      // bottom: reading card in upper ~58% height, horizontal vocab strip (~24%) below
+      // bottom: reading card in upper ~60% height, horizontal vocab strip (~23.5%) below
       var sideM = Math.round(W * 0.055);
       cardW = Math.round(W - sideM * 2);
       panelW = cardW;
-      var topM = Math.round(H * 0.075);
-      cardH = Math.round(H * 0.58);
-      var vGap = Math.round(H * 0.022);
-      panelH = Math.round(H * 0.245);
+      var topM = Math.round(H * 0.068);
+      cardH = Math.round(H * 0.60);
+      var vGap = Math.round(H * 0.020);
+      panelH = Math.round(H * 0.235);
       cardX = sideM + offX;
       cardY = topM + offY;
       panelX = sideM + offX;
@@ -1160,56 +1160,88 @@
     var baseRatio = displayMode === 'bilingual'
       ? (isSideLayout ? 0.0172 : (isBottomLayout ? 0.0168 : 0.0195))
       : (isSideLayout ? 0.0205 : (isBottomLayout ? 0.0195 : 0.0235));
-    var baseFs = Math.round(U * baseRatio * scale);
-    var subFs = Math.round(baseFs * 0.80);
+    var startFs = Math.round(U * baseRatio * scale);
+    var minFs = Math.max(10, Math.round(U * 0.0068));
+    var stepFs = Math.max(1, Math.round(U * 0.0009));
     var primaryWeight = Math.min(700, Math.max(400, finiteNum(s.fontWeight, 500)));
     var pageHits = Object.create(null);
 
-    // Auto-shrink slightly if bilingual blocks or narrower/shorter layout are dense
-    function measureTotalHeight(fsMain, fsSub) {
-      var h = 0;
+    // Unified wrap + exact vertical measurement (shared 1:1 with the draw loop, zero double-wrapping)
+    function layoutBlocks(fsMain, fsSub, lhMainR, lhSubR, subGapR, paraGapR) {
+      var lh1 = Math.max(fsMain + 2, Math.round(fsMain * lhMainR));
+      var lh2 = Math.max(fsSub + 2, Math.round(fsSub * lhSubR));
+      var subGap = Math.round(fsMain * subGapR);
+      var paraGap = Math.round(fsMain * paraGapR);
+      var items = [];
+      var totalH = 0;
       for (var bi = 0; bi < blocks.length; bi++) {
+        var blk = blocks[bi];
         ctx.font = primaryWeight + ' ' + fsMain + 'px ' + F;
-        var l1 = wrapStyledText(ctx, blocks[bi].primary, innerW);
-        h += l1.length * Math.round(fsMain * 1.54);
-        if (blocks[bi].secondary) {
+        var lines1 = wrapStyledText(ctx, blk.primary, innerW);
+        var lines2 = [];
+        if (blk.secondary) {
           ctx.font = '400 ' + fsSub + 'px ' + F;
-          var l2 = wrapStyledText(ctx, blocks[bi].secondary, innerW);
-          h += Math.round(fsMain * 0.22) + l2.length * Math.round(fsSub * 1.48);
+          lines2 = wrapStyledText(ctx, blk.secondary, innerW);
         }
-        h += Math.round(fsMain * 0.65);
+        var gapAfterSub = lines2.length > 0 ? subGap : 0;
+        var gapAfterBlock = (bi < blocks.length - 1) ? paraGap : 0;
+        totalH += lines1.length * lh1;
+        if (lines2.length > 0) {
+          totalH += gapAfterSub + lines2.length * lh2;
+        }
+        totalH += gapAfterBlock;
+        items.push({
+          lines1: lines1,
+          lines2: lines2,
+          lh1: lh1,
+          lh2: lh2,
+          subGap: gapAfterSub,
+          paraGap: gapAfterBlock,
+        });
       }
-      return h;
-    }
-    var availTextH = Math.max(96, maxY - y);
-    var minFs = Math.max(13, Math.round(U * 0.0115));
-    while (baseFs > minFs && measureTotalHeight(baseFs, subFs) > availTextH) {
-      baseFs -= Math.max(1, Math.round(U * 0.0011));
-      subFs = Math.round(baseFs * 0.80);
+      return { totalH: totalH, items: items };
     }
 
-    for (var bIdx = 0; bIdx < blocks.length; bIdx++) {
-      var blk = blocks[bIdx];
-      ctx.font = primaryWeight + ' ' + baseFs + 'px ' + F;
-      var lines1 = wrapStyledText(ctx, blk.primary, innerW);
-      var lh1 = Math.round(baseFs * 1.54);
-      for (var li = 0; li < lines1.length; li++) {
-        if (y + lh1 > maxY) break;
-        drawHighlightedLine(ctx, lines1[li], innerX, y, baseFs, primaryWeight, F, primaryInk, accent, accentSoft, vocabSet, pageHits, noteHighlight);
-        y += lh1;
+    var availTextH = Math.max(1, maxY - y);
+    var spanFs = Math.max(1, startFs - minFs);
+    function measureForFont(fsMain) {
+      var fsSub = Math.max(9, Math.round(fsMain * 0.80));
+      var tShrink = Math.max(0, Math.min(1, (startFs - fsMain) / spanFs));
+      var lhMainR = 1.54 - 0.26 * tShrink;   // 1.54 -> 1.28
+      var lhSubR = 1.48 - 0.22 * tShrink;    // 1.48 -> 1.26
+      var subGapR = 0.20 - 0.08 * tShrink;   // 0.20 -> 0.12
+      var paraGapR = 0.62 - 0.32 * tShrink;  // 0.62 -> 0.30
+      var res = layoutBlocks(fsMain, fsSub, lhMainR, lhSubR, subGapR, paraGapR);
+      res.fsMain = fsMain;
+      res.fsSub = fsSub;
+      return res;
+    }
+
+    var baseFs = startFs;
+    var layout = measureForFont(baseFs);
+    while (layout.totalH > availTextH && baseFs > minFs) {
+      baseFs = Math.max(minFs, baseFs - stepFs);
+      layout = measureForFont(baseFs);
+    }
+    baseFs = layout.fsMain;
+    var subFs = layout.fsSub;
+
+    for (var bIdx = 0; bIdx < layout.items.length; bIdx++) {
+      var it = layout.items[bIdx];
+      for (var li = 0; li < it.lines1.length; li++) {
+        if (y + it.lh1 > maxY) break;
+        drawHighlightedLine(ctx, it.lines1[li], innerX, y, baseFs, primaryWeight, F, primaryInk, accent, accentSoft, vocabSet, pageHits, noteHighlight);
+        y += it.lh1;
       }
-      if (blk.secondary) {
-        y += Math.round(baseFs * 0.20);
-        ctx.font = '400 ' + subFs + 'px ' + F;
-        var lines2 = wrapStyledText(ctx, blk.secondary, innerW);
-        var lh2 = Math.round(subFs * 1.48);
-        for (var lj = 0; lj < lines2.length; lj++) {
-          if (y + lh2 > maxY) break;
-          drawHighlightedLine(ctx, lines2[lj], innerX, y, subFs, 400, F, secondaryInk, accent, accentSoft, vocabSet, pageHits, noteHighlight);
-          y += lh2;
+      if (it.lines2.length > 0) {
+        y += it.subGap;
+        for (var lj = 0; lj < it.lines2.length; lj++) {
+          if (y + it.lh2 > maxY) break;
+          drawHighlightedLine(ctx, it.lines2[lj], innerX, y, subFs, 400, F, secondaryInk, accent, accentSoft, vocabSet, pageHits, noteHighlight);
+          y += it.lh2;
         }
       }
-      y += Math.round(baseFs * 0.65);
+      y += it.paraGap;
       if (y > maxY) break;
     }
 

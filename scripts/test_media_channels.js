@@ -2534,6 +2534,176 @@ async function testV279NovelVocabCaptureAndWordNotes() {
   }
 }
 
+
+function testV2710NovelDenseBilingualAutoFit() {
+  const vm = require('vm');
+  const Render = require('../js/render');
+
+  // Exact Page 30 dense bilingual fixture: [8, 57, 100] CJK + [35, 243, 413] EN = 856 chars, fontScale 1.3
+  const p1Orig = '红岸基地档案解密';
+  const p2Orig = '深夜的雷达峰笼罩在寒风与浓雾之中，值班工程师盯着示波器上微弱却极具规律的脉冲波形，反复核对每一组频率参数与方位数据。';
+  const p3Orig = '经过长达三个小时的交叉校验与噪声剥离，系统终于确认这并非来自大气电离层的偶然干扰，也不是轨道卫星的常规回波，而是一段跨越浩瀚星海、携带着清晰自译码结构的定向信息流，在寂静的凌晨改写了人类对宇宙的认知边界。';
+  const p1Trans = 'Declassified Archive of Red Coast Base';
+  const p2Trans = 'Late at night Radar Peak stood wrapped in bitter wind and dense fog as the duty engineer stared at the faint yet remarkably regular pulse train across the oscilloscope, cross-checking every frequency reading and azimuth coordinate with care.';
+  const p3Trans = 'After three exhaustive hours of cross-validation and spectral noise subtraction, the array finally confirmed that this was neither transient ionospheric interference nor a routine orbital reflection, but a directed interstellar transmission bearing a crisp self-decoding architecture that quietly crossed the silent dark between stars and forever redrew the horizon of human civilization before the final sentinel ENDTOKEN.';
+  const origParas = [p1Orig, p2Orig, p3Orig];
+  const transParas = [p1Trans, p2Trans, p3Trans];
+
+  const theme = { bg: '#f7f8fa', bg2: '#eef1f6', ink: '#141923', sub: '#5c6677', accent: '#2b6cb0', line: '#d8dee9', card: '#ffffff' };
+  const sampleVocab = [
+    { word: 'transient', phonetic: '/ˈtrænziənt/', meaning: 'adj. 短暂的', forms: ['transient'] },
+    { word: 'architecture', phonetic: '/ˈɑːkɪtektʃə/', meaning: 'n. 架构', forms: ['architecture'] },
+    { word: 'horizon', phonetic: '/həˈraɪzn/', meaning: 'n. 地平线', forms: ['horizon'] },
+  ];
+  const sampleNotes = [
+    { id: 'nt1', word: 'transient', wordKey: 'transient', pageIndex: 29, note: '短暂的干扰', color: 'amber' },
+    { id: 'nt2', word: 'horizon', wordKey: 'horizon', pageIndex: 29, note: '认知边界', color: 'blue' },
+  ];
+
+  // Realistic pixel width estimator that respects current ctx.font size (CJK ~1.0*fs, Latin ~0.56*fs)
+  function makeFontAwareSpy() {
+    const texts = [];
+    let nanSeen = false;
+    const chk = (...vals) => { for (const v of vals) if (typeof v === 'number' && !Number.isFinite(v)) nanSeen = true; };
+    const ctx = {
+      font: '20px sans-serif', fillStyle: '#000', strokeStyle: '#000',
+      lineWidth: 1, globalAlpha: 1, textAlign: 'left', textBaseline: 'top',
+      shadowColor: '', shadowBlur: 0, shadowOffsetX: 0, shadowOffsetY: 0,
+      save() {}, restore() {}, beginPath() {}, closePath() {},
+      moveTo(x, y) { chk(x, y); }, lineTo(x, y) { chk(x, y); },
+      quadraticCurveTo() {}, bezierCurveTo() {}, arc() {}, arcTo() {}, rect() {}, roundRect() {},
+      setLineDash() {}, translate() {}, scale() {}, rotate() {},
+      clip() {}, fill() {}, stroke() {}, fillRect(x, y, w, h) { chk(x, y, w, h); }, strokeRect() {}, clearRect() {},
+      measureText(str) {
+        const m = /(\d+(?:\.\d+)?)px/.exec(String(this.font || ''));
+        const fs = m ? Number(m[1]) : 20;
+        let w = 0;
+        for (const ch of String(str || '')) {
+          w += /[\u3000-\u9fff\uff00-\uffef]/.test(ch) ? fs * 1.0 : fs * 0.56;
+        }
+        return { width: w };
+      },
+      fillText(t, x, y) { chk(x, y); texts.push({ text: String(t || ''), x, y }); },
+      createLinearGradient() { return { addColorStop() {} }; },
+      createRadialGradient() { return { addColorStop() {} }; },
+      drawImage() {},
+    };
+    return { ctx, texts, hasNaN: () => nanSeen };
+  }
+
+  for (const [W, H] of [[3840, 2160], [1920, 1080]]) {
+    for (const [showVocabPanel, pos] of [[false, 'right'], [true, 'right'], [true, 'left'], [true, 'bottom']]) {
+      for (const withNotes of [false, true]) {
+        for (const order of ['original-top', 'target-top']) {
+          const spy = makeFontAwareSpy();
+          Render.draw(spy.ctx, {
+            page: 'novel', width: W, height: H, theme,
+            settings: {
+              fontScale: 1.3, bgPattern: 'none', overlayPos: { x: 0, y: 0 },
+              podcastPrefs: { bilingualOrder: order, showVocabPanel, vocabPanelPosition: pos },
+            },
+            novel: {
+              title: 'Three-Body Problem', chapterTitle: 'Ch 30', pageIndex: 29, totalPages: 120,
+              displayMode: 'bilingual', targetLang: 'en', bilingualOrder: order,
+              paragraphs: origParas, translatedParagraphs: transParas,
+              showVocabPanel, vocabPanelPosition: pos,
+              vocabLibraryLabel: '雅思', vocabFilterLabel: '正在记忆',
+              vocabMatches: sampleVocab,
+              pageNotes: withNotes ? sampleNotes : [],
+            },
+          });
+          const label = `${W}x${H} vocab=${showVocabPanel ? pos : 'off'} notes=${withNotes} order=${order}`;
+          assert.strictEqual(spy.hasNaN(), false, `${label}: NaN coordinate emitted`);
+          const joined = spy.texts.map(t => t.text).join('');
+          assert.ok(joined.includes('红岸基地档案解密'), `${label}: missing p1 original`);
+          assert.ok(joined.includes('改写了人类对宇宙的认知边界'), `${label}: p3 original clipped`);
+          assert.ok(joined.includes('Declassified'), `${label}: missing p1 translation`);
+          assert.ok(joined.includes('ENDTOKEN'), `${label}: p3 translation bottom line clipped!`);
+        }
+      }
+    }
+  }
+
+  // desktop-live-wallpaper.html: syntax, CSS vars, no slice(0,6) cap, fitNovelCard binary-search & auto-overflow fallback
+  const html = fs.readFileSync(path.join(__dirname, '..', 'desktop-live-wallpaper.html'), 'utf8');
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'desktop-live-wallpaper.html inline script missing');
+  new vm.Script(scriptMatch[1]);
+  assert.ok(html.includes('function fitNovelCard()'), 'fitNovelCard() must exist');
+  assert.ok(html.includes('--nov-main-fs') && html.includes('--nov-sub-fs') && html.includes('--nov-pad-y'), 'CSS variable typography must drive .novel-card');
+  assert.strictEqual(html.includes('paras.slice(0, 6)'), false, 'arbitrary paras.slice(0, 6) cap must be removed');
+
+  // Verify fitNovelCard() binary-search convergence and extreme overflowY='auto' fallback in VM
+  const props = new Map();
+  let extremeMode = false;
+  const mockCard = {
+    id: 'nov-card', hidden: false, innerHTML: '', textContent: '', offsetWidth: 800,
+    style: {
+      overflowY: 'hidden',
+      setProperty(k, v) { props.set(k, v); },
+    },
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    clientHeight: 500,
+    get scrollHeight() {
+      const fs = parseFloat(props.get('--nov-main-fs')) || 28;
+      if (extremeMode) return Math.round(fs * 90);
+      // Overflows at default ~33.8px (845 > 500), fits once scaled down to <= 20px!
+      return Math.round(fs * 25);
+    },
+  };
+  const els = new Map([['nov-card', mockCard]]);
+  function getEl(id) {
+    if (els.has(id)) return els.get(id);
+    const cls = new Set();
+    const el = {
+      id, hidden: false, innerHTML: '', textContent: '', offsetWidth: 100,
+      style: { setProperty() {}, width: '', display: '' },
+      classList: {
+        add(...cs) { cs.forEach(c => cls.add(c)); },
+        remove(...cs) { cs.forEach(c => cls.delete(c)); },
+        toggle(c, v) { if (v) cls.add(c); else cls.delete(c); },
+        contains: (c) => cls.has(c),
+      },
+      querySelectorAll: () => [], querySelector: () => null, addEventListener() {}, removeAttribute() {},
+    };
+    els.set(id, el);
+    return el;
+  }
+  const sb = {
+    console, Date, Math, JSON, Object, Array, Set, Map, String, Number, Boolean, RegExp, Promise,
+    URL, URLSearchParams, encodeURIComponent, decodeURIComponent, innerWidth: 1800, innerHeight: 1169,
+    setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
+    requestAnimationFrame: (fn) => fn(),
+    fetch: async () => ({ ok: false }),
+    EventSource: function () { this.addEventListener = () => {}; this.close = () => {}; },
+    addEventListener() {},
+    location: { search: '', origin: 'http://127.0.0.1:17321' },
+    document: {
+      documentElement: { style: { setProperty() {} } },
+      body: getEl('body'),
+      querySelector: (sel) => (sel && sel.startsWith('#') ? getEl(sel.slice(1)) : null),
+      querySelectorAll: () => [], addEventListener() {},
+    },
+    window: null,
+  };
+  sb.window = sb;
+  const instr = scriptMatch[1].replace(/\}\)\(\);\s*$/, 'window.__fitNovelCard = fitNovelCard; window.__state = state;\n})();');
+  vm.runInNewContext(instr, sb, { filename: 'desktop-live-wallpaper.html' });
+  sb.__state.fontScale = 1.3;
+  sb.__state.novelData = { displayMode: 'bilingual', translatedParagraphs: transParas };
+
+  // Dense page: binary search shrinks font so scrollHeight <= clientHeight with overflowY='hidden'
+  sb.__fitNovelCard();
+  assert.ok(mockCard.scrollHeight <= mockCard.clientHeight, `expected binary search to fit (${mockCard.scrollHeight} <= ${mockCard.clientHeight})`);
+  assert.strictEqual(mockCard.style.overflowY, 'hidden');
+  assert.ok(parseFloat(props.get('--nov-main-fs')) >= 18 && parseFloat(props.get('--nov-main-fs')) <= 20.1, `expected optimal fitted font size ~20px, got ${props.get('--nov-main-fs')}`);
+
+  // Extreme un-fittable page: falls back to overflowY='auto' instead of silently clipping
+  extremeMode = true;
+  sb.__fitNovelCard();
+  assert.strictEqual(mockCard.style.overflowY, 'auto', 'extreme overflowing page must fall back to overflow-y: auto');
+}
+
 (async () => {
   testVocabMatcher();
   testBasicWordFilterAndVocabMatcher();
@@ -2550,6 +2720,7 @@ async function testV279NovelVocabCaptureAndWordNotes() {
   await testApplePodcastsSeamlessTakeover();
   await testV277BilingualOrderNovelPagingAndPatrick();
   await testV279NovelVocabCaptureAndWordNotes();
+  testV2710NovelDenseBilingualAutoFit();
   console.log('✓ test_media_channels passed');
 })().catch((err) => {
   console.error(err);
