@@ -28,7 +28,8 @@ let child;
     throw new Error('isolated companion did not start');
   }
   async function request(url,body,headers={}){
-    const r=await fetch(base+url,body?{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)}:{headers});
+    const postHeaders={'Content-Type':'application/json',Origin:base,...headers};
+    const r=await fetch(base+url,body?{method:'POST',headers:postHeaders,body:JSON.stringify(body)}:{headers});
     return {status:r.status,data:await r.json().catch(()=>({}))};
   }
   await start();
