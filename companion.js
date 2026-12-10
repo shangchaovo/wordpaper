@@ -8521,7 +8521,14 @@ function readBody(req, resOrCb, cbOrMax, maybeMax) {
   const rejectTooLarge = () => {
     if (res && !res.headersSent) {
       res.writeHead(413, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Connection: 'close' });
-      res.end(JSON.stringify({ ok: false, error: '请求体过大' }), () => { try { req.destroy(); } catch {} });
+      res.end(JSON.stringify({ ok: false, error: '请求体过大' }), () => {
+        const sock = res.socket || req.socket;
+        if (sock && !sock.destroyed) {
+          try { sock.end(); } catch {}
+          const killer = setTimeout(() => { try { sock.destroy(); } catch {} }, 150);
+          if (killer.unref) killer.unref();
+        }
+      });
     } else {
       try { req.destroy(); } catch {}
     }
