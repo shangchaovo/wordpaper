@@ -490,7 +490,8 @@ with tempfile.TemporaryDirectory(prefix='wordpaper-motion-test-') as temp:
                             )
                             return settle_ms, px_list
 
-                        live_page.goto(cbase + '/desktop-live-wallpaper.html', wait_until='domcontentloaded')
+                        live_page.bring_to_front()
+                        live_page.goto(cbase + '/desktop-live-wallpaper.html', wait_until='load')
                         # Wait briefly for EventSource('/desktop-live-events') connection to open
                         live_page.wait_for_timeout(350)
 

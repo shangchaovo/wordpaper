@@ -189,10 +189,12 @@ async function json(base, url, options) {
           done({ status: Number(m[1]), headers: parsedHeaders, body: text.slice(sep + 4) });
           return true;
         };
+        let stopWriting = false;
         sock.on('data', (chunk) => {
           received.push(chunk);
           if (Buffer.concat(received).includes('\r\n\r\n')) {
-            // Wait briefly for trailing body bytes or EOF; server closes on 413.
+            stopWriting = true;
+            try { sock.end(); } catch {}
           }
         });
         sock.on('end', () => { if (!parseAndFinish()) fail(new Error('Incomplete HTTP response')); });
@@ -214,10 +216,10 @@ async function json(base, url, options) {
             try { return sock.write(buf); } catch { return false; }
           };
           safeWrite(headBuf);
-          const step = 64 * 1024;
+          const step = 32 * 1024;
           let off = 0;
           const pump = () => {
-            if (settled || sock.destroyed || !sock.writable) return;
+            if (settled || stopWriting || sock.destroyed || !sock.writable) return;
             if (off >= body.length) {
               if (chunked) safeWrite(Buffer.from('0\r\n\r\n', 'utf8'));
               try { sock.end(); } catch {}
@@ -231,7 +233,7 @@ async function json(base, url, options) {
             if (safeWrite(frame)) setImmediate(pump);
             else sock.once('drain', pump);
           };
-          pump();
+          setTimeout(pump, chunked ? 0 : 10);
         });
         return;
       }
