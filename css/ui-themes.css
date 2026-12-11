@@ -1,3 +1,4 @@
+@layer theme {
 /* WordPaper interface themes (Liquid & Dark Liquid).
  * Wallpaper color remains controlled by settings.theme; this file only skins
  * the application chrome. */
@@ -146,7 +147,7 @@
     radial-gradient(ellipse at 50% -15%, rgba(255,255,255,.72), transparent 42%);
   opacity: .68;
 }
-:root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .app { position: relative; z-index: 1; }
+:root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .app { position: relative; z-index: var(--z-base); }
 
 /* The toolbar itself is a scroll-edge wash; only its action group is glass. */
 :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .topbar {
@@ -601,7 +602,7 @@
 :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .modal-close:hover { color: #1d1d1f; border-color: rgba(255,255,255,.95); background: rgba(255,255,255,.92); transform: scale(1.04) rotate(90deg); }
 :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .memory-entry { min-height: 126px; padding: 14px; }
 :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .memory-card { width: min(680px, calc(100vw - 32px)); max-width: 680px; }
-:root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .memory-entry.due { border-color: rgba(123,123,123,.48); background: rgba(244,244,244,.92); }
+:root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .memory-entry.due { padding-bottom: 68px; border-color: rgba(123,123,123,.48); background: rgba(244,244,244,.92); }
 :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .memory-entry.due::before { background: #8e8e93; }
 :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .memory-entry.answered.remembered { border-color: rgba(100,100,100,.38); background: rgba(245,245,245,.94); }
 :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .memory-entry.answered.forgotten { border-color: rgba(123,123,123,.3); background: rgba(247,247,249,.94); }
@@ -1007,21 +1008,7 @@
     background: rgba(255,255,255,.97);
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) body::before,
-  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) :is(.card, .modal-card),
-  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]).liquid-materializing [data-liquid-optic],
-  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]).liquid-materializing [data-liquid-optic]::after { animation: none !important; }
-  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) [data-liquid-optic] {
-    --glass-tilt-x: 0deg !important;
-    --glass-tilt-y: 0deg !important;
-    --glass-scale: 1 !important;
-    --glass-lift: 0px !important;
-    transition-duration: .01ms !important;
-  }
-  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) [data-liquid-optic]::before,
-  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) [data-liquid-optic]::after { transition-duration: .01ms !important; }
-}
+
 @media (forced-colors: active) {
   .ui-theme-picker,
   .ui-theme-option,
@@ -1328,6 +1315,7 @@
 :root[data-ui-theme="darkliquid"] .memory-entry.answered.remembered { border-color: rgba(120,180,150,.4); background: rgba(30,52,44,.55); }
 :root[data-ui-theme="darkliquid"] .memory-entry.answered.forgotten { border-color: rgba(180,130,130,.36); background: rgba(58,36,38,.5); }
 :root[data-ui-theme="darkliquid"] .memory-entry.mastered { border-color: rgba(122,162,247,.34); background: rgba(36,48,76,.55); }
+:root[data-ui-theme="darkliquid"] .memory-empty { background: rgba(24,32,50,.48); border-color: rgba(140,165,220,.2); color: #9aa7c4; }
 :root[data-ui-theme="darkliquid"] .memory-search {
   background: rgba(16, 22, 36, .82);
   border-color: rgba(150, 175, 225, .24);
@@ -1583,7 +1571,7 @@
 
 /* The selection moves between real button bounds; without JS, the original buttons remain. */
 :root .ui-theme-picker { position: relative; isolation: isolate; }
-:root .ui-theme-picker > * { position: relative; z-index: 1; }
+:root .ui-theme-picker > * { position: relative; z-index: var(--z-base); }
 :root .ui-theme-picker.has-theme-pill::before {
   content: "";
   position: absolute;
@@ -1649,4 +1637,23 @@
   :root[data-ui-theme="darkliquid"] { --studio-edge: ButtonText; --studio-panel: Canvas; --studio-shadow: none; }
   :root .app .pet-dock .pet-dock-face { color: CanvasText; background: Canvas; border-color: CanvasText; }
   :root .ui-theme-picker.has-theme-pill::before { background: Canvas; border-color: Highlight; }
+}
+}
+
+@layer overrides {
+@media (prefers-reduced-motion: reduce) {
+  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) body::before,
+  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) :is(.card, .modal-card),
+  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]).liquid-materializing [data-liquid-optic],
+  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]).liquid-materializing [data-liquid-optic]::after { animation: none; }
+  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) [data-liquid-optic] {
+    --glass-tilt-x: 0deg;
+    --glass-tilt-y: 0deg;
+    --glass-scale: 1;
+    --glass-lift: 0px;
+    transition-duration: .01ms;
+  }
+  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) [data-liquid-optic]::before,
+  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) [data-liquid-optic]::after { transition-duration: .01ms; }
+}
 }

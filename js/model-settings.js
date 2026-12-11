@@ -131,7 +131,7 @@
     async function open() {
       if (busy) return;
       const current = ++generation;
-      if (!dialog.open) dialog.showModal();
+      if (window.ModalManager) window.ModalManager.open(dialog); else if (!dialog.open) dialog.showModal();
       if (discoveredSel) discoveredSel.hidden = true;
       say('正在读取当前账号…');
       loadLocalMagpieOptions(current);
@@ -327,7 +327,7 @@
     $('model-form').addEventListener('submit', event => { event.preventDefault(); run('PUT'); });
     $('model-test').addEventListener('click', () => run('POST', '/test'));
     $('model-remove').addEventListener('click', () => run('DELETE'));
-    $('btn-close-model').addEventListener('click', () => dialog.close());
+    $('btn-close-model').addEventListener('click', () => window.ModalManager ? window.ModalManager.close(dialog) : dialog.close());
     dialog.addEventListener('close', () => { key.value = ''; generation++; trigger.focus(); });
     function route() { if (location.hash === '#model') open(); }
     window.addEventListener('hashchange', route);
