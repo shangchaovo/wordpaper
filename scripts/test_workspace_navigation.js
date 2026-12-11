@@ -159,16 +159,14 @@ childProcess.execFile = function (command, args, ...rest) {
   }
 
   try {
-    const source = fs.readFileSync(path.join(ROOT, 'companion.js'), 'utf8');
-    const petFactory = source.slice(source.indexOf('function buildPetJXA('), source.indexOf('let petChild = null;'));
-    const petContext = {
-      PET_BTN: 36, PET_FRAME: 12, PET_FOOTER_H: 80, PET_RESIZE: 32,
-      MIN_PET_W: 200, MIN_PET_H: 200, MAX_PET: 1000,
-      CFG: { port: 18125, uiTheme: 'liquid' }, petWords: [],
-      petWordKey: word => word.word, petSkin: () => ({ dark: false }),
+    const jxaTemplates = require(path.join(ROOT, 'lib/companion/jxa-templates.js'));
+    const petMeta = {
+      btn: 36, frame: 12, footerH: 80, rsz: 32,
+      minW: 200, minH: 200, max: 1000,
+      port: 18125, count: 0, wordKeys: [], dark: false,
+      morphUrl: 'http://127.0.0.1:18125/pet-mode.php?mode=patrick',
     };
-    vm.runInNewContext(petFactory, petContext);
-    const petJXA = petContext.buildPetJXA(400, 600);
+    const petJXA = jxaTemplates.buildPetJXA(400, 600, petMeta, 'dissolve-pop');
     new vm.Script(petJXA);
     assert.match(petJXA, /\/menu\.php\?cmd=workspace-memory/);
     assert.match(petJXA, /postUrl\(memoryUrl\)/);
@@ -177,10 +175,7 @@ childProcess.execFile = function (command, args, ...rest) {
     assert.doesNotMatch(petJXA, /NSWorkspace/);
     passed('generated word-card memory button posts to native workspace navigation');
 
-    const menuFactory = source.slice(source.indexOf('function buildMenuBarJXA('), source.indexOf('let menuBarChild = null;'));
-    const menuContext = {};
-    vm.runInNewContext(menuFactory, menuContext);
-    const menuJXA = menuContext.buildMenuBarJXA(18125, 1234);
+    const menuJXA = jxaTemplates.buildMenuBarJXA(18125, 1234);
     new vm.Script(menuJXA);
     assert.match(menuJXA, /var allowed = .*'workspace-memory','workspace-home'/);
     const menuHTML = fs.readFileSync(path.join(ROOT, 'assets/pet-voices.html'), 'utf8');

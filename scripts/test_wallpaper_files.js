@@ -123,7 +123,7 @@ assert.equal(wallpaper.isLegacyWallpaperUrl('file:///Users/x/Library/Application
 assert.equal(wallpaper.isWallpaperExtensionCachePath(SONOMA), false);
 assert.equal(wallpaper.isWallpaperExtensionCachePath(CACHE), true);
 
-const companion = fs.readFileSync(path.join(__dirname, '..', 'companion.js'), 'utf8');
+const companion = fs.readFileSync(path.join(__dirname, '..', 'companion.js'), 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, '..', 'lib', 'companion', 'jxa-desktop.js'), 'utf8');
 assert.ok(companion.includes('function freshWallpaperFile'));
 assert.ok(companion.includes('resolveWallpaperPublish'));
 assert.ok(companion.includes('refusing to import a wallpaper cache file'));
