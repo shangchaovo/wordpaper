@@ -44,7 +44,7 @@
       if (dialog.open) return;
       const current = ++generation;
       saved = null; busy = true; form.reset(); key.value = ''; $('speech-current').textContent = ''; update();
-      dialog.showModal(); message('正在读取语音设置…');
+      if (window.ModalManager) window.ModalManager.open(dialog); else dialog.showModal(); message('正在读取语音设置…');
       try { const data = await request('GET'); if (current === generation) { render(data); message(''); } }
       catch (err) { if (current === generation) message(err.message, true); }
       finally { if (current === generation) { busy = false; update(); } }
@@ -79,7 +79,7 @@
     form.addEventListener('submit', event => { event.preventDefault(); submit('PUT'); });
     $('speech-preview').addEventListener('click', () => submit('POST', true));
     $('speech-remove').addEventListener('click', () => submit('DELETE'));
-    $('speech-close').addEventListener('click', () => dialog.close());
+    $('speech-close').addEventListener('click', () => window.ModalManager ? window.ModalManager.close(dialog) : dialog.close());
     dialog.addEventListener('close', () => { generation++; key.value = ''; stopAudio(); });
   }
 })();

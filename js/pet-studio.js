@@ -256,8 +256,13 @@
     $$('#pet-studio-tabs .channel-tab').forEach(b => {
       b.addEventListener('click', () => setTab(b.dataset.petTab));
     });
-    $('#btn-close-pet-studio')?.addEventListener('click', () => { $('#pet-studio-modal').hidden = true; });
-    $('#pet-studio-modal')?.addEventListener('click', e => { if (e.target.id === 'pet-studio-modal') e.target.hidden = true; });
+    const closePetStudio = () => {
+      const m = $('#pet-studio-modal');
+      if (window.ModalManager) window.ModalManager.close(m);
+      else if (m) m.hidden = true;
+    };
+    $('#btn-close-pet-studio')?.addEventListener('click', closePetStudio);
+    if (window.ModalManager) window.ModalManager.register('#pet-studio-modal');
 
     // Custom image upload preview
     $('#file-pet-image')?.addEventListener('change', async (e) => {
@@ -386,7 +391,8 @@
   async function open() {
     const modal = $('#pet-studio-modal');
     if (!modal) return;
-    modal.hidden = false;
+    if (window.ModalManager) window.ModalManager.open(modal);
+    else modal.hidden = false;
     setTab(activeTab);
     try {
       await loadStudio();

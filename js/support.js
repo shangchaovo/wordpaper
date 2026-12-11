@@ -16,9 +16,15 @@
     toast._t = setTimeout(() => toast.classList.remove('show'), 2400);
   }
 
+  const wallpaperDock = document.getElementById('topbar-wallpaper-actions');
+  const petDock = document.getElementById('pet-dock');
+
   function setSupportVisible(visible) {
     workspace.hidden = visible;
     support.hidden = !visible;
+    document.body.classList.toggle('support-view-open', visible);
+    if (wallpaperDock) wallpaperDock.hidden = visible;
+    if (petDock && !workspace.contains(petDock)) petDock.hidden = visible;
     open.classList.toggle('on', visible);
     open.setAttribute('aria-pressed', visible ? 'true' : 'false');
     open.innerHTML = visible ? '<svg class="ic duotone" aria-hidden="true"><use href="#u-heart"/></svg><span>正在支持与反馈</span>' : '<svg class="ic duotone" aria-hidden="true"><use href="#u-heart"/></svg>';
@@ -28,7 +34,9 @@
   open.addEventListener('click', () => setSupportVisible(true));
   close.addEventListener('click', () => setSupportVisible(false));
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !support.hidden) setSupportVisible(false);
+    if (event.key === 'Escape' && !support.hidden && !(window.ModalManager && window.ModalManager.top())) {
+      setSupportVisible(false);
+    }
   });
 
   document.querySelectorAll('[data-copy]').forEach(button => {

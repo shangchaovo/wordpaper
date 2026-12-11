@@ -1,3 +1,4 @@
+@layer theme {
 /* WordPaper interface themes (Liquid & Dark Liquid).
  * Wallpaper color remains controlled by settings.theme; this file only skins
  * the application chrome. */
@@ -146,7 +147,7 @@
     radial-gradient(ellipse at 50% -15%, rgba(255,255,255,.72), transparent 42%);
   opacity: .68;
 }
-:root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .app { position: relative; z-index: 1; }
+:root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .app { position: relative; z-index: var(--z-base); }
 
 /* The toolbar itself is a scroll-edge wash; only its action group is glass. */
 :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .topbar {
@@ -1007,21 +1008,7 @@
     background: rgba(255,255,255,.97);
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) body::before,
-  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) :is(.card, .modal-card),
-  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]).liquid-materializing [data-liquid-optic],
-  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]).liquid-materializing [data-liquid-optic]::after { animation: none !important; }
-  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) [data-liquid-optic] {
-    --glass-tilt-x: 0deg !important;
-    --glass-tilt-y: 0deg !important;
-    --glass-scale: 1 !important;
-    --glass-lift: 0px !important;
-    transition-duration: .01ms !important;
-  }
-  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) [data-liquid-optic]::before,
-  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) [data-liquid-optic]::after { transition-duration: .01ms !important; }
-}
+
 @media (forced-colors: active) {
   .ui-theme-picker,
   .ui-theme-option,
@@ -1583,7 +1570,7 @@
 
 /* The selection moves between real button bounds; without JS, the original buttons remain. */
 :root .ui-theme-picker { position: relative; isolation: isolate; }
-:root .ui-theme-picker > * { position: relative; z-index: 1; }
+:root .ui-theme-picker > * { position: relative; z-index: var(--z-base); }
 :root .ui-theme-picker.has-theme-pill::before {
   content: "";
   position: absolute;
@@ -1649,4 +1636,23 @@
   :root[data-ui-theme="darkliquid"] { --studio-edge: ButtonText; --studio-panel: Canvas; --studio-shadow: none; }
   :root .app .pet-dock .pet-dock-face { color: CanvasText; background: Canvas; border-color: CanvasText; }
   :root .ui-theme-picker.has-theme-pill::before { background: Canvas; border-color: Highlight; }
+}
+}
+
+@layer overrides {
+@media (prefers-reduced-motion: reduce) {
+  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) body::before,
+  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) :is(.card, .modal-card),
+  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]).liquid-materializing [data-liquid-optic],
+  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]).liquid-materializing [data-liquid-optic]::after { animation: none; }
+  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) [data-liquid-optic] {
+    --glass-tilt-x: 0deg;
+    --glass-tilt-y: 0deg;
+    --glass-scale: 1;
+    --glass-lift: 0px;
+    transition-duration: .01ms;
+  }
+  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) [data-liquid-optic]::before,
+  :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) [data-liquid-optic]::after { transition-duration: .01ms; }
+}
 }
