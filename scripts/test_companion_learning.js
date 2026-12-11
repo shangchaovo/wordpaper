@@ -4,6 +4,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const http = require('http');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -165,43 +166,83 @@ async function json(base, url, options) {
   function rawReq(portNum, { method = 'GET', path: reqPath = '/status.json', headers = {}, body = null, chunked = false }) {
     return new Promise((resolve, reject) => {
       let settled = false;
-      let gotRes = false;
       const done = (val) => { if (!settled) { settled = true; resolve(val); } };
       const fail = (err) => { if (!settled) { settled = true; reject(err); } };
+      // Use a raw TCP socket when sending a request body so an immediate 413 + close
+      // from the server can never race with Node's http.ClientRequest write EPIPE on Linux.
+      if (body) {
+        const sock = net.connect({ host: '127.0.0.1', port: portNum });
+        const received = [];
+        const parseAndFinish = () => {
+          if (settled) return;
+          const text = Buffer.concat(received).toString('utf8');
+          const sep = text.indexOf('\r\n\r\n');
+          if (sep === -1) return false;
+          const headLines = text.slice(0, sep).split('\r\n');
+          const m = /^HTTP\/\d\.\d\s+(\d{3})/.exec(headLines[0] || '');
+          if (!m) return false;
+          const parsedHeaders = {};
+          for (let i = 1; i < headLines.length; i++) {
+            const idx = headLines[i].indexOf(':');
+            if (idx > 0) parsedHeaders[headLines[i].slice(0, idx).trim().toLowerCase()] = headLines[i].slice(idx + 1).trim();
+          }
+          done({ status: Number(m[1]), headers: parsedHeaders, body: text.slice(sep + 4) });
+          return true;
+        };
+        sock.on('data', (chunk) => {
+          received.push(chunk);
+          if (Buffer.concat(received).includes('\r\n\r\n')) {
+            // Wait briefly for trailing body bytes or EOF; server closes on 413.
+          }
+        });
+        sock.on('end', () => { if (!parseAndFinish()) fail(new Error('Incomplete HTTP response')); });
+        sock.on('close', () => { if (!parseAndFinish()) fail(new Error('Socket closed before HTTP response')); });
+        sock.on('error', (err) => {
+          if (err && (err.code === 'EPIPE' || err.code === 'ECONNRESET')) {
+            if (!parseAndFinish()) setTimeout(() => { if (!parseAndFinish()) fail(err); }, 100);
+            return;
+          }
+          fail(err);
+        });
+        sock.on('connect', () => {
+          const hdrLines = [`${method} ${reqPath} HTTP/1.1`];
+          for (const [k, v] of Object.entries(headers)) hdrLines.push(`${k}: ${v}`);
+          if (!Object.keys(headers).some(k => k.toLowerCase() === 'connection')) hdrLines.push('Connection: close');
+          const headBuf = Buffer.from(hdrLines.join('\r\n') + '\r\n\r\n', 'utf8');
+          const safeWrite = (buf) => {
+            if (settled || sock.destroyed || !sock.writable) return false;
+            try { return sock.write(buf); } catch { return false; }
+          };
+          safeWrite(headBuf);
+          const step = 64 * 1024;
+          let off = 0;
+          const pump = () => {
+            if (settled || sock.destroyed || !sock.writable) return;
+            if (off >= body.length) {
+              if (chunked) safeWrite(Buffer.from('0\r\n\r\n', 'utf8'));
+              try { sock.end(); } catch {}
+              return;
+            }
+            const slice = body.subarray(off, off + step);
+            off += step;
+            const frame = chunked
+              ? Buffer.concat([Buffer.from(slice.length.toString(16) + '\r\n', 'utf8'), slice, Buffer.from('\r\n', 'utf8')])
+              : slice;
+            if (safeWrite(frame)) setImmediate(pump);
+            else sock.once('drain', pump);
+          };
+          pump();
+        });
+        return;
+      }
       const req = http.request({ host: '127.0.0.1', port: portNum, method, path: reqPath, headers }, res => {
-        gotRes = true;
         const chunks = [];
         res.on('data', c => chunks.push(c));
         res.on('end', () => done({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
         res.on('close', () => done({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
       });
-      req.on('error', err => {
-        if (gotRes || (body && (err.code === 'ECONNRESET' || err.code === 'EPIPE'))) {
-          setTimeout(() => { if (!settled) fail(err); }, 300);
-          return;
-        }
-        fail(err);
-      });
-      if (chunked && body) {
-        const step = 256 * 1024;
-        let off = 0;
-        const pump = () => {
-          if (settled || gotRes || req.destroyed) return;
-          if (off >= body.length) { try { req.end(); } catch {} return; }
-          const slice = body.subarray(off, off + step);
-          off += step;
-          try {
-            if (req.write(slice)) setImmediate(pump);
-            else req.once('drain', pump);
-          } catch {}
-        };
-        pump();
-      } else {
-        if (body) {
-          try { req.write(body); } catch {}
-        }
-        try { req.end(); } catch {}
-      }
+      req.on('error', fail);
+      req.end();
     });
   }
 

@@ -516,12 +516,17 @@ async function testTwoSatellitesAndHttpPerf() {
 /* ---------------- 5. Companion Adaptive Patrick JXA Loop & HTTP Gzip/ETag ---------------- */
 async function testCompanionAdaptiveLoopAndCompression() {
   const src = fs.readFileSync(path.join(ROOT, 'companion.js'), 'utf8');
-  assert.ok(src.includes('MAIN_BASE_SEC'), 'companion.js must define adaptive MAIN_BASE_SEC');
-  assert.ok(src.includes('wakeMainLoop'), 'companion.js must define wakeMainLoop');
-  assert.ok(src.includes('syncGripDisplay'), 'companion.js must define dirty-checked syncGripDisplay');
-  assert.ok(src.includes('sendCompressed'), 'companion.js must define sendCompressed gzip helper');
-  assert.ok(src.includes('distantFuture'), 'companion.js poll timers must park at NSDate.distantFuture when idle');
+  const jxaPetSrc = fs.readFileSync(path.join(ROOT, 'lib/companion/jxa-pet.js'), 'utf8');
+  const secHttpSrc = fs.readFileSync(path.join(ROOT, 'lib/companion/security-http.js'), 'utf8');
+  const combined = src + '\n' + jxaPetSrc + '\n' + secHttpSrc;
+  assert.ok(combined.includes('MAIN_BASE_SEC'), 'companion/jxa-pet must define adaptive MAIN_BASE_SEC');
+  assert.ok(combined.includes('wakeMainLoop'), 'companion/jxa-pet must define wakeMainLoop');
+  assert.ok(combined.includes('syncGripDisplay'), 'companion/jxa-pet must define dirty-checked syncGripDisplay');
+  assert.ok(combined.includes('sendCompressed'), 'companion/security-http must define sendCompressed gzip helper');
+  assert.ok(combined.includes('distantFuture'), 'companion/jxa-pet poll timers must park at NSDate.distantFuture when idle');
   new vm.Script(src, { filename: 'companion.js' });
+  new vm.Script(jxaPetSrc, { filename: 'lib/companion/jxa-pet.js' });
+  new vm.Script(secHttpSrc, { filename: 'lib/companion/security-http.js' });
 
   // Live companion HTTP gzip + ETag/304 check
   const compPort = await freePort();
