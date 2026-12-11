@@ -1547,22 +1547,38 @@
   let applePlayingFirstSeen = null; // { trackId, since }
   let lastAutoTakeoverKey = '';
 
-  const SILENT_WAV_URI = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+  const SILENT_WAV_B64 = 'UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+  let silentWavBlobUrl = '';
+  function getSilentWavBlobUrl() {
+    if (silentWavBlobUrl) return silentWavBlobUrl;
+    if (typeof atob !== 'function' || typeof Blob !== 'function' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return '';
+    try {
+      const raw = atob(SILENT_WAV_B64);
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      silentWavBlobUrl = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+      return silentWavBlobUrl;
+    } catch {
+      return '';
+    }
+  }
   function primePodcastAudioUnlock() {
     if (S.podcastAudioUnlocked) return;
     const audio = $('#podcast-audio');
     if (!audio) return;
     if (!audio.paused) { S.podcastAudioUnlocked = true; return; }
     if (audio.getAttribute('src')) return;
+    const silentUrl = getSilentWavBlobUrl();
+    if (!silentUrl) return;
     try {
       audio.muted = true;
-      audio.setAttribute('src', SILENT_WAV_URI);
+      audio.setAttribute('src', silentUrl);
       const p = audio.play();
       const finish = (ok) => {
         if (ok) S.podcastAudioUnlocked = true;
         try { audio.pause(); } catch {}
         audio.muted = false;
-        if (audio.getAttribute('src') === SILENT_WAV_URI) audio.removeAttribute('src');
+        if (audio.getAttribute('src') === silentUrl) audio.removeAttribute('src');
       };
       if (p && typeof p.then === 'function') p.then(() => finish(true), () => finish(false));
       else finish(true);

@@ -653,8 +653,7 @@ def main():
             page.wait_for_timeout(300)
 
             cdn_noise = [e for e in errors if "cdn.jsdelivr.net" in e]
-            # Note: data:audio/wav CSP mismatch in media-channels SILENT_WAV_URI vs server.js media-src is pre-existing from Wave 1
-            real_errors = [e for e in errors if "cdn.jsdelivr.net" not in e and "data:audio/wav;base64," not in e]
+            real_errors = [e for e in errors if "cdn.jsdelivr.net" not in e]
             check("无 pageerror / console.error(可选 CDN 失败不计)", len(real_errors) == 0)
             browser.close()
     finally:
