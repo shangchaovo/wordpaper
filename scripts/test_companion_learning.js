@@ -397,7 +397,9 @@ async function json(base, url, options) {
     assert.ok(compSrc.includes('wordsFileCache'), 'companion.js must cache loaded word files');
     assert.ok(compSrc.includes('_sharedSrsDb'), 'companion.js must reuse shared SRS SQLite connection');
     assert.ok(compSrc.includes('getCachedSrsIndex'), 'companion.js must cache SRS index');
-    const liveHtml = fs.readFileSync(path.join(__dirname, '..', 'desktop-live-wallpaper.html'), 'utf8');
+    const liveJsPath = path.join(__dirname, '..', 'js', 'desktop-live-wallpaper.js');
+    const liveHtml = fs.readFileSync(path.join(__dirname, '..', 'desktop-live-wallpaper.html'), 'utf8')
+      + (fs.existsSync(liveJsPath) ? '\n' + fs.readFileSync(liveJsPath, 'utf8') : '');
     assert.ok(liveHtml.includes('bgver='), 'desktop-live-wallpaper.html must pass bgver param');
     assert.ok(liveHtml.includes('60000') && liveHtml.includes('12000'), 'desktop-live-wallpaper.html must adapt fallback poll interval for SSE');
 

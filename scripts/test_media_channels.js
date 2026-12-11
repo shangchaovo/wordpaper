@@ -4,6 +4,23 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+
+const MEDIA_JS_FILES = ['js/media-core.js', 'js/media-novel.js', 'js/media-podcast.js', 'js/media-channels.js'];
+function loadMediaChannelsInVm(vmMod, sandbox) {
+  for (const rel of MEDIA_JS_FILES) {
+    const code = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+    vmMod.runInNewContext(code, sandbox, { filename: rel });
+  }
+}
+function readAllMediaChannelsSource() {
+  return MEDIA_JS_FILES.map(rel => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8')).join('\n');
+}
+function readDesktopLiveWallpaperAssets() {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'desktop-live-wallpaper.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'css', 'desktop-live-wallpaper.css'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'js', 'desktop-live-wallpaper.js'), 'utf8');
+  return { html, css, js };
+}
 const vocabMatcher = require('../lib/media/vocab-matcher');
 const novelStoreMod = require('../lib/media/novel-store');
 const podcastStoreMod = require('../lib/media/podcast-store');
@@ -966,7 +983,7 @@ async function testPodcastAdHttpRoutesAndBackfill() {
 
 function testMediaChannelsVocabFilter() {
   const vm = require('vm');
-  const code = fs.readFileSync(path.join(__dirname, '..', 'js', 'media-channels.js'), 'utf8');
+
   const mockDoc = {
     querySelector: () => null,
     querySelectorAll: () => [],
@@ -1010,7 +1027,7 @@ function testMediaChannelsVocabFilter() {
       },
     } : { words: {} }),
   };
-  vm.runInNewContext(code, sandbox, { filename: 'js/media-channels.js' });
+  loadMediaChannelsInVm(vm, sandbox);
   assert.ok(sandbox.window.MediaChannels && typeof sandbox.window.MediaChannels.filterVocabMatches === 'function', 'MediaChannels.filterVocabMatches must be exported');
 
   const vocabMatch = {
@@ -1306,11 +1323,12 @@ async function testCompanionAndLiveWallpaperIntegration() {
   }
 
   // 2. Verify desktop-live-wallpaper.html DOM layout states + v2.7.4 dual-buffered .canvas-frame intactness
-  const html = fs.readFileSync(path.join(__dirname, '..', 'desktop-live-wallpaper.html'), 'utf8');
+  const { html, css: liveCss, js: liveJs } = readDesktopLiveWallpaperAssets();
+  assert.ok(html.includes('css/desktop-live-wallpaper.css?v='), 'desktop-live-wallpaper.html must link external CSS');
+  assert.ok(html.includes('js/desktop-live-wallpaper.js?v='), 'desktop-live-wallpaper.html must link external JS');
   assert.ok(html.includes('id="canvas-frame-a"') && html.includes('id="canvas-frame-b"'), 'v2.7.4 dual-buffered .canvas-frame DOM must remain intact');
-  assert.ok(html.includes('.vocab-panel[hidden]') && html.includes('pos-right') && html.includes('pos-left') && html.includes('pos-bottom'), 'vocab position CSS classes must be present');
-  const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(html);
-  assert.ok(scriptMatch, 'desktop-live-wallpaper.html inline script must exist');
+  assert.ok(liveCss.includes('.vocab-panel[hidden]') && liveCss.includes('pos-right') && liveCss.includes('pos-left') && liveCss.includes('pos-bottom'), 'vocab position CSS classes must be present');
+  const scriptMatch = [null, liveJs];
 
   const els = new Map();
   function makeEl(id) {
@@ -1471,7 +1489,7 @@ async function testV277BilingualOrderNovelPagingAndPatrick() {
 
   // ---- 2. MediaChannels.resolveCueDisplay & Render.draw bilingualOrder (novel + podcast) ----
   {
-    const mcCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'media-channels.js'), 'utf8');
+
     const mcBox = {
       console, setTimeout, clearTimeout, setInterval, clearInterval, URL,
       Date, Math, JSON, Object, Array, Set, Map, String, Number, Boolean, RegExp, Promise,
@@ -1480,7 +1498,7 @@ async function testV277BilingualOrderNovelPagingAndPatrick() {
     };
     mcBox.window = mcBox;
     mcBox.window.Store = { getSettings: () => ({ library: 'ielts', podcastPrefs: { bilingualOrder: 'original-top' } }), getKnownWords: () => new Set() };
-    vm.runInNewContext(mcCode, mcBox, { filename: 'js/media-channels.js' });
+    loadMediaChannelsInVm(vm, mcBox);
     const resolveCueDisplay = mcBox.window.MediaChannels.resolveCueDisplay;
     assert.strictEqual(typeof resolveCueDisplay, 'function');
 
@@ -1890,9 +1908,8 @@ async function testV277BilingualOrderNovelPagingAndPatrick() {
 
   // ---- 5. desktop-live-wallpaper.html VM: bottom-line karaoke, novel target-top, translate pills & P0 SSE cver stale-canvas drop ----
   {
-    const html = fs.readFileSync(path.join(__dirname, '..', 'desktop-live-wallpaper.html'), 'utf8');
-    const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-    assert.ok(scriptMatch);
+    const { js: liveJs } = readDesktopLiveWallpaperAssets();
+    const scriptMatch = [null, liveJs];
     const els = new Map();
     function makeEl(id) {
       const classes = new Set();
@@ -2427,9 +2444,8 @@ async function testV279NovelVocabCaptureAndWordNotes() {
 
     // ---- 5. desktop-live-wallpaper.html VM: #nov-main-grid pos-right/left/bottom/no-vocab, filter tag, .note-hl & #nov-page-notes ----
     {
-      const html = fs.readFileSync(path.join(__dirname, '..', 'desktop-live-wallpaper.html'), 'utf8');
-      const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-      assert.ok(scriptMatch);
+      const { js: liveJs } = readDesktopLiveWallpaperAssets();
+      const scriptMatch = [null, liveJs];
       new vm.Script(scriptMatch[1]);
       const els = new Map();
       function makeEl(id) {
@@ -2627,13 +2643,12 @@ function testV2710NovelDenseBilingualAutoFit() {
   }
 
   // desktop-live-wallpaper.html: syntax, CSS vars, no slice(0,6) cap, fitNovelCard binary-search & auto-overflow fallback
-  const html = fs.readFileSync(path.join(__dirname, '..', 'desktop-live-wallpaper.html'), 'utf8');
-  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-  assert.ok(scriptMatch, 'desktop-live-wallpaper.html inline script missing');
+  const { css: liveCss, js: liveJs } = readDesktopLiveWallpaperAssets();
+  const scriptMatch = [null, liveJs];
   new vm.Script(scriptMatch[1]);
-  assert.ok(html.includes('function fitNovelCard()'), 'fitNovelCard() must exist');
-  assert.ok(html.includes('--nov-main-fs') && html.includes('--nov-sub-fs') && html.includes('--nov-pad-y'), 'CSS variable typography must drive .novel-card');
-  assert.strictEqual(html.includes('paras.slice(0, 6)'), false, 'arbitrary paras.slice(0, 6) cap must be removed');
+  assert.ok(liveJs.includes('function fitNovelCard()'), 'fitNovelCard() must exist');
+  assert.ok(liveCss.includes('--nov-main-fs') && liveCss.includes('--nov-sub-fs') && liveCss.includes('--nov-pad-y'), 'CSS variable typography must drive .novel-card');
+  assert.strictEqual(liveJs.includes('paras.slice(0, 6)'), false, 'arbitrary paras.slice(0, 6) cap must be removed');
 
   // Verify fitNovelCard() binary-search convergence and extreme overflowY='auto' fallback in VM
   const props = new Map();
@@ -2948,9 +2963,9 @@ async function testMediaSecurityAndCacheRegressions() {
     assert.strictEqual(pStore.remove(okPod.id), true);
     assert.strictEqual(pStore.list().some(x => x.id === okPod.id), false, 'remove() must invalidate list() cache');
 
-    // 6. Frontend js/media-channels.js checks: pollAppleNow skips when non-podcast OR hidden, pet-subtitle.php uses csrfHeaders(true)
-    const mcSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'media-channels.js'), 'utf8');
-    assert.ok(mcSrc.includes("if (activeChannel !== 'podcast' || document.hidden"), 'pollAppleNow must skip when non-podcast OR hidden');
+    // 6. Frontend js/media-*.js checks: pollAppleNow skips when non-podcast OR hidden, pet-subtitle.php uses csrfHeaders(true)
+    const mcSrc = readAllMediaChannelsSource();
+    assert.ok(mcSrc.includes("S.activeChannel !== 'podcast' || document.hidden"), 'pollAppleNow must skip when non-podcast OR hidden');
     assert.ok(!/fetch\('pet-subtitle\.php',\s*\{\s*method:\s*'POST',\s*headers:\s*\{\s*'Content-Type'/.test(mcSrc), 'pet-subtitle.php must use csrfHeaders(true)');
   } finally {
     podcastStoreMod.setAppleRuntimeHandlersForTest({});
@@ -3040,10 +3055,16 @@ async function testWave2MediaPerfAndEmojiRegressions() {
     assert.ok(stats.pinned <= 32, `pinnedAudioMap must be capped <= 32, got ${stats.pinned}`);
     assert.ok(stats.adIntervals <= 32, `adIntervalCache must be capped <= 32, got ${stats.adIntervals}`);
 
-    // 4. Frontend js/media-channels.js: zero Emojis, icon preservation, delegated podcast cues
-    const mcSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'media-channels.js'), 'utf8');
+    // 4. Frontend js/media-*.js: 4-way classic IIFE split, zero Emojis, icon preservation, delegated podcast cues
+    const mcSrc = readAllMediaChannelsSource();
+    const orchLines = fs.readFileSync(path.join(__dirname, '..', 'js', 'media-channels.js'), 'utf8').split(/\r?\n/).length;
+    assert.ok(orchLines < 500, `js/media-channels.js orchestrator must be < 500 lines, got ${orchLines}`);
+    for (const rel of MEDIA_JS_FILES) {
+      const partSrc = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+      assert.strictEqual(/^\s*(?:import|export)\s/m.test(partSrc), false, `${rel} must remain classic IIFE (zero ESM)`);
+    }
     const emojiRe = /[\u{1F300}-\u{1FAFF}\u2600-\u2712\u2714-\u27BF\u23E9-\u23FA\u2B50\u2B55\u231A-\u231B\uFE0F]/u;
-    assert.strictEqual(emojiRe.test(mcSrc), false, 'js/media-channels.js must contain zero runtime Emojis');
+    assert.strictEqual(emojiRe.test(mcSrc), false, 'js/media-*.js must contain zero runtime Emojis');
     assert.ok(mcSrc.includes('function setButtonLabel('), 'setButtonLabel helper must exist to preserve icon buttons');
     assert.ok(mcSrc.includes("setButtonLabel(btn, '暂停预翻译')"), 'pretranslate pause must preserve icon via setButtonLabel');
     assert.ok(mcSrc.includes("setButtonLabel(btn, '退出实时桌面态')"), 'live desktop toggle must preserve icon via setButtonLabel');
@@ -3051,10 +3072,14 @@ async function testWave2MediaPerfAndEmojiRegressions() {
     assert.ok(mcSrc.includes('function bindPodcastCueListDelegation('), 'podcast cue list must use container event delegation');
     assert.ok(mcSrc.includes('document.createDocumentFragment()'), 'renderPodcastDeck must batch append via DocumentFragment');
     assert.ok(mcSrc.includes("el.style.contentVisibility = 'auto'"), 'podcast cues must enable content-visibility: auto');
-    const karaFn = mcSrc.slice(mcSrc.indexOf('function renderKaraokeParagraph('), mcSrc.indexOf('function findWordIndex('));
+    const podSrc = fs.readFileSync(path.join(__dirname, '..', 'js', 'media-podcast.js'), 'utf8');
+    const karaFn = podSrc.slice(podSrc.indexOf('function renderKaraokeParagraph('), podSrc.indexOf('function findWordIndex('));
     assert.strictEqual(karaFn.includes('addEventListener'), false, 'renderKaraokeParagraph must not bind per-word listeners');
-    const hiFn = mcSrc.slice(mcSrc.indexOf('function highlightActiveCue('), mcSrc.indexOf('function buildLiveVocabPayload('));
+    const hiFn = podSrc.slice(podSrc.indexOf('function highlightActiveCue('), podSrc.indexOf('function updateLiveDesktopButtonUI('));
     assert.strictEqual(hiFn.includes("$$('.podcast-cue.active'"), false, 'highlightActiveCue must reuse cached activeCueEl');
+    const { html: dlwHtml } = readDesktopLiveWallpaperAssets();
+    assert.strictEqual(/<style>[\s\S]*<\/style>/.test(dlwHtml), false, 'desktop-live-wallpaper.html must externalize <style>');
+    assert.strictEqual(/<script>[\s\S]*<\/script>/.test(dlwHtml), false, 'desktop-live-wallpaper.html must externalize <script>');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
