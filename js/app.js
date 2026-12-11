@@ -80,39 +80,15 @@
 
   /* 弹窗统一走这里关闭：先播一小段落回动画再 hidden，避免"啪一下消失"。
      动画结束时机用 animationend + 兜底定时器，双保险都不会卡住 hidden。 */
-  const modalFocusReturn = new WeakMap();
-  function rememberModalTrigger(el) {
+  function openModal(el, opts) {
     if (!el) return;
-    const active = document.activeElement;
-    if (active && active !== document.body && !el.contains(active)) {
-      modalFocusReturn.set(el, active);
-    }
-  }
-  function restoreModalFocus(el) {
-    const prev = el && modalFocusReturn.get(el);
-    if (prev && prev.isConnected && typeof prev.focus === 'function') {
-      try { prev.focus({ preventScroll: true }); } catch {}
-    }
-    if (el) modalFocusReturn.delete(el);
+    if (window.ModalManager) window.ModalManager.open(el, opts);
+    else el.hidden = false;
   }
   function closeModal(el) {
     if (!el || el.hidden) return;
-    if (el.classList.contains('modal-closing')) return;
-    const card = el.querySelector('.modal-card');
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      el.classList.remove('modal-closing');
-      el.hidden = true;
-      restoreModalFocus(el);
-    };
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const duration = reduced || !card || !el.getAnimations ? 0 : 200;
-    if (!duration) { finish(); return; }
-    el.classList.add('modal-closing');
-    const timer = setTimeout(finish, duration + 40);
-    if (card) card.addEventListener('animationend', () => { clearTimeout(timer); finish(); }, { once: true });
+    if (window.ModalManager) { window.ModalManager.close(el); return; }
+    el.hidden = true;
   }
 
   function loadSettings() {
@@ -567,42 +543,79 @@
 
     // （位置布局预设已移除，拖拽即可）
 
-    const refreshTop = $('#btn-refresh'); if (refreshTop) refreshTop.addEventListener('click', async () => {
-      if (window.MediaChannels && window.MediaChannels.getActiveChannel() === 'novel') {
+    const refreshButtons = [$('#btn-refresh'), $('#btn-refresh2')].filter(Boolean);
+    function getActiveChannelName(explicitChannel) {
+      return explicitChannel
+        || (window.MediaChannels && typeof window.MediaChannels.getActiveChannel === 'function' && window.MediaChannels.getActiveChannel())
+        || document.querySelector('#content-channel-tabs .channel-tab.on')?.dataset?.channel
+        || 'words';
+    }
+    function syncChannelTopbarActions(explicitChannel) {
+      if (!refreshButtons.length) return;
+      const ch = getActiveChannelName(explicitChannel);
+      const isPodcast = ch === 'podcast';
+      const isNovel = ch === 'novel';
+      const title = isPodcast
+        ? '播客频道请在左侧切换单集或字幕'
+        : (isNovel ? '翻到小说下一页' : '换一组新单词');
+      refreshButtons.forEach(btn => {
+        btn.disabled = isPodcast;
+        btn.dataset.channelMode = ch;
+        btn.setAttribute('aria-disabled', isPodcast ? 'true' : 'false');
+        btn.title = title;
+      });
+    }
+    async function handleRefreshAction(btn) {
+      const ch = getActiveChannelName() || (btn && btn.dataset.channelMode) || 'words';
+      if (ch === 'podcast') return;
+      if (btn) playOnce(btn, 'is-spinning');
+      if (ch === 'novel' && window.MediaChannels && typeof window.MediaChannels.turnNovelPage === 'function') {
         requestPreviewSwap();
         await window.MediaChannels.turnNovelPage(1);
         return;
       }
-      requestPreviewSwap(); await refresh(true); toast('已换一组新单词');
-    });
+      requestPreviewSwap();
+      await refresh(true);
+      toast('已换一组新单词');
+    }
+    const channelTabsEl = $('#content-channel-tabs');
+    if (channelTabsEl) {
+      channelTabsEl.addEventListener('click', (e) => {
+        const tab = e.target && e.target.closest ? e.target.closest('.channel-tab') : null;
+        if (tab && tab.dataset.channel) syncChannelTopbarActions(tab.dataset.channel);
+      });
+      if (typeof MutationObserver === 'function') {
+        new MutationObserver(() => syncChannelTopbarActions()).observe(channelTabsEl, { subtree: true, attributes: true, attributeFilter: ['class', 'aria-selected'] });
+      }
+    }
+    syncChannelTopbarActions();
+    refreshButtons.forEach(btn => btn.addEventListener('click', () => handleRefreshAction(btn)));
     const downloadTop = $('#btn-download'); if (downloadTop) downloadTop.addEventListener('click', downloadPNG);
     const liveBtn = $('#btn-live'); if (liveBtn) liveBtn.addEventListener('click', enterLive);
     $('#btn-exit-live').addEventListener('click', exitLive);
     const wallpaperTop = $('#btn-set-wallpaper'); if (wallpaperTop && !Store.isGuest()) wallpaperTop.addEventListener('click', setDesktopWallpaper);
-    // preview meta-bar duplicates (快速出壁纸，滚到中部也能直接操作)
-    const r2 = $('#btn-refresh2'); if (r2) r2.addEventListener('click', async () => {
-      playOnce(r2, 'is-spinning');
-      requestPreviewSwap();
-      await refresh(true);
-      toast('已换一组新单词');
-    });
     const d2 = $('#btn-download2'); if (d2) d2.addEventListener('click', downloadPNG);
     const w2 = $('#btn-set-wallpaper2'); if (w2 && !Store.isGuest()) w2.addEventListener('click', setDesktopWallpaper);
-    // import modal (button-triggered popup)
+    // Unified modal wiring via ModalManager (Escape, backdrop click, Tab trap, focus return, scroll lock)
     const modal = $('#import-modal');
     const openImport = $('#btn-open-import');
-    if (openImport && modal) openImport.addEventListener('click', () => { modal.hidden = false; });
+    if (openImport && modal) openImport.addEventListener('click', () => openModal(modal, { trigger: openImport }));
     const closeImport = $('#btn-close-import');
     if (closeImport && modal) closeImport.addEventListener('click', () => closeModal(modal));
-    if (modal) modal.addEventListener('click', e => { if (e.target === modal) closeModal(modal); });
     const libraryModal = $('#library-modal');
     const closeLibrary = $('#btn-close-library');
     if (closeLibrary && libraryModal) closeLibrary.addEventListener('click', closeLibraryBrowser);
-    if (libraryModal) libraryModal.addEventListener('click', e => { if (e.target === libraryModal) closeLibraryBrowser(); });
     const memoryModal = $('#memory-modal');
     const closeMemory = $('#btn-close-memory');
     if (closeMemory) closeMemory.addEventListener('click', closeMemoryNotebook);
-    if (memoryModal) memoryModal.addEventListener('click', e => { if (e.target === memoryModal) closeMemoryNotebook(); });
+    if (window.ModalManager) {
+      window.ModalManager.register(modal, { onClose: () => closeModal(modal) });
+      window.ModalManager.register(libraryModal, { onClose: closeLibraryBrowser });
+      window.ModalManager.register(memoryModal, { onClose: closeMemoryNotebook });
+      window.ModalManager.register('#dl-modal', { onClose: closeDlModal });
+      window.ModalManager.register('#account-dialog');
+      window.ModalManager.register('#sync-conflicts-dialog');
+    }
     const librarySearch = $('#library-search');
     if (librarySearch) librarySearch.addEventListener('input', scheduleLibrarySearch);
     const markVisibleKnown = $('#btn-mark-visible-known');
@@ -613,29 +626,6 @@
     if (browseSelected) browseSelected.addEventListener('click', () => {
       const lib = LIBRARIES.find(item => item.id === settings.library);
       if (lib) openLibraryBrowser(lib);
-    });
-    const extraOverlays = ['#dl-modal', '#media-picker-modal', '#media-vocab-modal', '#pet-studio-modal', '#novel-notes-modal'];
-    const overlayObserver = typeof MutationObserver === 'function' ? new MutationObserver(records => {
-      for (const rec of records) {
-        if (rec.target && !rec.target.hidden) rememberModalTrigger(rec.target);
-      }
-    }) : null;
-    [modal, libraryModal, memoryModal, ...extraOverlays.map(sel => $(sel))].filter(Boolean).forEach(ov => {
-      if (overlayObserver) overlayObserver.observe(ov, { attributes: true, attributeFilter: ['hidden'] });
-    });
-    const petStudioModal = $('#pet-studio-modal');
-    if (petStudioModal) petStudioModal.addEventListener('click', e => { if (e.target === petStudioModal) closeModal(petStudioModal); });
-    const novelNotesModal = $('#novel-notes-modal');
-    if (novelNotesModal) novelNotesModal.addEventListener('click', e => { if (e.target === novelNotesModal) closeModal(novelNotesModal); });
-    document.addEventListener('keydown', e => {
-      if (e.key !== 'Escape') return;
-      if (modal && !modal.hidden) closeModal(modal);
-      if (libraryModal && !libraryModal.hidden) closeLibraryBrowser();
-      if (memoryModal && !memoryModal.hidden) closeMemoryNotebook();
-      const dlM = $('#dl-modal'); if (dlM && !dlM.hidden) closeDlModal();
-      const mpM = $('#media-picker-modal'); if (mpM && !mpM.hidden) closeModal(mpM);
-      const mvM = $('#media-vocab-modal'); if (mvM && !mvM.hidden) closeModal(mvM);
-      if (petStudioModal && !petStudioModal.hidden) closeModal(petStudioModal);
     });
     const libFilter = $('#library-filter');
     if (libFilter) libFilter.addEventListener('input', renderLibraryCards);
@@ -689,7 +679,7 @@
     const dlClose = $('#btn-close-dl');
     if (dlClose) dlClose.addEventListener('click', closeDlModal);
     const dlModal = $('#dl-modal');
-    if (dlModal) dlModal.addEventListener('click', e => { if (e.target === dlModal) closeDlModal(); });
+
     const petDock = $('#btn-pet-dock');
     // 入口始终留在 8770 工作台；根据本机状态分发为启动、召唤/隐藏或下载。
     if (petDock) petDock.addEventListener('click', handleCompanionAction);
@@ -4278,7 +4268,7 @@
       const dialog = $('#sync-conflicts-dialog');
       const list = $('#sync-conflict-list');
       const message = $('#sync-conflict-message');
-      dialog.showModal();
+      if (window.ModalManager) window.ModalManager.open(dialog); else dialog.showModal();
       message.textContent = '正在读取…';
       list.replaceChildren();
       const labels = {
@@ -4642,11 +4632,11 @@
       run(async () => { await request('/api/account/reauth', { password }); say('身份已验证，可以管理绑定。'); });
     });
     async function open() {
-      if (!dialog.open) dialog.showModal();
+      if (window.ModalManager) window.ModalManager.open(dialog); else if (!dialog.open) dialog.showModal();
       try { await load(); } catch (error) { say(error.message, true); }
     }
     trigger.addEventListener('click', () => { say(''); open(); });
-    $('#btn-close-account').addEventListener('click', () => dialog.close());
+    $('#btn-close-account').addEventListener('click', () => window.ModalManager ? window.ModalManager.close(dialog) : dialog.close());
     dialog.addEventListener('close', () => {
       googleAttempt?.abort();
       $('#account-password').value = '';

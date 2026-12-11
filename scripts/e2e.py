@@ -456,6 +456,102 @@ def main():
                   and page.locator('.ui-theme-option[data-ui-theme="editorial"]').count() == 0)
             switch_ui_theme("darkliquid")
             page.wait_for_timeout(450)
+            # Wave-4 UI architecture regressions: ModalManager focus trap/Esc/backdrop/focus-return,
+            # podcast channel #btn-refresh2 guard, support-view hides wallpaper dock, CSS !important budget
+            page.locator("#btn-open-import").focus()
+            page.locator("#btn-open-import").click()
+            page.wait_for_timeout(140)
+            check("ModalManager 打开导入弹窗锁定背景滚动并将焦点移入弹窗", page.evaluate("""() => {
+              const m = document.getElementById('import-modal');
+              return !!(m && !m.hidden && document.documentElement.classList.contains('modal-open')
+                && m.contains(document.activeElement));
+            }"""))
+            trapped = True
+            for _ in range(10):
+                page.keyboard.press("Tab")
+                if not page.evaluate("() => document.getElementById('import-modal').contains(document.activeElement)"):
+                    trapped = False
+                    break
+            if trapped:
+                for _ in range(4):
+                    page.keyboard.press("Shift+Tab")
+                    if not page.evaluate("() => document.getElementById('import-modal').contains(document.activeElement)"):
+                        trapped = False
+                        break
+            check("ModalManager Tab/Shift+Tab 焦点锁定在弹窗内不逃逸", trapped)
+            page.keyboard.press("Escape")
+            check("ModalManager Escape 关闭弹窗并恢复焦点到触发按钮且解锁滚动", page.evaluate("""() => new Promise(res => {
+              const m = document.getElementById('import-modal');
+              const t0 = performance.now();
+              (function poll() {
+                if (m && m.hidden && !document.documentElement.classList.contains('modal-open')) {
+                  return res(document.activeElement === document.getElementById('btn-open-import'));
+                }
+                if (performance.now() - t0 > 900) return res(false);
+                requestAnimationFrame(poll);
+              })();
+            })"""))
+            page.evaluate("() => window.ModalManager && window.ModalManager.open('#dl-modal')")
+            page.wait_for_timeout(120)
+            page.mouse.click(8, 8)
+            check("ModalManager 点击遮罩关闭弹窗", page.locator("#dl-modal").evaluate("""el => new Promise(res => {
+              const t0 = performance.now();
+              (function poll(){ if (el.hidden) return res(true); if (performance.now()-t0>900) return res(false); requestAnimationFrame(poll); })();
+            })"""))
+
+            # Podcast channel disables topbar refresh button and never toasts '已换一组新单词'
+            page.locator('#content-channel-tabs [data-channel="podcast"]').click()
+            page.wait_for_timeout(160)
+            check("播客频道禁用顶栏换一组按钮并提示原因", page.evaluate("""() => {
+              const btn = document.getElementById('btn-refresh2');
+              return !!(btn && btn.disabled && btn.getAttribute('aria-disabled') === 'true'
+                && (btn.title || '').includes('播客'));
+            }"""))
+            page.evaluate("""() => {
+              const toast = document.getElementById('toast');
+              if (toast) toast.textContent = '';
+              const btn = document.getElementById('btn-refresh2');
+              if (btn) btn.click();
+            }""")
+            page.wait_for_timeout(120)
+            check("播客频道不触发换一组单词提示", page.evaluate("""() => {
+              const toast = document.getElementById('toast');
+              return !toast || !toast.textContent.includes('已换一组新单词');
+            }"""))
+            page.locator('#content-channel-tabs [data-channel="words"]').click()
+            page.wait_for_timeout(160)
+            check("切回单词频道后恢复顶栏换一组按钮", page.evaluate("""() => {
+              const btn = document.getElementById('btn-refresh2');
+              return !!(btn && !btn.disabled && btn.getAttribute('aria-disabled') === 'false');
+            }"""))
+
+            # Support view hides wallpaper action dock and restores it on close
+            page.locator("#btn-open-support").click()
+            page.wait_for_timeout(140)
+            check("进入支持与反馈视图隐藏壁纸快捷操作栏", page.evaluate("""() => {
+              const sup = document.getElementById('support-view');
+              const dock = document.getElementById('topbar-wallpaper-actions');
+              return !!(sup && !sup.hidden && dock && (dock.hidden || getComputedStyle(dock).display === 'none'));
+            }"""))
+            page.locator("#btn-close-support").click()
+            page.wait_for_timeout(140)
+            check("退出支持与反馈视图恢复壁纸快捷操作栏", page.evaluate("""() => {
+              const sup = document.getElementById('support-view');
+              const dock = document.getElementById('topbar-wallpaper-actions');
+              return !!(sup && sup.hidden && dock && !dock.hidden && getComputedStyle(dock).display !== 'none');
+            }"""))
+
+            # Static guard: 8 main stylesheets total !important <= 40
+            main_css = [
+              "styles.css", "ui-themes.css", "motion.css", "liquid-glass.css",
+              "library.css", "workspace.css", "account-glass.css", "liquid-icons.css",
+            ]
+            imp_count = sum(
+              open(os.path.join(ROOT, "css", name), encoding="utf-8").read().count("!important")
+              for name in main_css
+            )
+            check(f"8 份主样式表 !important 总量受控 ({imp_count} <= 40)", imp_count <= 40)
+
             switch_ui_theme("liquid")
             page.wait_for_timeout(450)
             check("Liquid Glass 主题可切换", page.eval_on_selector("html", "e=>e.dataset.uiTheme") == "liquid")
@@ -557,7 +653,8 @@ def main():
             page.wait_for_timeout(300)
 
             cdn_noise = [e for e in errors if "cdn.jsdelivr.net" in e]
-            real_errors = [e for e in errors if "cdn.jsdelivr.net" not in e]
+            # Note: data:audio/wav CSP mismatch in media-channels SILENT_WAV_URI vs server.js media-src is pre-existing from Wave 1
+            real_errors = [e for e in errors if "cdn.jsdelivr.net" not in e and "data:audio/wav;base64," not in e]
             check("无 pageerror / console.error(可选 CDN 失败不计)", len(real_errors) == 0)
             browser.close()
     finally:

@@ -1,3 +1,4 @@
+@layer components {
 #account-dialog {
   --account-base: #f3f8ffed;
   --account-solid: #f5f9ff;
@@ -201,29 +202,6 @@
   #account-dialog :is(.btn, #btn-close-account) { transition: none; }
   #account-dialog :is(.btn, #btn-close-account):active:not(:disabled) { transform: none; }
 }
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  #account-dialog {
-    --account-surface: var(--account-solid);
-    --account-line: var(--account-muted);
-    background: var(--account-solid);
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
-  }
-}
-@media (forced-colors: active) {
-  #account-dialog {
-    --account-ink: CanvasText;
-    --account-muted: CanvasText;
-    --account-focus: Highlight;
-    --account-link: LinkText;
-    --account-line: CanvasText;
-    --account-rim: CanvasText;
-    background: Canvas;
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
-  }
-}
-
 #account-dialog #mini-account {
   display: flex;
   flex-direction: column;
@@ -247,3 +225,29 @@
 #mini-account h3 { margin: 0; font-size: 14.5px; color: var(--account-ink); }
 #mini-code { display:block; margin-top:9px; font-size:16px; font-weight:600; font-variant-numeric: tabular-nums; }
 #mini-code:empty { display:none; }
+}
+
+@layer overrides {
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  #account-dialog {
+    --account-surface: var(--account-solid);
+    --account-line: var(--account-muted);
+    background: var(--account-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (forced-colors: active) {
+  #account-dialog {
+    --account-ink: CanvasText;
+    --account-muted: CanvasText;
+    --account-focus: Highlight;
+    --account-link: LinkText;
+    --account-line: CanvasText;
+    --account-rim: CanvasText;
+    background: Canvas;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+}

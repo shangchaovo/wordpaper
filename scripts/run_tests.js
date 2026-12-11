@@ -54,6 +54,8 @@ const CORE_SUITES = [
 const OPTIONAL_SUITES = [
   { cmd: process.execPath, args: ['scripts/test_shared_presets.js'] },
   { cmd: process.execPath, args: ['scripts/test_payload_manifest.js'] },
+  { cmd: process.execPath, args: ['scripts/test_modal_manager.js'] },
+  { cmd: process.execPath, args: ['scripts/test_companion_jxa.js'] },
 ];
 
 function parseArgs(argv) {

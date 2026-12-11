@@ -1,3 +1,4 @@
+@layer theme {
 /* Shared optical material for Liquid and Dark Liquid. Loaded after motion.css.
  * Pure compositor-friendly CSS glass: zero SVG displacement readbacks,
  * zero JS pointer-tilt loops, rich layered highlights and smooth tactile spring. */
@@ -259,18 +260,20 @@
 }
 :root[data-ui-theme="darkliquid"] .modal-card { background: rgba(30, 34, 44, .96); }
 :root[data-ui-theme="darkliquid"] #memory-modal { --memory-paper: #1e212a; }
+}
 
+@layer overrides {
 @media (prefers-reduced-motion: reduce) {
   :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) .app :is(.btn, .chip, .pattern-chip, .seg-btn) {
     transition: none;
-    transform: none !important;
+    transform: none;
   }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root:is([data-ui-theme="liquid"], [data-ui-theme="darkliquid"]) :is(.topbar-center, .panel-col, .pet-dock, .stage, .word-inspector, .modal-card) {
     background: var(--lg-solid);
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }
 @media (prefers-contrast: more) {
@@ -293,4 +296,5 @@
     --lg-edge-outer: ButtonText;
     --lg-focus: Highlight;
   }
+}
 }

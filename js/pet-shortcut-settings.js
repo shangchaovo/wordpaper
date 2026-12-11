@@ -46,7 +46,7 @@
     if (dialog.open) return;
     const current = ++generation; recording=''; draft=null; busy=true;
     $('pet-shortcuts-list').replaceChildren(); buttons.clear();
-    dialog.showModal(); dialog.scrollTop=0;
+    if (window.ModalManager) window.ModalManager.open(dialog); else dialog.showModal(); dialog.scrollTop=0;
     say('正在读取快捷键…'); update();
     try {
       const value = await request('GET');
@@ -61,7 +61,7 @@
     // Clear the current route before dialog.close queues its asynchronous
     // event, so immediately opening #shortcuts cannot lose the new route.
     if(location.hash==='#shortcuts')history.replaceState(null,'',location.pathname+location.search);
-    dialog.close(); trigger.focus();
+    if (window.ModalManager) window.ModalManager.close(dialog); else dialog.close(); trigger.focus();
   }
   dialog.addEventListener('keydown', event => {
     if (!recording || busy) return;
