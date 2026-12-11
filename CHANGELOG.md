@@ -3,6 +3,22 @@
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 `VERSION` 文件是唯一版本源。
 
+## [2.7.15] - 2026-12-10
+
+### 第 4 波结构升级：巨石解耦、统一弹窗管理、外置桌面壁纸与 CSS Cascade Layers
+
+- **后端桌面伴侣巨石拆分（`companion.js` → `lib/companion/*`）**：
+  - `companion.js` 由 **10,627 行压减至 5,711 行（-46.3%）**，拆分出 6 个独立模块：`lib/companion/jxa-pet.js`、`jxa-desktop.js`、`jxa-windows.js`、`jxa-templates.js`、`svg-render.js` 与 `security-http.js`（全部位于 `lib/`，原生兼容老版本 Mode A 自动热更）。
+  - 新增 `scripts/test_companion_jxa.js`（纳入 `npm test`），以 `vm.Script` + `new Function` 对全部 14 处 JXA 模板产出做真实语法校验；修复 `scripts/test_companion_learning.js` 413 校验在 Linux Node 22 下的偶发 `write EPIPE` 竞态。
+- **前端多频道拆模块与实时桌面壁纸代码外置（`js/media-*.js` / `desktop-live-wallpaper.*`）**：
+  - 遵循零构建经典浏览器 IIFE 架构，将 `js/media-channels.js` 由 **4,858 行压减至 258 行（-94.7%）**，拆为顺序加载的 `js/media-core.js`、`js/media-novel.js`、`js/media-podcast.js` 与精简总控 `js/media-channels.js`，100% 保留 `window.MediaChannels` API；顺手将 `SILENT_WAV` 改为缓存一次的 `Blob` URL，保持严格 `media-src 'self' blob:` CSP 零放宽与 E2E 零报错。
+  - 将 `desktop-live-wallpaper.html`（**2,027 → 137 行，-93.2%**）内联样式与脚本外置为 `css/desktop-live-wallpaper.css` 与 `js/desktop-live-wallpaper.js`（走 `:8771` 带 ETag/304 静态路由并纳入 CI `node --check js/*.js` 静态检查）。
+- **统一弹窗基础设施、CSS Cascade Layers 与交互收尾（`js/modal-manager.js` / `css/*.css`）**：
+  - 新增 `js/modal-manager.js` 统一纳管全站 13 处弹窗（8 个自定义 overlay + 5 个原生 `<dialog>`），提供层级栈、`Esc` 关闭、遮罩关闭、`Tab`/`Shift+Tab` 焦点陷阱、焦点自动回位与背景滚动锁，配套新增 `scripts/test_modal_manager.js` 及 10 项 E2E 实机断言（E2E 增至 94/94）。
+  - 8 份主样式表统一引入 `@layer base, theme, layout, components, icons, overrides;` 与 `:root` 语义 `--z-*` 层级表，**全站 `!important` 由 121 处清减至 11 处（-90.9%）**，经 `darkliquid` 与 `pearl` 双主题实机截图与动画回归全绿验收。
+  - 播客频道禁用顶栏「换一组」避免误刷单词，进入 `#support-view` 自动隐藏底部壁纸操作栏。
+- **100% Mode A 无损热更新**：`scripts/native_app.m`、`scripts/macos-launcher.sh`、`scripts/*.swift`、`scripts/package_app.py` 零改动，全部 13 个新增/拆分运行时模块位于现有 `PAYLOAD_DIRS`（`lib/`、`js/`、`css/`），应用内一键升级自动同步并 100% 冻结 `.app` `CDHash` 与完全磁盘访问权限。
+
 ## [2.7.14] - 2026-12-10
 
 ### 第 3 波工程减债：单一真源收敛、并发测试提速 9.4× 与原生 Node 24 CI/CD 升级

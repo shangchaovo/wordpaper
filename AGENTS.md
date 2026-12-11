@@ -2,7 +2,7 @@
 
 This file provides guidance to AI coding agents (Codex / Antigravity / Cursor) when working with code in this repository.
 
-**WordPaper**（原「每日壁纸」，当前版本 **`v2.7.14`**）是一款面向电脑桌面的多用户学习壁纸与桌宠伴侣系统：集「单词 / 小说 / 播客」三频道学习、艾宾浩斯 SRS 记忆复习、macOS 实时动态桌面壁纸、派大星桌面小词灵、原生 Magpie / OpenAI 兼容 AI 模型接入以及多设备时间轴云同步于一体。
+**WordPaper**（原「每日壁纸」，当前版本 **`v2.7.15`**）是一款面向电脑桌面的多用户学习壁纸与桌宠伴侣系统：集「单词 / 小说 / 播客」三频道学习、艾宾浩斯 SRS 记忆复习、macOS 实时动态桌面壁纸、派大星桌面小词灵、原生 Magpie / OpenAI 兼容 AI 模型接入以及多设备时间轴云同步于一体。
 
 - **前端零构建**：纯经典浏览器脚本（IIFE 全局对象，无打包器、无 ESM）+ Canvas 渲染 + 2 套官方主题（`Liquid` 浅色 / `暗夜` 墨璃）。
 - **后端与存储**：Node.js `>=22.23.2 <23 || >=24 <25`（内置 `node:sqlite`）；唯一第三方 npm 运行依赖为 `pg`（供云端 PostgreSQL 部署模式使用）；服务端数据库为权威真源，`localStorage` 仅作按用户分区的缓存。
@@ -14,8 +14,8 @@ This file provides guidance to AI coding agents (Codex / Antigravity / Cursor) w
 | 路径 | 职责 |
 | :--- | :--- |
 | `server.js` | 同源 Web 服务、账号认证/OAuth、状态持久化 API、gzip/ETag 缓存、`/desktop-live-events` 与 companion 反向代理 |
-| `companion.js` | macOS 本机桌面伴侣（`127.0.0.1:8771`）：桌面壁纸生成、实时壁纸 SSE、派大星/词卡 JXA 窗口、Apple Vision OCR、本地/Edge TTS、菜单栏与原生桥接 |
-| `index.html` / `login.html` / `connect.html` / `pet-chat.html` / `pet-sentence.html` / `desktop-live-wallpaper.html` | 根目录 HTML 入口；另有 `assets/pet-voices.html`（macOS 菜单栏控制面板） |
+| `companion.js` + `lib/companion/*` | macOS 本机桌面伴侣（`127.0.0.1:8771`）：路由/生命周期总控 + `lib/companion/`（`jxa-{pet,desktop,windows,templates}.js`、`svg-render.js`、`security-http.js`） |
+| `index.html` / `login.html` / `connect.html` / `pet-chat.html` / `pet-sentence.html` / `desktop-live-wallpaper.html` | 根目录 HTML 入口（`desktop-live-wallpaper.html` 样式/脚本外置于 `css/desktop-live-wallpaper.css` 与 `js/desktop-live-wallpaper.js`）；另有 `assets/pet-voices.html`（macOS 菜单栏控制面板） |
 | `js/` | 25 个前端经典脚本；`index.html` 固定加载顺序：`guest` → `srs-policy` → `learning-activity` → `state-merge` → `store` → `words` → `importer` → `ocr` → `reminders` → `review` → `render` → `engine` → `patrick-shortcuts` → `pet-shortcut-settings` → `model-settings` → `speech-settings` → `local-google` → `media-channels` → `pet-studio` → `app` → `support`（SheetJS 走可选 CDN `defer`） |
 | `css/` | 8 份主样式表按固定顺序加载：`styles` → `ui-themes` → `motion` → `liquid-glass` → `library` → `workspace` → `account-glass` → `liquid-icons`；另含 `auth.css`、`pet-voices.css`、`local-google-return.css` |
 | `lib/` | 后端核心：`storage.js` / `postgres-storage.js` / `upstream.js` / `updater.js` / `ai-model.js` / `model-routes.js` / `speech*.js` / `device-auth.js` / `local-google-*.js` / `pet-studio.js` / `patrick-*.js` / `mini-*.js` / `wechat-mini.js` / `word-examples.js` |
@@ -121,7 +121,8 @@ python3 scripts/build_patrick_sheet.py  # 重切 assets/patrick/ 6×4 精灵表�
 
 ## 6. 三频道内容学习、原生 Magpie 与实时动态桌面壁纸
 
-- **小说频道（`lib/media/novel-store.js` / `js/media-channels.js` / `js/render.js`）**：
+- **前端多频道与弹窗/样式架构（`js/media-{core,novel,podcast,channels}.js` / `js/modal-manager.js` / `css/*.css`）**：零构建经典 IIFE 顺序加载（严禁 ESM）；全站 13 处弹窗由 `window.ModalManager` 统一纳管；8 份主样式表统一遵循 `@layer base, theme, layout, components, icons, overrides;` 与 `--z-*` 语义层级（严禁滥用 `!important`，上限受 `test_modal_manager.js` / `e2e.py` 守卫）。
+- **小说频道（`lib/media/novel-store.js` / `js/media-novel.js` / `js/render.js`）**：
   - 支持 Apple Books 扫描及本地 EPUB/TXT 导入；内置 1:1「词书实时捕捉」自定义（显示/隐藏、右侧/左侧/底部位置、正在记忆/未背过/已记住 3 态 SRS 过滤、过滤初中基础词）。
   - **按词找页 & 四色标注笔记（`v2.7.9`）**：`findWordPages()` 自动展开英语词形变化并同步检索中英双语全文；支持 `amber/blue/green/pink` 4 色页内与壁纸高亮标注、CRUD（`/api/media/novels/:id/notes`，带 CSRF 校验）及 Markdown 导出。
   - **双语排布与零截断自适应（`v2.7.7 / v2.7.10`）**：全 6 端支持 `original-top` ⇄ `target-top` 双语上下顺序互换；透明实时 AI 翻译进度/模型/计时/重试；`desktop-live-wallpaper.html` 的 `fitNovelCard()` 采用 8 步二分搜索自适应缩放、`js/render.js` 走单路径 `layoutBlocks()`，杜绝长双语页底部译文裁切。

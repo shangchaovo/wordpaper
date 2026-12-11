@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-**WordPaper**（原「每日壁纸」，当前版本 **`v2.7.14`**）— 详细架构地图、安全/隐私边界、前端渲染与动效约定、macOS JXA/ObjC 避坑手册、多文件触点表及发布/签名契约请直接阅读唯一详细真源 **[`AGENTS.md`](AGENTS.md)**（不再双份维护）。
+**WordPaper**（原「每日壁纸」，当前版本 **`v2.7.15`**）— 详细架构地图、安全/隐私边界、前端渲染与动效约定、macOS JXA/ObjC 避坑手册、多文件触点表及发布/签名契约请直接阅读唯一详细真源 **[`AGENTS.md`](AGENTS.md)**（不再双份维护）。
 
 ## 核心速查
 
